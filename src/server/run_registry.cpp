@@ -275,6 +275,7 @@ std::shared_ptr<RunHandle> RunRegistry::create(const RunRequest& request) {
     options.seed = request.seed;
     options.ticks = request.ticks;
     options.trace_messages = request.trace_messages;
+    options.trace_timings = request.trace_timings;
     options.isolation = settings_.isolation ? settings_.isolation : request.isolation;
     options.output_dir = utf8_of(output);
     options.log_file = utf8_of(output_root_ / (output_name + ".log"));

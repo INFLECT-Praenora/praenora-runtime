@@ -1,7 +1,8 @@
 // The JSON encoding of OTLP export requests (observability/otlp/otlp_json.hpp), against golden
 // documents: the metrics of a fixed snapshot (sums, summaries and gauges, aggregation temporality
-// 2, 64-bit values as strings, quantiles, the last duration, the run's attributes, the resource
-// and the exporter's own counters), runs that share metrics, and log records (a scope per logger,
+// 2, 64-bit values as strings, quantiles, the last durations, the run's attributes, the resource
+// and the exporter's own counters), the points of where the time went, runs that share metrics,
+// and log records (a scope per logger,
 // severities, every kind of attribute value, null, the run's attributes, bytes that are not UTF-8
 // replaced).
 #include "observability/metrics.hpp"
@@ -15,6 +16,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -46,6 +48,12 @@ StatusSnapshot fixed_snapshot() {
     snapshot.workflow_version = "0.1.0";
     snapshot.ticks_completed = 3;
     snapshot.last_tick_duration_ns = 250;
+    snapshot.total_tick_duration_ns = 750;
+    snapshot.min_tick_duration_ns = 200;
+    snapshot.max_tick_duration_ns = 300;
+    snapshot.mean_tick_duration_ns = 250;
+    snapshot.timings.tick_steps_ns = 500;
+    snapshot.timings.tick_other_ns = 50;
     snapshot.uptime_ns = 1000;
     StepStatus step;
     step.step = "estimate";
@@ -58,6 +66,8 @@ StatusSnapshot fixed_snapshot() {
     step.min_duration_ns = 100;
     step.max_duration_ns = 300;
     step.last_duration_ns = 200;
+    step.timings.invocations.transport_ns = 60;
+    step.timings.invocations.module_ns = 450;
     snapshot.steps.push_back(step);
     return snapshot;
 }
@@ -74,6 +84,46 @@ OtlpRunMetrics run_metrics(const StatusSnapshot& snapshot, std::uint64_t number)
 
 // The compact form of a document written out for reading.
 std::string canonical(const char* text) { return json::parse(text).dump(); }
+
+// fixed_snapshot() with the calls of its step, the load of its module, its services and the start
+// and the teardown of the run measured.
+StatusSnapshot timed_snapshot() {
+    StatusSnapshot snapshot = fixed_snapshot();
+    snapshot.timings.start_ns = 2000;
+    snapshot.timings.teardown_ns = 4000;
+    praenora::StepTimings& timings = snapshot.steps[0].timings;
+    timings.load_ns = 700;
+    praenora::CallTimings call;
+    call.outcome = "succeeded";
+    call.duration_ns = 900;
+    timings.create = call;
+    call.duration_ns = 300;
+    timings.finalize = call;
+    timings.services["praenora.simulation@0"] = {3, 90, 1, 8};
+    timings.services["praenora.model-conversion@0"] = {0, 0, 2, 5};
+    return snapshot;
+}
+
+// The metric of `document` (an encoded request) named `name`, or null.
+json metric_named(const json& document, const std::string& name) {
+    for (const json& metric :
+         document.at("resourceMetrics").at(0).at("scopeMetrics").at(0).at("metrics")) {
+        if (metric.at("name") == name) {
+            return metric;
+        }
+    }
+    return nullptr;
+}
+
+// The value of the attribute `key` in a data point's list, or null.
+json attribute_of(const json& point, const std::string& key) {
+    for (const json& entry : point.at("attributes")) {
+        if (entry.at("key") == key) {
+            return entry.at("value");
+        }
+    }
+    return nullptr;
+}
 
 } // namespace
 
@@ -146,6 +196,57 @@ TEST(OtlpJson, MetricsOfAFixedSnapshot) {
                   {"key": "praenora.run.number", "value": {"intValue": "7"}},
                   {"key": "praenora.run.fingerprint", "value": {"stringValue": "fingerprint-7"}}],
                 "timeUnixNano": "2000000000", "asInt": "200"}]}},
+            {"name": "praenora.step.invocation.time", "unit": "ns",
+             "sum": {"aggregationTemporality": 2, "isMonotonic": true, "dataPoints": [
+               {"attributes": [
+                  {"key": "praenora.module", "value": {"stringValue": "example-estimator@0.1.0"}},
+                  {"key": "praenora.part", "value": {"stringValue": "prepare"}},
+                  {"key": "praenora.step", "value": {"stringValue": "estimate"}},
+                  {"key": "praenora.run.number", "value": {"intValue": "7"}},
+                  {"key": "praenora.run.fingerprint", "value": {"stringValue": "fingerprint-7"}}],
+                "startTimeUnixNano": "1000000000", "timeUnixNano": "2000000000", "asInt": "0"},
+               {"attributes": [
+                  {"key": "praenora.module", "value": {"stringValue": "example-estimator@0.1.0"}},
+                  {"key": "praenora.part", "value": {"stringValue": "library_wait"}},
+                  {"key": "praenora.step", "value": {"stringValue": "estimate"}},
+                  {"key": "praenora.run.number", "value": {"intValue": "7"}},
+                  {"key": "praenora.run.fingerprint", "value": {"stringValue": "fingerprint-7"}}],
+                "startTimeUnixNano": "1000000000", "timeUnixNano": "2000000000", "asInt": "0"},
+               {"attributes": [
+                  {"key": "praenora.module", "value": {"stringValue": "example-estimator@0.1.0"}},
+                  {"key": "praenora.part", "value": {"stringValue": "transport"}},
+                  {"key": "praenora.step", "value": {"stringValue": "estimate"}},
+                  {"key": "praenora.run.number", "value": {"intValue": "7"}},
+                  {"key": "praenora.run.fingerprint", "value": {"stringValue": "fingerprint-7"}}],
+                "startTimeUnixNano": "1000000000", "timeUnixNano": "2000000000", "asInt": "60"},
+               {"attributes": [
+                  {"key": "praenora.module", "value": {"stringValue": "example-estimator@0.1.0"}},
+                  {"key": "praenora.part", "value": {"stringValue": "module"}},
+                  {"key": "praenora.step", "value": {"stringValue": "estimate"}},
+                  {"key": "praenora.run.number", "value": {"intValue": "7"}},
+                  {"key": "praenora.run.fingerprint", "value": {"stringValue": "fingerprint-7"}}],
+                "startTimeUnixNano": "1000000000", "timeUnixNano": "2000000000", "asInt": "450"},
+               {"attributes": [
+                  {"key": "praenora.module", "value": {"stringValue": "example-estimator@0.1.0"}},
+                  {"key": "praenora.part", "value": {"stringValue": "services"}},
+                  {"key": "praenora.step", "value": {"stringValue": "estimate"}},
+                  {"key": "praenora.run.number", "value": {"intValue": "7"}},
+                  {"key": "praenora.run.fingerprint", "value": {"stringValue": "fingerprint-7"}}],
+                "startTimeUnixNano": "1000000000", "timeUnixNano": "2000000000", "asInt": "0"},
+               {"attributes": [
+                  {"key": "praenora.module", "value": {"stringValue": "example-estimator@0.1.0"}},
+                  {"key": "praenora.part", "value": {"stringValue": "check"}},
+                  {"key": "praenora.step", "value": {"stringValue": "estimate"}},
+                  {"key": "praenora.run.number", "value": {"intValue": "7"}},
+                  {"key": "praenora.run.fingerprint", "value": {"stringValue": "fingerprint-7"}}],
+                "startTimeUnixNano": "1000000000", "timeUnixNano": "2000000000", "asInt": "0"},
+               {"attributes": [
+                  {"key": "praenora.module", "value": {"stringValue": "example-estimator@0.1.0"}},
+                  {"key": "praenora.part", "value": {"stringValue": "validation"}},
+                  {"key": "praenora.step", "value": {"stringValue": "estimate"}},
+                  {"key": "praenora.run.number", "value": {"intValue": "7"}},
+                  {"key": "praenora.run.fingerprint", "value": {"stringValue": "fingerprint-7"}}],
+                "startTimeUnixNano": "1000000000", "timeUnixNano": "2000000000", "asInt": "0"}]}},
             {"name": "praenora.workflow.ticks", "unit": "{tick}",
              "sum": {"aggregationTemporality": 2, "isMonotonic": true, "dataPoints": [
                {"attributes": [
@@ -155,6 +256,17 @@ TEST(OtlpJson, MetricsOfAFixedSnapshot) {
                   {"key": "praenora.run.fingerprint", "value": {"stringValue": "fingerprint-7"}}],
                 "startTimeUnixNano": "1000000000", "timeUnixNano": "2000000000", "asInt": "3"}]}},
             {"name": "praenora.workflow.tick.duration", "unit": "ns",
+             "summary": {"dataPoints": [
+               {"attributes": [
+                  {"key": "praenora.workflow",
+                   "value": {"stringValue": "example.estimate-predict@0.1.0"}},
+                  {"key": "praenora.run.number", "value": {"intValue": "7"}},
+                  {"key": "praenora.run.fingerprint", "value": {"stringValue": "fingerprint-7"}}],
+                "startTimeUnixNano": "1000000000", "timeUnixNano": "2000000000",
+                "count": "3", "sum": 750.0,
+                "quantileValues": [{"quantile": 0.0, "value": 200.0},
+                                   {"quantile": 1.0, "value": 300.0}]}]}},
+            {"name": "praenora.workflow.tick.last_duration", "unit": "ns",
              "gauge": {"dataPoints": [
                {"attributes": [
                   {"key": "praenora.workflow",
@@ -170,6 +282,36 @@ TEST(OtlpJson, MetricsOfAFixedSnapshot) {
                   {"key": "praenora.run.number", "value": {"intValue": "7"}},
                   {"key": "praenora.run.fingerprint", "value": {"stringValue": "fingerprint-7"}}],
                 "timeUnixNano": "2000000000", "asInt": "1000"}]}},
+            {"name": "praenora.workflow.tick.time", "unit": "ns",
+             "sum": {"aggregationTemporality": 2, "isMonotonic": true, "dataPoints": [
+               {"attributes": [
+                  {"key": "praenora.part", "value": {"stringValue": "inputs"}},
+                  {"key": "praenora.workflow",
+                   "value": {"stringValue": "example.estimate-predict@0.1.0"}},
+                  {"key": "praenora.run.number", "value": {"intValue": "7"}},
+                  {"key": "praenora.run.fingerprint", "value": {"stringValue": "fingerprint-7"}}],
+                "startTimeUnixNano": "1000000000", "timeUnixNano": "2000000000", "asInt": "0"},
+               {"attributes": [
+                  {"key": "praenora.part", "value": {"stringValue": "steps"}},
+                  {"key": "praenora.workflow",
+                   "value": {"stringValue": "example.estimate-predict@0.1.0"}},
+                  {"key": "praenora.run.number", "value": {"intValue": "7"}},
+                  {"key": "praenora.run.fingerprint", "value": {"stringValue": "fingerprint-7"}}],
+                "startTimeUnixNano": "1000000000", "timeUnixNano": "2000000000", "asInt": "500"},
+               {"attributes": [
+                  {"key": "praenora.part", "value": {"stringValue": "outputs"}},
+                  {"key": "praenora.workflow",
+                   "value": {"stringValue": "example.estimate-predict@0.1.0"}},
+                  {"key": "praenora.run.number", "value": {"intValue": "7"}},
+                  {"key": "praenora.run.fingerprint", "value": {"stringValue": "fingerprint-7"}}],
+                "startTimeUnixNano": "1000000000", "timeUnixNano": "2000000000", "asInt": "0"},
+               {"attributes": [
+                  {"key": "praenora.part", "value": {"stringValue": "other"}},
+                  {"key": "praenora.workflow",
+                   "value": {"stringValue": "example.estimate-predict@0.1.0"}},
+                  {"key": "praenora.run.number", "value": {"intValue": "7"}},
+                  {"key": "praenora.run.fingerprint", "value": {"stringValue": "fingerprint-7"}}],
+                "startTimeUnixNano": "1000000000", "timeUnixNano": "2000000000", "asInt": "50"}]}},
             {"name": "praenora.telemetry.exports.failed", "unit": "{export}",
              "sum": {"aggregationTemporality": 2, "isMonotonic": true, "dataPoints": [
                {"attributes": [{"key": "praenora.signal", "value": {"stringValue": "metrics"}}],
@@ -200,8 +342,10 @@ TEST(OtlpJson, RunsShareTheirMetricsAndASummaryOfNoInvocationsHasNoQuantiles) {
     }
     EXPECT_EQ(names, (std::vector<std::string>{
                          "praenora.step.invocations", "praenora.step.invocation.duration",
-                         "praenora.step.invocation.last_duration", "praenora.workflow.ticks",
-                         "praenora.workflow.tick.duration", "praenora.workflow.uptime"}));
+                         "praenora.step.invocation.last_duration", "praenora.step.invocation.time",
+                         "praenora.workflow.ticks", "praenora.workflow.tick.duration",
+                         "praenora.workflow.tick.last_duration", "praenora.workflow.uptime",
+                         "praenora.workflow.tick.time"}));
     EXPECT_EQ(metrics.at(0).at("sum").at("dataPoints").size(), 8u);
     const json& summaries = metrics.at(1).at("summary").at("dataPoints");
     ASSERT_EQ(summaries.size(), 2u);
@@ -221,6 +365,171 @@ TEST(OtlpJson, AMetricsDocumentThatIsNotOneAddsNothing) {
         json::parse(encode_otlp_metrics(kResource, "0.2.0", {broken}, std::nullopt));
     EXPECT_TRUE(
         document.at("resourceMetrics").at(0).at("scopeMetrics").at(0).at("metrics").empty());
+}
+
+TEST(OtlpJson, TickDurationSummaryAndLastGauge) {
+    const json document = json::parse(encode_otlp_metrics(
+        kResource, "0.2.0", {run_metrics(fixed_snapshot(), 7)}, std::nullopt));
+    const json summary = metric_named(document, "praenora.workflow.tick.duration");
+    ASSERT_TRUE(summary.is_object());
+    EXPECT_EQ(summary.at("unit"), "ns");
+    EXPECT_TRUE(summary.contains("summary"));
+    EXPECT_FALSE(summary.contains("gauge"));
+    ASSERT_EQ(summary.at("summary").at("dataPoints").size(), 1u);
+    const json& point = summary.at("summary").at("dataPoints").at(0);
+    EXPECT_EQ(point.at("count"), "3");
+    EXPECT_EQ(point.at("sum"), 750.0);
+    EXPECT_EQ(point.at("quantileValues"),
+              json::parse(R"([{"quantile":0.0,"value":200.0},{"quantile":1.0,"value":300.0}])"));
+    EXPECT_EQ(point.at("startTimeUnixNano"), "1000000000");
+    EXPECT_EQ(point.at("timeUnixNano"), "2000000000");
+    EXPECT_EQ(attribute_of(point, "praenora.workflow"),
+              json::parse(R"({"stringValue":"example.estimate-predict@0.1.0"})"));
+    EXPECT_EQ(attribute_of(point, "praenora.run.number"), json::parse(R"({"intValue":"7"})"));
+
+    const json last = metric_named(document, "praenora.workflow.tick.last_duration");
+    ASSERT_TRUE(last.is_object());
+    EXPECT_EQ(last.at("unit"), "ns");
+    ASSERT_EQ(last.at("gauge").at("dataPoints").size(), 1u);
+    const json& last_point = last.at("gauge").at("dataPoints").at(0);
+    EXPECT_EQ(last_point.at("asInt"), "250");
+    EXPECT_EQ(last_point.at("timeUnixNano"), "2000000000");
+    EXPECT_FALSE(last_point.contains("startTimeUnixNano"));
+    EXPECT_EQ(attribute_of(last_point, "praenora.workflow"),
+              json::parse(R"({"stringValue":"example.estimate-predict@0.1.0"})"));
+
+    // Before the first tick: the count 0 and no quantiles, and the last duration 0.
+    StatusSnapshot idle = fixed_snapshot();
+    idle.ticks_completed = 0;
+    idle.last_tick_duration_ns = idle.total_tick_duration_ns = 0;
+    idle.min_tick_duration_ns = idle.max_tick_duration_ns = 0;
+    const json before = json::parse(
+        encode_otlp_metrics(kResource, "0.2.0", {run_metrics(idle, 7)}, std::nullopt));
+    const json none = metric_named(before, "praenora.workflow.tick.duration")
+                           .at("summary")
+                           .at("dataPoints")
+                           .at(0);
+    EXPECT_EQ(none.at("count"), "0");
+    EXPECT_FALSE(none.contains("quantileValues"));
+    EXPECT_EQ(metric_named(before, "praenora.workflow.tick.last_duration")
+                  .at("gauge")
+                  .at("dataPoints")
+                  .at(0)
+                  .at("asInt"),
+              "0");
+}
+
+TEST(OtlpJson, NewCountersAreMonotonicCumulativeSums) {
+    const json document = json::parse(encode_otlp_metrics(
+        kResource, "0.2.0", {run_metrics(timed_snapshot(), 7)}, std::nullopt));
+    const std::pair<const char*, std::pair<const char*, std::size_t>> counters[] = {
+        {"praenora.step.invocation.time", {"ns", 7}},
+        {"praenora.step.service.calls", {"{call}", 2}},
+        {"praenora.step.service.time", {"ns", 2}},
+        {"praenora.workflow.tick.time", {"ns", 4}}};
+    for (const auto& [name, shape] : counters) {
+        const json metric = metric_named(document, name);
+        ASSERT_TRUE(metric.is_object()) << name;
+        EXPECT_EQ(metric.at("unit"), shape.first) << name;
+        ASSERT_TRUE(metric.contains("sum")) << name;
+        EXPECT_FALSE(metric.contains("gauge")) << name;
+        EXPECT_EQ(metric.at("sum").at("aggregationTemporality"), 2) << name;
+        EXPECT_EQ(metric.at("sum").at("isMonotonic"), true) << name;
+        const json& points = metric.at("sum").at("dataPoints");
+        ASSERT_EQ(points.size(), shape.second) << name;
+        for (const json& point : points) {
+            EXPECT_EQ(point.at("startTimeUnixNano"), "1000000000") << name;
+            EXPECT_EQ(point.at("timeUnixNano"), "2000000000") << name;
+            EXPECT_TRUE(point.at("asInt").is_string()) << name;
+            EXPECT_EQ(attribute_of(point, "praenora.run.fingerprint"),
+                      json::parse(R"({"stringValue":"fingerprint-7"})"))
+                << name;
+        }
+    }
+
+    // The values and the attributes of the points that hold something.
+    const json time = metric_named(document, "praenora.step.invocation.time");
+    const json& module = time.at("sum").at("dataPoints").at(3);
+    EXPECT_EQ(attribute_of(module, "praenora.part"), json::parse(R"({"stringValue":"module"})"));
+    EXPECT_EQ(module.at("asInt"), "450");
+    const json calls = metric_named(document, "praenora.step.service.calls");
+    const json& converting = calls.at("sum").at("dataPoints").at(0);
+    EXPECT_EQ(attribute_of(converting, "praenora.service"),
+              json::parse(R"({"stringValue":"praenora.model-conversion@0"})"));
+    EXPECT_EQ(converting.at("asInt"), "0");
+    const json& simulating = calls.at("sum").at("dataPoints").at(1);
+    EXPECT_EQ(attribute_of(simulating, "praenora.service"),
+              json::parse(R"({"stringValue":"praenora.simulation@0"})"));
+    EXPECT_EQ(simulating.at("asInt"), "3");
+    EXPECT_EQ(metric_named(document, "praenora.step.service.time")
+                  .at("sum")
+                  .at("dataPoints")
+                  .at(1)
+                  .at("asInt"),
+              "90");
+    const json steps = metric_named(document, "praenora.workflow.tick.time")
+                            .at("sum")
+                            .at("dataPoints")
+                            .at(1);
+    EXPECT_EQ(attribute_of(steps, "praenora.part"), json::parse(R"({"stringValue":"steps"})"));
+    EXPECT_EQ(steps.at("asInt"), "500");
+}
+
+TEST(OtlpJson, NewDurationsAreGauges) {
+    const json document = json::parse(encode_otlp_metrics(
+        kResource, "0.2.0", {run_metrics(timed_snapshot(), 7)}, std::nullopt));
+    const std::pair<const char*, std::size_t> gauges[] = {
+        {"praenora.step.call.duration", 2},
+        {"praenora.step.load.duration", 1},
+        {"praenora.workflow.start.duration", 1},
+        {"praenora.workflow.teardown.duration", 1},
+    };
+    for (const auto& [name, count] : gauges) {
+        const json metric = metric_named(document, name);
+        ASSERT_TRUE(metric.is_object()) << name;
+        EXPECT_EQ(metric.at("unit"), "ns") << name;
+        ASSERT_TRUE(metric.contains("gauge")) << name;
+        EXPECT_FALSE(metric.contains("sum")) << name;
+        const json& points = metric.at("gauge").at("dataPoints");
+        ASSERT_EQ(points.size(), count) << name;
+        for (const json& point : points) {
+            EXPECT_FALSE(point.contains("startTimeUnixNano")) << name;
+            EXPECT_EQ(point.at("timeUnixNano"), "2000000000") << name;
+        }
+    }
+    const json calls = metric_named(document, "praenora.step.call.duration");
+    const json& create = calls.at("gauge").at("dataPoints").at(0);
+    EXPECT_EQ(attribute_of(create, "praenora.call"), json::parse(R"({"stringValue":"create"})"));
+    EXPECT_EQ(create.at("asInt"), "900");
+    const json& finalize = calls.at("gauge").at("dataPoints").at(1);
+    EXPECT_EQ(attribute_of(finalize, "praenora.call"),
+              json::parse(R"({"stringValue":"finalize"})"));
+    EXPECT_EQ(finalize.at("asInt"), "300");
+    EXPECT_EQ(metric_named(document, "praenora.step.load.duration")
+                  .at("gauge")
+                  .at("dataPoints")
+                  .at(0)
+                  .at("asInt"),
+              "700");
+    EXPECT_EQ(metric_named(document, "praenora.workflow.start.duration")
+                  .at("gauge")
+                  .at("dataPoints")
+                  .at(0)
+                  .at("asInt"),
+              "2000");
+    EXPECT_EQ(metric_named(document, "praenora.workflow.teardown.duration")
+                  .at("gauge")
+                  .at("dataPoints")
+                  .at(0)
+                  .at("asInt"),
+              "4000");
+
+    // What is not measured has no point: the fixed snapshot has none of these.
+    const json bare = json::parse(encode_otlp_metrics(
+        kResource, "0.2.0", {run_metrics(fixed_snapshot(), 7)}, std::nullopt));
+    for (const auto& [name, count] : gauges) {
+        EXPECT_TRUE(metric_named(bare, name).is_null()) << name;
+    }
 }
 
 TEST(OtlpJson, LogsOfAFixedBatch) {

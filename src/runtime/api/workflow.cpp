@@ -48,7 +48,8 @@ private:
 } // namespace
 
 Workflow::Impl::Impl(std::shared_ptr<const detail::RuntimeContext> runtime_context,
-                     detail::ValidatedWorkflow workflow, const LogOptions& logging, bool overwrite)
+                     detail::ValidatedWorkflow workflow, const LogOptions& logging, bool overwrite,
+                     std::chrono::steady_clock::time_point opened)
     : context(std::move(runtime_context)) {
     const std::optional<std::filesystem::path> output_path = workflow.config.output_dir;
     if (output_path) {
@@ -82,6 +83,9 @@ Workflow::Impl::Impl(std::shared_ptr<const detail::RuntimeContext> runtime_conte
     }
 
     detail::EngineSettings settings;
+    settings.opened = opened;
+    settings.open_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - opened);
     settings.logs = logs.get();
     settings.metrics = &metrics;
     settings.services = &context->services;

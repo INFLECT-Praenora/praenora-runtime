@@ -178,6 +178,13 @@ const praenora_python_v0* python = (const praenora_python_v0*)host->get_service(
 It MUST accept the table only when `header.abi_major` is `PRAENORA_PYTHON_SERVICE_MAJOR`,
 `header.reserved` is 0 and `header.struct_size` is at least `PRAENORA_PYTHON_V0_BASE_SIZE`; a later
 minor version only appends functions, which a module uses only when `struct_size` covers them.
+The table lives until the process ends. In a run, the table a module receives, in the runtime's
+process or in a module host, is that process's forwarding table of the provider's
+([runtime-services.md](runtime-services.md#timing)): the same header, every function calling the
+provider's with the same arguments and returning its result, timed for the run's status and timing
+profile; it too lives until the process ends, and its objects are the runtime's, each holding the
+provider's, until the module releases them with the same table. A table whose header is not the one
+the runtime was built with, and the tables of the contract checks, are the provider's own.
 The generated library of a Python module uses the service; a C or C++ module MAY use it directly to
 reach the packages of the environment.
 

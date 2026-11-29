@@ -131,6 +131,7 @@ format 0.1.x, which have no `services` and whose error records have no `location
 | `isolation` | Where each step's module instance ran, whether its module host shared compiled models, and its sandbox profile: `{<step>: {"mode": "in-process" \| "process", "share_compiled_models": <boolean>, "sandbox": "none" \| "restricted"}}` for every step, with every field resolved ([process-isolation.md](process-isolation.md#configuration)). Outside the hashed section: sharing compiled models and the sandbox profile change no result. |
 | `outputs` | `{<output>: {file, sha256, messages}}` for every recorded output, written at the end. |
 | `trace` | `{file, sha256, messages}` of the message trace, written at the end when tracing is on; `messages` counts its envelopes ([observability.md](observability.md#message-trace)). |
+| `timings` | `{file, sha256, events}` of the timing profile (`file` is `trace/timings.json`; `events` counts every event in it, metadata events included), written at the end; `null` when the run wrote no profile, or when it could not be written ([observability.md](observability.md#timing-profile)). Outside the hashed section: the profile changes no result. |
 | `final_status` | The final status snapshot ([observability.md](observability.md#status-snapshot)), written at the end, its error records naming the run's directories by placeholders. |
 
 - The record is written when the run starts, before any module is loaded, and again when it ends,
@@ -189,12 +190,15 @@ A run writes files only when it has an output directory (`outputs.directory`, `p
   run-record.json          the run record
   outputs/<output>.jsonl   one envelope per line, for each recorded workflow output
   trace/messages.jsonl     the message trace, when tracing is on
+  trace/timings.json       the timing profile, when outputs.trace_timings is on
   status.json              the status file, when one is configured at this path
 ```
 
 - Each line of an output file and of the trace is the canonical JSON of one record followed by
   `\n`, written in binary mode, so the files are byte-deterministic. Every recorded output has a
-  file, even one that receives no message.
+  file, even one that receives no message. The timing profile is not deterministic (it holds
+  instants and process ids) and enters nothing that is: outputs, the trace and the run record's
+  reproducibility section and fingerprint are the same bytes with it and without it.
 - A directory that already holds `run-record.json` holds an earlier run. The runtime refuses it
   (`IO_ERROR`) unless the caller asks for an overwrite (`praenora run --overwrite`,
   `WorkflowOptions::overwrite`), which removes the files Praenora manages there, and only those:

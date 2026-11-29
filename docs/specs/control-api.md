@@ -349,6 +349,7 @@ A JSON object (UTF-8):
 | `configuration` | Required: the configuration's name ([Configuration names](#configuration-names)). |
 | `seed`, `ticks` | Integers from 0 to 2^53-1 (`-0` is 0); the run's overrides. |
 | `trace_messages` | A boolean: trace every message to `trace/messages.jsonl`. |
+| `trace_timings` | A boolean: write the run's timing profile to `trace/timings.json` ([observability.md](observability.md#timing-profile)). |
 | `isolation` | `"in-process"` or `"process"`: every step's isolation. |
 
 A field of another name, a value of another type (`1.0` is not an integer), a value out of range
@@ -413,15 +414,25 @@ order:
 | `praenora.step.invocation.duration` | `praenora_step_invocation_duration_nanoseconds`, a summary: `{quantile="0"}` the minimum and `{quantile="1"}` the maximum (both left out at count 0), `_sum` and `_count` |
 | its `last` | `praenora_step_invocation_last_duration_nanoseconds`, a gauge |
 | `praenora.workflow.ticks` | `praenora_workflow_ticks_total`, a counter |
-| `praenora.workflow.tick.duration` | `praenora_workflow_tick_duration_nanoseconds`, a gauge |
+| `praenora.workflow.tick.duration` | `praenora_workflow_tick_duration_nanoseconds`, a summary, as the step's |
+| its `last` | `praenora_workflow_tick_last_duration_nanoseconds`, a gauge |
 | `praenora.workflow.uptime` | `praenora_workflow_uptime_nanoseconds`, a gauge |
+| `praenora.step.invocation.time` | `praenora_step_invocation_time_nanoseconds_total`, a counter |
+| `praenora.step.call.duration` | `praenora_step_call_duration_nanoseconds`, a gauge |
+| `praenora.step.load.duration` | `praenora_step_load_duration_nanoseconds`, a gauge |
+| `praenora.step.service.calls` | `praenora_step_service_calls_total`, a counter |
+| `praenora.step.service.time` | `praenora_step_service_time_nanoseconds_total`, a counter |
+| `praenora.workflow.tick.time` | `praenora_workflow_tick_time_nanoseconds_total`, a counter |
+| `praenora.workflow.start.duration` | `praenora_workflow_start_duration_nanoseconds`, a gauge |
+| `praenora.workflow.teardown.duration` | `praenora_workflow_teardown_duration_nanoseconds`, a gauge |
 
 - The metrics come in this order, each with one `# HELP` and one `# TYPE` line and then the
   samples of every run, in id order; a metric without samples is left out, and a server without
   runs answers an empty body.
 - A sample's labels are its point's attributes, each key with every character but `A-Z a-z 0-9 _`
-  replaced by `_` (`praenora_step`, `praenora_module`, `praenora_outcome`, `praenora_workflow`),
-  in the order of `metrics_json()` (sorted), then `praenora_run_number` and
+  replaced by `_` (`praenora_step`, `praenora_module`, `praenora_outcome`, `praenora_part`,
+  `praenora_call`, `praenora_service`, `praenora_workflow`), in the order of `metrics_json()`
+  (sorted), then `praenora_run_number` and
   `praenora_run_fingerprint`, then the summary's `quantile`. Label values escape `\` as `\\`, `"`
   as `\"` and the line feed as `\n`. Every line ends in a line feed.
 - Points of other names, and points that lack the fields they map, are left out.

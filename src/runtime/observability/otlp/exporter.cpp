@@ -16,9 +16,9 @@
 
 namespace praenora::detail {
 
-namespace {
-
 using Clock = std::chrono::steady_clock;
+
+namespace {
 
 std::size_t index_of(OtlpSignal signal) { return signal == OtlpSignal::metrics ? 0 : 1; }
 

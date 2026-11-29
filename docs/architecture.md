@@ -333,7 +333,7 @@ created instance, and a stop before `create` leaves the instance `loaded`.
 | The CLI's signal watcher | Turns SIGINT and SIGTERM (Ctrl+C on Windows) into `Workflow::request_stop()`. |
 | The control API's listener | With `praenora run --listen` or `praenora serve`: one thread accepts connections and 8 workers answer them. A handler queries runs and asks them to stop, and in serve mode opens and deletes them; it never runs a tick. |
 | A served run's driver | `praenora serve` drives each run it opened on a thread of its own, which calls `Workflow::run()`. |
-| A module host's reader | For a step in process mode, takes the module host's frames (log records, lookups, sink writes, results) as they arrive, and answers its requests of the shared compiled models. In the module host, a reader takes the runtime's frames and one thread makes every call of the instance. |
+| A module host's reader | For a step in process mode, takes the module host's frames (log records, lookups, sink writes, timing reports, results) as they arrive, and answers its requests of the shared compiled models. In the module host, a reader takes the runtime's frames and one thread makes every call of the instance. |
 
 Status and metrics queries, and `request_stop()`, may come from any thread while a run is in
 progress; they read a copy of the state kept under a mutex and never wait for module code. Modules

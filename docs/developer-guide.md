@@ -878,6 +878,62 @@ format is in [specs/observability.md](specs/observability.md#message-trace). For
 trace's last message records show what the failing step received; the lookup records after them
 show which services its failing call looked up, then those of the teardown's calls.
 
+## Timing profile
+
+Every run's status says where its time went: each step's `timings` (its load, its lifecycle calls,
+its invocations by part, from `prepare` and `library_wait` through `transport`, `module` and
+`services` to `check` and `validation`, and what it used of each service) and the workflow's
+(opening, starting, the ticks by part, the teardown), in the status file and in
+`praenora status --json` (its table prints none of them), the run record's
+`execution.final_status` and the metrics. For every tick and call on a timeline, `--trace-timings`
+(`outputs.trace_timings: true` in the configuration) writes the timing profile
+`trace/timings.json` into the output directory. A quick look without a viewer, the total time of
+each kind of span:
+
+```bash
+RUN="${TMPDIR:-/tmp}/praenora-timings"
+./build/dev/bin/praenora run examples/workflows/estimate-predict/workflow.yaml \
+    --module-path build/dev/modules --output-dir "$RUN" --overwrite --trace-timings
+python3 -c 'import collections, json, sys; t = collections.Counter(); [t.update({e["name"]: e["dur"]}) for e in json.load(open(sys.argv[1])) if e["ph"] == "X"]; [print(f"{n:12} {d / 1000:8.3f} ms") for n, d in t.most_common()]' "$RUN/trace/timings.json"
+```
+
+```text
+run            84.801 ms
+open           56.049 ms
+start          52.177 ms
+load           47.695 ms
+tick           31.798 ms
+invoke         21.961 ms
+check          10.219 ms
+call            8.880 ms
+module          8.625 ms
+validation      4.788 ms
+...
+```
+
+The spans nest (`run` holds `start`, the ticks and `teardown`, and `open` comes before it; an
+`invoke` holds its `prepare`, `library_wait`, `call` and `check`; a `check` its `validation`), so
+their totals overlap; `module` is on the steps' tracks, inside their `call` windows. Here the
+example's 12 ticks took about 32 of the run's 85 ms and the start most of the rest, nearly all of
+it loading the two module libraries; within the invocations, checking the results took a little
+more than the calls themselves, about half of it validation. The numbers are a Debug build's and
+differ from run to run. Open the file in Perfetto for the timeline itself
+([user-guide.md](user-guide.md#profiling-a-slow-run)); `--isolation process` adds a process per
+step, with the `module` spans that its module host measured. What the profile holds, and what each
+part means, is specified in [specs/observability.md](specs/observability.md#timing-profile).
+
+The performance probe writes a profile too: `praenora_perf --ticks N --validation strict
+--trace-timings` (CTest's `perf.timings`). Beside `perf.validation_strict`'s, its report shows what
+the profile costs within the ticks, whose durations then hold the formatting of each tick's spans
+into the writer's buffer in memory and a line of the workflow's output per tick (the output
+directory that the profile needs brings it). They do not hold the tick's own span or the write of
+the profile's lines of the tick, which the engine makes after it has measured the tick, nor the
+profile's start and end ([testing.md](testing.md#labels)). Three debug records of a step's
+logger say where a part of its time could not be measured: `service.untimed` (a provider's table
+of another build, whose calls count as the module's), `module_host.timing_dropped` and
+`module_host.timing_missing` (a module host's report of a call refused or missing, the call's
+module time unknown).
+
 ## Logging
 
 The runtime logs through its own spdlog loggers, never spdlog's default logger, so an application

@@ -248,11 +248,14 @@ praenora_add_gtest(praenora_unit_tests LABEL unit WHITEBOX
         unit/locale_test.cpp
         unit/runtime_context_test.cpp
         unit/run_record_test.cpp
+        unit/timing_writer_test.cpp
         unit/path_anchors_test.cpp
         unit/library_gate_test.cpp
         unit/channel_test.cpp
+        unit/timing_report_test.cpp
         unit/compiled_model_store_test.cpp
         unit/output_sink_test.cpp
+        unit/service_timing_test.cpp
         unit/sandbox_test.cpp
         unit/otlp_settings_test.cpp
         unit/otlp_json_test.cpp
@@ -474,9 +477,11 @@ add_subdirectory(isolation)
 
 # Integration tests: the public API through the shared library only, with the fixture modules and
 # the test catalog (integration/api_test.cpp), steps in module hosts
-# (integration/isolation_test.cpp) and, when the examples are built, the example workflow end to
-# end (integration/example_test.cpp), in module hosts too (integration/isolation_example_test.cpp).
-set(_praenora_integration_sources integration/api_test.cpp integration/isolation_test.cpp)
+# (integration/isolation_test.cpp), where the time of a run goes (integration/timings_test.cpp)
+# and, when the examples are built, the example workflow end to end
+# (integration/example_test.cpp), in module hosts too (integration/isolation_example_test.cpp).
+set(_praenora_integration_sources integration/api_test.cpp integration/isolation_test.cpp
+    integration/timings_test.cpp)
 if(PRAENORA_BUILD_EXAMPLES)
     list(APPEND _praenora_integration_sources integration/example_test.cpp
         integration/isolation_example_test.cpp)
@@ -488,8 +493,14 @@ endif()
 if(NOT PRAENORA_WITH_PYTHON_ENVIRONMENT)
     list(APPEND _praenora_integration_sources integration/python_module_validation_test.cpp)
 endif()
+# The tests of the timing profile check its SHA-256 with the runtime's own implementation
+# (core/sha256.cpp, which needs no other part of the runtime), compiled into the executable: only
+# those two sources see the runtime's internal headers.
+list(APPEND _praenora_integration_sources ../src/runtime/core/sha256.cpp)
 praenora_add_gtest(praenora_integration_tests LABEL integration SANDBOX_SKIP
     SOURCES ${_praenora_integration_sources})
+set_source_files_properties(integration/timings_test.cpp ../src/runtime/core/sha256.cpp
+    PROPERTIES INCLUDE_DIRECTORIES "${PROJECT_SOURCE_DIR}/src/runtime")
 # The build's document formats, "<kind>=<version>" pairs separated by ','.
 list(JOIN PRAENORA_FORMAT_VERSIONS "," _praenora_format_versions)
 target_compile_definitions(praenora_integration_tests PRIVATE
@@ -621,7 +632,8 @@ endif()
 # in two processes (tests/providers).
 add_subdirectory(providers)
 
-# Performance probe (label perf): praenora_perf and its two report-only runs (tests/perf).
+# Performance probe (label perf): praenora_perf and its four report-only runs, three on Windows,
+# which has no module host (tests/perf).
 add_subdirectory(perf)
 
 # Documentation test (label docs): the documentation checked against the source tree (tests/docs).

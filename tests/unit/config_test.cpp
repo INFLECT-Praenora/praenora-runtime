@@ -284,6 +284,44 @@ observability: { status_file: status.json }
     EXPECT_EQ(refused.diagnostics.at(0).code, ErrorCode::INVALID_ARGUMENT) << refused.to_text();
 }
 
+TEST(Config, TraceTimingsDefaultsToFalse) {
+    ScratchDir scratch;
+    {
+        ValidationReport report;
+        const WorkflowConfig config = load_text(scratch.path(), kMinimal, report);
+        ASSERT_TRUE(report.ok()) << report.to_text();
+        EXPECT_FALSE(config.trace_timings);
+    }
+    const std::string traced = std::string(kMinimal) + "outputs: { trace_timings: true }\n";
+    {
+        ValidationReport report;
+        const WorkflowConfig config = load_text(scratch.path(), traced, report);
+        ASSERT_TRUE(report.ok()) << report.to_text();
+        EXPECT_TRUE(config.trace_timings);
+        EXPECT_FALSE(config.trace_messages); // the two traces are set apart
+    }
+    // The caller's setting wins, either way.
+    for (const bool wanted : {false, true}) {
+        SCOPED_TRACE(wanted);
+        WorkflowOptions overrides;
+        overrides.trace_timings = wanted;
+        ValidationReport report;
+        const WorkflowConfig config =
+            load_text(scratch.path(), wanted ? std::string(kMinimal) : traced, report, overrides);
+        ASSERT_TRUE(report.ok()) << report.to_text();
+        EXPECT_EQ(config.trace_timings, wanted);
+    }
+    // Only a boolean.
+    write_text_file(scratch.path() / "workflow.yaml",
+                    std::string(kMinimal) + "outputs: { trace_timings: yes please }\n");
+    ValidationReport report;
+    (void)read_workflow_config(scratch.path() / "workflow.yaml", report);
+    ASSERT_FALSE(report.ok());
+    EXPECT_EQ(report.diagnostics.at(0).code, ErrorCode::SCHEMA_VIOLATION) << report.to_text();
+    EXPECT_EQ(report.diagnostics.at(0).location.pointer, "/outputs/trace_timings")
+        << report.to_text();
+}
+
 namespace {
 
 // The configuration of test.chain with `run` and four steps: a sets no isolation, b sets mode

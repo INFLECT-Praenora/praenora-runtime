@@ -33,7 +33,7 @@ using nlohmann::json;
 // shares with the Python extension (src/frontend).
 const std::string kUsage =
     "usage: praenora run <config.yaml> [--ticks N] [--seed S] [--output-dir D] [--overwrite]\n"
-    "                    [--trace] [--status-file F] [--isolation " +
+    "                    [--trace] [--trace-timings] [--status-file F] [--isolation " +
     frontend::names_of(frontend::kIsolationModes, "|", "|") +
     "]\n"
     "                    [--log-level L] [--log-format " +
@@ -59,6 +59,8 @@ const std::string kUsage =
     "  --overwrite            replace an earlier run in the output directory\n"
     "  --trace                trace every message and service lookup to\n"
     "                         <output-dir>/trace/messages.jsonl\n"
+    "  --trace-timings        write a timing profile of the run, where its time went, to\n"
+    "                         <output-dir>/trace/timings.json (opens in ui.perfetto.dev)\n"
     "  --status-file F        keep a status file at F, in place of the configuration's;\n"
     "                         \"\" for none\n"
     "  --isolation M          " +
@@ -73,9 +75,10 @@ const std::string kUsage =
 
 // The command's flags: its own and a listener's.
 std::vector<Flag> flags() {
-    std::vector<Flag> result = {{"--ticks", true},    {"--seed", true}, {"--output-dir", true},
-                                {"--overwrite"},      {"--trace"},      {"--status-file", true},
-                                {"--isolation", true}};
+    std::vector<Flag> result = {{"--ticks", true},      {"--seed", true},
+                                {"--output-dir", true}, {"--overwrite"},
+                                {"--trace"},            {"--trace-timings"},
+                                {"--status-file", true}, {"--isolation", true}};
     const std::vector<Flag>& listening = listen_flags();
     result.insert(result.end(), listening.begin(), listening.end());
     return result;
@@ -130,6 +133,9 @@ int command_run(const std::vector<std::string>& args) {
             options.overwrite = arguments.has("--overwrite");
             if (arguments.has("--trace")) {
                 options.trace_messages = true;
+            }
+            if (arguments.has("--trace-timings")) {
+                options.trace_timings = true;
             }
             options.status_file = arguments.value("--status-file");
             if (const auto mode = arguments.value("--isolation")) {

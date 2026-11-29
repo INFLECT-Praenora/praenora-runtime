@@ -66,6 +66,9 @@ struct WorkflowOptions {
     std::optional<std::string> output_dir;
     bool overwrite = false; // allow an output directory that holds an earlier run
     std::optional<bool> trace_messages;
+    // Whether to write the run's timing profile, trace/timings.json in the output directory
+    // (outputs.trace_timings; docs/specs/observability.md#timing-profile).
+    std::optional<bool> trace_timings;
     // An empty status_file means no status file, in place of the configuration's.
     std::optional<std::string> status_file;
     // The run's logging, each setting on its own (see Runtime): these win over the environment,

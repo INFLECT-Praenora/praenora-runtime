@@ -156,6 +156,38 @@ roadrunner provider.
 Windows has no module host in this version, so there Python steps run in the tool's process only,
 and the Python front end cannot run them.
 
+Timing profile of a run ([ADR-0046](docs/adr/ADR-0046-timing-profile-of-a-run.md), Proposed):
+every run's status snapshot, so also the status file, the control API, the run record's
+`execution.final_status` and Python, says where the run's time went: each step's `timings` (its
+module's load, its lifecycle calls with their outcomes, its invocations split into the exclusive
+parts `prepare`, `library_wait`, `transport`, `module`, `services`, `check` and `validation`, and,
+per service key, its calls through the public services and its lookups through `get_service`) and
+the workflow's (opening, the start and the providers' loads in it, the ticks' statistics and parts,
+the teardown), with metric points of them (`metrics_json()`, OTLP, Prometheus), where
+`praenora.workflow.tick.duration` is now a summary. With `outputs.trace_timings`
+(`praenora run --trace-timings`, Python `trace_timings=`, the control API's `trace_timings`) and an
+output directory, a run also writes its timing profile, `trace/timings.json`: a timeline of every
+tick, call, service call and lookup in the Chrome trace event format, which Perfetto opens, named
+by the run record's `execution.timings`. The calls a module makes to `praenora.simulation@0`,
+`praenora.model-conversion@0` and `praenora.python@0` are timed by forwarding tables of the
+providers' tables that the host API's `get_service` hands out, in module hosts too, which report
+each call's timing to the runtime in a channel frame of their own (`timing`); the functions of a
+compiled model's kernel are not timed. None of it changes a run's outputs, message trace,
+reproducibility section or fingerprint. Specified in
+[docs/specs/observability.md](docs/specs/observability.md#timing-profile) (with the snapshot's
+timings and the metric points),
+[docs/specs/runtime-services.md](docs/specs/runtime-services.md#timing) and
+[docs/specs/process-isolation.md](docs/specs/process-isolation.md#timing-reports); tracing spans
+are still OQ-33. Verified on macOS arm64 with AppleClang, each preset built and tested from a shell
+outside any sandbox with `PRAENORA_TESTS_REQUIRE_LISTENERS=1`, every build without compiler
+warnings: every test of the Debug and Release builds (1347 each), of the AddressSanitizer and
+ThreadSanitizer builds (1345 each; `python.unittest` disabled as in every sanitizer tree), of a
+build with the roadrunner and antimony providers (1485) and, with the Python environment, of the
+Debug build (1446), its ThreadSanitizer build (1444) and a build with both providers (1586); and
+`ci-macos-arm64-release` with warnings as errors (1586), with Homebrew's packages and a dependency
+bundle built locally, on which its linker printed notes. Not yet verified: Linux and Windows (CI),
+and the Python environment's AddressSanitizer build.
+
 ## Setup and commands
 
 **Dependencies.** CMake 3.24+; Ninja (Linux, macOS) or Visual Studio 2022 (Windows); GCC 9+,
@@ -371,6 +403,17 @@ this process runs in a sandbox already, ...", which the `SKIP_REGULAR_EXPRESSION
 executables names (`praenora_add_gtest(... SANDBOX_SKIP)`), so CTest shows them as skipped; run
 `ctest --preset dev -L 'isolation|integration'` from an unsandboxed shell to run them
 ([docs/testing.md](docs/testing.md#module-hosts)).
+The timing profile's tests: `TimingWriter.*`, `TimingReport.*` and `ServiceTiming.*` (label
+`unit`, in `praenora_unit_tests`: the profile's writer, a module host's timing report, and the
+forwarding tables against fake provider tables), beside the timing cases of `Metrics.*`,
+`MetricsJson.*`, `StatusJson.*`, `OtlpJson.*`, `Prometheus.*`, `Channel.*`, `Config.*` and
+`RunRecord.*`; `RunTimings.*` and `TimingFile.*` (label `integration`, in
+`praenora_integration_tests`: the parts measured in runs, in module hosts too, and the profile's
+events, nesting, tracks and failures); `Isolation.MalformedTimingFrameIsDropped`,
+`Isolation.TimingFrameMissingIsTolerated` and the other timing cases of `Isolation.*` (label
+`isolation`); `cli.run.trace_timings` and `cli.run.help_lists_trace_timings`; the Python
+`WorkflowTimingsTest` in `python.unittest`; `perf.timings`; and, with the Python environment,
+`PythonModuleRun.ServiceTimeIsCounted`.
 The `contract` label also holds the tests of provider libraries as files,
 `providers.<provider>.exports` (the library exports only the provider entry point) and
 `providers.<provider>.processes` (two fresh processes print the same bytes), for `test-simulation`
@@ -450,7 +493,8 @@ failing one keeps everything. It also holds `install.package`, whose driver,
 and checks its name, its `.sha256` file and its files against an installation, byte for byte,
 and that there is no source package. Builds without install rules (`PRAENORA_INSTALL=OFF`) have
 neither. The `perf` label holds `perf.validation_strict` and `perf.validation_off`, which run
-`praenora_perf` for 2000 ticks and print its JSON report, and, except on Windows,
+`praenora_perf` for 2000 ticks and print its JSON report, `perf.timings`, the same with
+validation and the timing profile written (`--trace-timings`), and, except on Windows,
 `perf.process_isolation`, the same with validation and every step in a module host; they fail only
 when the probe fails or prints no report, never on timings. Both labels also pass in the sanitizer
 trees, whose flags reach the consumer builds. The `docs` label holds `docs.consistency`, the CMake
@@ -560,10 +604,13 @@ include/praenora/sdk/         SDK: abi.h, status.h, simulation.h (the simulation
                               Python modules), testing.hpp (version.h generated)
 src/runtime/                  runtime internals, one directory per component (api/, catalog/,
                               compat/, config/, core/, discovery/, document/, engine/, graph/,
-                              instance/, io/, isolation/ (process isolation: the channel to a
-                              module host, the runtime's side of one, child processes, the
-                              module host's own server, the store of shared compiled models,
-                              and the sandbox profiles), loader/, observability/ (logs, metrics,
+                              instance/ (module instances; service_timing: the forwarding
+                              tables that time the public services' calls), io/ (the files of a
+                              run; timing_writer: the timing profile's writer), isolation/
+                              (process isolation: the channel to a module host, the runtime's
+                              side of one, child processes, the module host's own server, a
+                              call's timing report, the store of shared compiled models, and
+                              the sandbox profiles), loader/, observability/ (logs, metrics,
                               status, the status file, and otlp/: the OTLP export's settings,
                               encoders, HTTP client, exporter and log sink),
                               platform/{posix,windows}/, provider/ (provider manifests, index and

@@ -1,7 +1,9 @@
 #include "observability/otlp/otlp_json.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <utility>
@@ -104,6 +106,38 @@ json data_point(json attributes, const std::optional<std::int64_t>& start, std::
     return point;
 }
 
+// The points of metrics_json() that go out, by name: counters as monotonic cumulative sums,
+// gauges as gauges, and each summary as an OTLP summary with the gauge of its last value.
+constexpr const char* kSums[] = {
+    "praenora.step.invocations",
+    "praenora.workflow.ticks",
+    "praenora.step.invocation.time",
+    "praenora.step.service.calls",
+    "praenora.step.service.time",
+    "praenora.workflow.tick.time",
+};
+constexpr const char* kGauges[] = {
+    "praenora.workflow.uptime",
+    "praenora.step.call.duration",
+    "praenora.step.load.duration",
+    "praenora.workflow.start.duration",
+    "praenora.workflow.teardown.duration",
+};
+constexpr std::pair<const char*, const char*> kSummaries[] = {
+    {"praenora.step.invocation.duration", "praenora.step.invocation.last_duration"},
+    {"praenora.workflow.tick.duration", "praenora.workflow.tick.last_duration"},
+};
+
+template <std::size_t N>
+bool listed(const char* const (&names)[N], const std::string& name) {
+    for (const char* listed_name : names) {
+        if (name == listed_name) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // One run's points of `document` (a metrics_json() document) added to `metrics`.
 void add_run(Metrics& metrics, const json& document, const OtlpRunMetrics& run) {
     if (!document.is_object() || !document.contains("metrics") ||
@@ -126,8 +160,10 @@ void add_run(Metrics& metrics, const json& document, const OtlpRunMetrics& run) 
         attributes.push_back(key_value("praenora.run.number", int_value(run.run_number)));
         attributes.push_back(key_value("praenora.run.fingerprint", string_value(run.fingerprint)));
 
-        if ((name == "praenora.step.invocations" || name == "praenora.workflow.ticks") &&
-            kind == "counter") {
+        const auto summary_names =
+            std::find_if(std::begin(kSummaries), std::end(kSummaries),
+                         [&](const auto& names) { return name == names.first; });
+        if (listed(kSums, name) && kind == "counter") {
             const std::optional<std::string> value = integer_text(point.value("value", json()));
             if (!value) {
                 continue;
@@ -135,9 +171,7 @@ void add_run(Metrics& metrics, const json& document, const OtlpRunMetrics& run) 
             json sum = data_point(std::move(attributes), run.start_unix_ns, run.time_unix_ns);
             sum["asInt"] = *value;
             metrics.points(name, unit, Metrics::Kind::sum).push_back(std::move(sum));
-        } else if ((name == "praenora.workflow.tick.duration" ||
-                    name == "praenora.workflow.uptime") &&
-                   kind == "gauge") {
+        } else if (listed(kGauges, name) && kind == "gauge") {
             const std::optional<std::string> value = integer_text(point.value("value", json()));
             if (!value) {
                 continue;
@@ -145,7 +179,7 @@ void add_run(Metrics& metrics, const json& document, const OtlpRunMetrics& run) 
             json gauge = data_point(std::move(attributes), std::nullopt, run.time_unix_ns);
             gauge["asInt"] = *value;
             metrics.points(name, unit, Metrics::Kind::gauge).push_back(std::move(gauge));
-        } else if (name == "praenora.step.invocation.duration" && kind == "summary") {
+        } else if (summary_names != std::end(kSummaries) && kind == "summary") {
             const json summary = point.value("summary", json());
             if (!summary.is_object()) {
                 continue;
@@ -177,7 +211,7 @@ void add_run(Metrics& metrics, const json& document, const OtlpRunMetrics& run) 
                 summary_point["quantileValues"] = std::move(quantiles);
             }
             metrics.points(name, unit, Metrics::Kind::summary).push_back(std::move(summary_point));
-            metrics.points("praenora.step.invocation.last_duration", "ns", Metrics::Kind::gauge)
+            metrics.points(summary_names->second, "ns", Metrics::Kind::gauge)
                 .push_back(std::move(last_point));
         }
     }

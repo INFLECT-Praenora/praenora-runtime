@@ -283,6 +283,10 @@ class Workflow:
         trace_messages: whether every message, and the runtime services each call into a
             module looks up, are traced to <output_dir>/trace/messages.jsonl; None keeps the
             configuration's setting.
+        trace_timings: whether the run writes its timing profile, where its time went, to
+            <output_dir>/trace/timings.json (the Chrome trace event format, which
+            ui.perfetto.dev opens; the run record's execution.timings names it); None keeps the
+            configuration's outputs.trace_timings. The status's timings are kept either way.
         status_file: keep a status file there (read_status() reads it), in place of the
             configuration's observability.status_file; "" for none.
         isolation: where every step's module instance runs, in place of the configuration's
@@ -300,7 +304,7 @@ class Workflow:
     def __init__(self, config, module_paths=None, output_dir=None, seed=None, log_level=None, *,
                  ticks=None, overwrite=False, trace_messages=None, status_file=None,
                  log_format=None, log_file=None, catalog_paths=None, provider_paths=None,
-                 isolation=None):
+                 isolation=None, trace_timings=None):
         options = {
             "module_paths": None if module_paths is None else _paths(module_paths),
             "provider_paths": None if provider_paths is None else _paths(provider_paths),
@@ -310,6 +314,7 @@ class Workflow:
             "ticks": ticks,
             "overwrite": bool(overwrite),
             "trace_messages": None if trace_messages is None else bool(trace_messages),
+            "trace_timings": None if trace_timings is None else bool(trace_timings),
             "status_file": None if status_file is None else _path(status_file),
             "log_level": log_level,
             "log_format": log_format,

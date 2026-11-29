@@ -241,6 +241,11 @@ RunRequest parse_run_request(const std::string& body) {
                 throw body_error("'trace_messages' must be true or false", key);
             }
             request.trace_messages = value.get<bool>();
+        } else if (key == "trace_timings") {
+            if (!value.is_boolean()) {
+                throw body_error("'trace_timings' must be true or false", key);
+            }
+            request.trace_timings = value.get<bool>();
         } else if (key == "isolation") {
             const std::optional<IsolationMode> mode =
                 value.is_string() ? frontend::isolation_mode(value.get_ref<const std::string&>())
@@ -252,8 +257,8 @@ RunRequest parse_run_request(const std::string& body) {
             request.isolation = mode;
         } else {
             throw body_error("the body of POST /v0/runs has no field '" + key +
-                                 "'; its fields are configuration, seed, ticks, trace_messages "
-                                 "and isolation",
+                                 "'; its fields are configuration, seed, ticks, trace_messages, "
+                                 "trace_timings and isolation",
                              key);
         }
     }

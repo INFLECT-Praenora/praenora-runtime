@@ -236,6 +236,37 @@ TEST(ControlApi, CreateBodyIsChecked) {
     EXPECT_EQ(body_of(unknown).at("location").at("pointer"), "/colour");
 }
 
+TEST(ControlApi, PostRunAcceptsTraceTimings) {
+    FakeSource source(ServerMode::serve);
+    const ControlApi api(runtime(), source, settings());
+    for (const bool wanted : {true, false}) {
+        SCOPED_TRACE(wanted);
+        const Response response =
+            api.handle(post_json("/v0/runs", std::string(R"({"configuration":"a.yaml",)") +
+                                                 R"("trace_timings":)" +
+                                                 (wanted ? "true" : "false") + "}"));
+        ASSERT_EQ(response.status, 201) << response.body;
+        EXPECT_EQ(source.created.back().trace_timings, std::optional<bool>(wanted));
+        EXPECT_FALSE(source.created.back().trace_messages.has_value());
+    }
+    ASSERT_EQ(api.handle(post_json("/v0/runs", R"({"configuration":"a.yaml"})")).status, 201);
+    EXPECT_FALSE(source.created.back().trace_timings.has_value());
+
+    // Only a boolean.
+    const std::size_t created = source.created.size();
+    for (const char* body : {R"({"configuration":"a.yaml","trace_timings":1})",
+                             R"({"configuration":"a.yaml","trace_timings":"true"})",
+                             R"({"configuration":"a.yaml","trace_timings":null})"}) {
+        SCOPED_TRACE(body);
+        const Response response = api.handle(post_json("/v0/runs", body));
+        expect_error(response, 400, ErrorCode::INVALID_ARGUMENT);
+        EXPECT_TRUE(contains(body_of(response).at("message").get<std::string>(), "trace_timings"))
+            << response.body;
+        EXPECT_EQ(body_of(response).at("location").at("pointer"), "/trace_timings");
+    }
+    EXPECT_EQ(source.created.size(), created);
+}
+
 TEST(ControlApi, RunModeAnswers404ForCreateAndDelete) {
     const auto source = source_with_runs(ServerMode::run);
     const ControlApi api(runtime(), *source, settings());

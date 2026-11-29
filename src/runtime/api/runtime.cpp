@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <set>
@@ -443,11 +444,13 @@ struct Runtime::Impl {
     }
 
     // CONFIG_INVALID when a log file lies at or under a path that the run's output directory `dir`
-    // manages (outputs/, trace/, status.json, run-record.json): an overwrite would remove it while
-    // it is open, and log files are kept across runs. Checks the run's log file (`run`, from the
-    // overrides, the configuration or RuntimeOptions::logging) and the runtime's own, before
-    // anything is created or removed: by their resolved absolute paths, and, where the paths
-    // exist, by asking the file system whether they are the same objects (lies_in()).
+    // manages (outputs/, trace/ (the message trace and the timing profile, trace/timings.json),
+    // status.json, run-record.json): an overwrite would remove it while it is open, and log files
+    // are kept across runs; and the run would write its own file over one there. Checks the run's
+    // log file (`run`, from the overrides, the configuration or RuntimeOptions::logging) and the
+    // runtime's own, before anything is created or removed: by their resolved absolute paths, and,
+    // where the paths exist, by asking the file system whether they are the same objects
+    // (lies_in()).
     void refuse_managed_log_files(const fs::path& dir, const detail::WorkflowConfig& config,
                                   const WorkflowOptions& overrides, const LogOptions& run) const {
         struct LogFile {
@@ -807,6 +810,8 @@ std::string Runtime::schema(const std::string& kind,
 
 std::unique_ptr<Workflow> Runtime::open(const std::string& config_path,
                                         const WorkflowOptions& options) const {
+    // The run's open part starts here, before the configuration is read.
+    const auto opening = std::chrono::steady_clock::now();
     ValidationReport report;
     std::optional<detail::ValidatedWorkflow> workflow = detail::validate_workflow(
         detail::path_from_utf8(config_path), *impl_->context, options, report);
@@ -826,7 +831,7 @@ std::unique_ptr<Workflow> Runtime::open(const std::string& config_path,
         impl_->refuse_managed_log_files(*dir, workflow->config, options, logging);
     }
     auto impl = std::make_unique<Workflow::Impl>(impl_->context, std::move(*workflow), logging,
-                                                 options.overwrite);
+                                                 options.overwrite, opening);
     std::unique_ptr<Workflow> opened(new Workflow(std::move(impl)));
     // Taken last, once nothing can fail any more: an open() that throws takes no number. The OTLP
     // export names the run by it from now on.

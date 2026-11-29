@@ -1,0 +1,1150 @@
+// The forwarding tables of the public runtime services and the timing state of an instance
+// (instance/service_timing.hpp): every function forwarded with its arguments and results as they
+// are and its handles unwrapped, the providers' tables handed out when their header is another
+// build's, the kernel left as the provider's, which instance a call is charged to, the cap on a
+// call's events, and handles and calls that outlive their instance's call or the instance itself.
+// The providers are fakes that count their calls and keep what they were given; each test has
+// tables of its own, since a forwarding table lives for the process.
+#include "instance/service_timing.hpp"
+
+#include "text_sink.hpp"
+
+#include <praenora/sdk/model_conversion.h>
+#include <praenora/sdk/python.h>
+#include <praenora/sdk/simulation.h>
+#include <praenora/sdk/status.h>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+using praenora::ServiceTimings;
+using praenora::detail::admit_reported_keys;
+using praenora::detail::CallTiming;
+using praenora::detail::CurrentCall;
+using praenora::detail::forget_timing_state;
+using praenora::detail::kMaxLookupKeys;
+using praenora::detail::kMaxLookupNameBytes;
+using praenora::detail::kMaxTimedEventsPerCall;
+using praenora::detail::register_timing_state;
+using praenora::detail::reported_name_bytes;
+using praenora::detail::timed_service_table;
+using praenora::detail::TimedEvent;
+using praenora::detail::timing_state_of;
+using praenora::detail::TimingState;
+using praenora::test::TextSink;
+
+namespace {
+
+// Each function of a fake returns a status of its own (kStatus + its number), which the forwarding
+// table must return as it is.
+constexpr praenora_status kStatus = PRAENORA_STATUS_MODULE_BASE;
+
+praenora_bytes bytes(const std::string& text) { return praenora_bytes{text.data(), text.size()}; }
+
+// A provider handle of a fake: its address is the handle, `owner` the fake.
+template <class Fake> struct FakeHandle {
+    Fake* owner;
+};
+
+// A fake simulation provider: its table, how often each function was called and what it was
+// called with last, and the handles it hands out. `sleep`: how long simulate() takes.
+struct FakeSimulation {
+    FakeSimulation() {
+        table.header.abi_major = PRAENORA_SIMULATION_SERVICE_MAJOR;
+        table.header.abi_minor = PRAENORA_SIMULATION_SERVICE_MINOR;
+        table.header.struct_size = static_cast<std::uint32_t>(sizeof(praenora_simulation_v0));
+        table.header.reserved = 0;
+        table.context = this;
+        table.describe = &describe;
+        table.open_session = &open_session;
+        table.describe_model = &describe_model;
+        table.simulate = &simulate;
+        table.prepare = &prepare;
+        table.run = &run;
+        table.run_batch = &run_batch;
+        table.open_kernel = &open_kernel;
+        table.close_kernel = &close_kernel;
+        table.close_plan = &close_plan;
+        table.close_session = &close_session;
+    }
+    FakeSimulation(const FakeSimulation&) = delete;
+    FakeSimulation& operator=(const FakeSimulation&) = delete;
+
+    praenora_simulation_session* session_handle() {
+        return reinterpret_cast<praenora_simulation_session*>(&session);
+    }
+    praenora_simulation_plan* plan_handle() {
+        return reinterpret_cast<praenora_simulation_plan*>(&plan);
+    }
+    static FakeSimulation* of(void* context) { return static_cast<FakeSimulation*>(context); }
+    static FakeSimulation* of(praenora_simulation_session* handle) {
+        return reinterpret_cast<FakeHandle<FakeSimulation>*>(handle)->owner;
+    }
+    static FakeSimulation* of(praenora_simulation_plan* handle) {
+        return reinterpret_cast<FakeHandle<FakeSimulation>*>(handle)->owner;
+    }
+
+    static praenora_status PRAENORA_CALL describe(void* context, praenora_sink* out_json) {
+        FakeSimulation* fake = of(context);
+        ++fake->calls.describe;
+        fake->sink = out_json;
+        return kStatus + 1;
+    }
+    static praenora_status PRAENORA_CALL open_session(void* context, const praenora_host_api* host,
+                                                      praenora_bytes model, praenora_bytes options,
+                                                      praenora_simulation_session** out_session,
+                                                      praenora_sink* error_json) {
+        FakeSimulation* fake = of(context);
+        ++fake->calls.open_session;
+        fake->host = host;
+        fake->data = model.data;
+        fake->data2 = options.data;
+        fake->error = error_json;
+        *out_session = fake->session_handle();
+        return PRAENORA_STATUS_OK;
+    }
+    static praenora_status PRAENORA_CALL describe_model(praenora_simulation_session* session,
+                                                        const praenora_host_api* host,
+                                                        praenora_sink* out_json,
+                                                        praenora_sink* error_json) {
+        FakeSimulation* fake = of(session);
+        ++fake->calls.describe_model;
+        if (!fake->quiet) {
+            fake->handle = session;
+            fake->host = host;
+            fake->sink = out_json;
+            fake->error = error_json;
+        }
+        return kStatus + 3;
+    }
+    static praenora_status PRAENORA_CALL simulate(praenora_simulation_session* session,
+                                                  const praenora_host_api* host,
+                                                  praenora_bytes request, praenora_sink* result,
+                                                  praenora_sink* error_json) {
+        FakeSimulation* fake = of(session);
+        ++fake->calls.simulate;
+        if (!fake->quiet) {
+            fake->handle = session;
+            fake->host = host;
+            fake->data = request.data;
+            fake->sink = result;
+            fake->error = error_json;
+        }
+        if (fake->sleep.count() > 0) {
+            std::this_thread::sleep_for(fake->sleep);
+        }
+        return kStatus + 4;
+    }
+    static praenora_status PRAENORA_CALL prepare(praenora_simulation_session* session,
+                                                 const praenora_host_api* host,
+                                                 praenora_bytes plan_json,
+                                                 praenora_simulation_plan** out_plan,
+                                                 praenora_sink* info_json,
+                                                 praenora_sink* error_json) {
+        FakeSimulation* fake = of(session);
+        ++fake->calls.prepare;
+        fake->handle = session;
+        fake->host = host;
+        fake->data = plan_json.data;
+        fake->sink = info_json;
+        fake->error = error_json;
+        *out_plan = fake->plan_handle();
+        return PRAENORA_STATUS_OK;
+    }
+    static praenora_status PRAENORA_CALL run(praenora_simulation_plan* plan,
+                                             const praenora_host_api* host, const double* values,
+                                             std::uint64_t value_count, double* out,
+                                             std::uint64_t out_count, std::int32_t* outcome,
+                                             praenora_sink* failure_json,
+                                             praenora_sink* error_json) {
+        FakeSimulation* fake = of(plan);
+        ++fake->calls.run;
+        fake->handle = plan;
+        fake->host = host;
+        fake->values = values;
+        fake->counts = {value_count, out_count};
+        fake->sink = failure_json;
+        fake->error = error_json;
+        out[0] = values[0] * 2;
+        *outcome = PRAENORA_SIMULATION_RUN_FAILED;
+        return kStatus + 6;
+    }
+    static praenora_status PRAENORA_CALL run_batch(praenora_simulation_plan* plan,
+                                                   const praenora_host_api* host,
+                                                   const double* values, std::uint64_t value_count,
+                                                   std::uint64_t set_count, double* out,
+                                                   std::uint64_t out_count, std::int32_t* outcomes,
+                                                   praenora_sink* error_json) {
+        FakeSimulation* fake = of(plan);
+        ++fake->calls.run_batch;
+        fake->handle = plan;
+        fake->host = host;
+        fake->values = values;
+        fake->counts = {value_count, set_count, out_count};
+        fake->error = error_json;
+        out[0] = values[0] * 3;
+        outcomes[0] = PRAENORA_SIMULATION_RUN_OK;
+        return kStatus + 7;
+    }
+    static praenora_status PRAENORA_CALL rhs(void*, double, const double*, double*) {
+        return PRAENORA_STATUS_OK;
+    }
+    static praenora_status PRAENORA_CALL open_kernel(praenora_simulation_session* session,
+                                                     const praenora_host_api* host,
+                                                     praenora_bytes options,
+                                                     praenora_simulation_kernel* out_kernel,
+                                                     praenora_sink* error_json) {
+        FakeSimulation* fake = of(session);
+        ++fake->calls.open_kernel;
+        fake->handle = session;
+        fake->host = host;
+        fake->data = options.data;
+        fake->error = error_json;
+        out_kernel->model = &fake->kernel_model;
+        out_kernel->state_count = 2;
+        out_kernel->rhs = &rhs;
+        return kStatus + 8;
+    }
+    static void PRAENORA_CALL close_kernel(praenora_simulation_kernel* kernel) {
+        ++static_cast<FakeHandle<FakeSimulation>*>(kernel->model)->owner->calls.close_kernel;
+    }
+    static void PRAENORA_CALL close_plan(praenora_simulation_plan* plan) {
+        FakeSimulation* fake = of(plan);
+        ++fake->calls.close_plan;
+        fake->handle = plan;
+    }
+    static void PRAENORA_CALL close_session(praenora_simulation_session* session) {
+        FakeSimulation* fake = of(session);
+        ++fake->calls.close_session;
+        fake->handle = session;
+    }
+
+    praenora_simulation_v0 table{};
+    FakeHandle<FakeSimulation> session{this}, plan{this}, kernel_model{this};
+    struct Calls {
+        std::atomic<int> describe{0}, open_session{0}, describe_model{0}, simulate{0},
+            prepare{0}, run{0}, run_batch{0}, open_kernel{0}, close_kernel{0}, close_plan{0},
+            close_session{0};
+    } calls;
+    // What the last call was given, unless `quiet` (a test that calls from several threads).
+    bool quiet = false;
+    const void* handle = nullptr;
+    const praenora_host_api* host = nullptr;
+    const char* data = nullptr;
+    const char* data2 = nullptr;
+    praenora_sink* sink = nullptr;
+    praenora_sink* error = nullptr;
+    const double* values = nullptr;
+    std::vector<std::uint64_t> counts;
+    std::chrono::nanoseconds sleep{0};
+};
+
+// A fake model conversion provider, as FakeSimulation.
+struct FakeConversion {
+    FakeConversion() {
+        table.header.abi_major = PRAENORA_MODEL_CONVERSION_SERVICE_MAJOR;
+        table.header.abi_minor = PRAENORA_MODEL_CONVERSION_SERVICE_MINOR;
+        table.header.struct_size =
+            static_cast<std::uint32_t>(sizeof(praenora_model_conversion_v0));
+        table.header.reserved = 0;
+        table.context = this;
+        table.describe = &describe;
+        table.convert = &convert;
+    }
+    FakeConversion(const FakeConversion&) = delete;
+    FakeConversion& operator=(const FakeConversion&) = delete;
+
+    static praenora_status PRAENORA_CALL describe(void* context, praenora_sink* out_json) {
+        auto* fake = static_cast<FakeConversion*>(context);
+        ++fake->describes;
+        fake->sinks = {out_json};
+        return kStatus + 1;
+    }
+    static praenora_status PRAENORA_CALL convert(void* context, const praenora_host_api* host,
+                                                 praenora_bytes options, praenora_bytes source,
+                                                 praenora_sink* out_text,
+                                                 praenora_sink* report_json,
+                                                 praenora_sink* error_json) {
+        auto* fake = static_cast<FakeConversion*>(context);
+        ++fake->converts;
+        fake->host = host;
+        fake->data = {options.data, source.data};
+        fake->sinks = {out_text, report_json, error_json};
+        return kStatus + 2;
+    }
+
+    praenora_model_conversion_v0 table{};
+    int describes = 0, converts = 0;
+    const praenora_host_api* host = nullptr;
+    std::vector<const char*> data;
+    std::vector<praenora_sink*> sinks;
+};
+
+// A fake Python provider, as FakeSimulation.
+struct FakePython {
+    FakePython() {
+        table.header.abi_major = PRAENORA_PYTHON_SERVICE_MAJOR;
+        table.header.abi_minor = PRAENORA_PYTHON_SERVICE_MINOR;
+        table.header.struct_size = static_cast<std::uint32_t>(sizeof(praenora_python_v0));
+        table.header.reserved = 0;
+        table.context = this;
+        table.describe = &describe;
+        table.create_object = &create_object;
+        table.call = &call;
+        table.release_object = &release_object;
+    }
+    FakePython(const FakePython&) = delete;
+    FakePython& operator=(const FakePython&) = delete;
+
+    praenora_python_object* object_handle() {
+        return reinterpret_cast<praenora_python_object*>(&object);
+    }
+    static FakePython* of(praenora_python_object* handle) {
+        return reinterpret_cast<FakeHandle<FakePython>*>(handle)->owner;
+    }
+
+    static praenora_status PRAENORA_CALL describe(void* context, praenora_sink* out_json) {
+        auto* fake = static_cast<FakePython*>(context);
+        ++fake->describes;
+        fake->sinks = {out_json};
+        return kStatus + 1;
+    }
+    static praenora_status PRAENORA_CALL create_object(void* context,
+                                                       const praenora_host_api* host,
+                                                       praenora_bytes path, praenora_bytes digest,
+                                                       praenora_bytes name, praenora_bytes args,
+                                                       praenora_python_object** out_object,
+                                                       praenora_sink* error_json) {
+        auto* fake = static_cast<FakePython*>(context);
+        ++fake->creates;
+        fake->host = host;
+        fake->data = {path.data, digest.data, name.data, args.data};
+        fake->sinks = {error_json};
+        *out_object = fake->object_handle();
+        return PRAENORA_STATUS_OK;
+    }
+    static praenora_status PRAENORA_CALL call(praenora_python_object* object,
+                                              praenora_bytes method, praenora_bytes args,
+                                              praenora_sink* result_json,
+                                              praenora_sink* error_json) {
+        FakePython* fake = of(object);
+        ++fake->calls;
+        fake->handle = object;
+        fake->data = {method.data, args.data};
+        fake->sinks = {result_json, error_json};
+        return kStatus + 3;
+    }
+    static void PRAENORA_CALL release_object(praenora_python_object* object) {
+        FakePython* fake = of(object);
+        ++fake->releases;
+        fake->handle = object;
+    }
+
+    praenora_python_v0 table{};
+    FakeHandle<FakePython> object{this};
+    int describes = 0, creates = 0, calls = 0, releases = 0;
+    const void* handle = nullptr;
+    const praenora_host_api* host = nullptr;
+    std::vector<const char*> data;
+    std::vector<praenora_sink*> sinks;
+};
+
+const praenora_simulation_v0* simulation_table(FakeSimulation& fake) {
+    return static_cast<const praenora_simulation_v0*>(
+        timed_service_table(PRAENORA_SIMULATION_SERVICE, 0, &fake.table));
+}
+
+// What `timing` holds of the service `key`; zeros when it holds nothing.
+ServiceTimings services_of(const CallTiming& timing, const std::string& key) {
+    for (const auto& [name, service] : timing.services) {
+        if (name == key) {
+            return service;
+        }
+    }
+    return ServiceTimings{};
+}
+
+// The names of the events of `timing`, in order.
+std::vector<std::string> event_names(const CallTiming& timing) {
+    std::vector<std::string> names;
+    for (const auto& event : timing.events) {
+        names.push_back(event.name);
+    }
+    return names;
+}
+
+constexpr const char* kSimulation = "praenora.simulation@0";
+
+} // namespace
+
+TEST(ServiceTiming, ForwardsEveryFunction) {
+    static FakeSimulation fake;
+    const praenora_simulation_v0* table = simulation_table(fake);
+    ASSERT_NE(table, nullptr);
+    ASSERT_NE(table, &fake.table);
+    EXPECT_EQ(table->header.abi_major, PRAENORA_SIMULATION_SERVICE_MAJOR);
+    EXPECT_EQ(table->header.abi_minor, PRAENORA_SIMULATION_SERVICE_MINOR);
+    EXPECT_EQ(table->header.struct_size, sizeof(praenora_simulation_v0));
+    EXPECT_EQ(table->header.reserved, 0u);
+    EXPECT_NE(table->context, fake.table.context);
+    // One forwarding table per provider table and process.
+    EXPECT_EQ(simulation_table(fake), table);
+
+    const auto state = std::make_shared<TimingState>();
+    state->begin_call(true);
+    const praenora_host_api host{};
+    TextSink out, error;
+    const std::string model = "model", options = "{}", request = "{\"request\":1}";
+    {
+        const CurrentCall current(*state);
+        EXPECT_EQ(table->describe(table->context, out.get()), kStatus + 1);
+        EXPECT_EQ(fake.sink, out.get());
+
+        praenora_simulation_session* session = nullptr;
+        ASSERT_EQ(table->open_session(table->context, &host, bytes(model), bytes(options),
+                                      &session, error.get()),
+                  PRAENORA_STATUS_OK);
+        ASSERT_NE(session, nullptr);
+        EXPECT_NE(session, fake.session_handle()); // the runtime's handle
+        EXPECT_EQ(fake.host, &host);
+        EXPECT_EQ(fake.data, model.data());
+        EXPECT_EQ(fake.data2, options.data());
+        EXPECT_EQ(fake.error, error.get());
+
+        EXPECT_EQ(table->describe_model(session, &host, out.get(), error.get()), kStatus + 3);
+        EXPECT_EQ(fake.handle, fake.session_handle()); // unwrapped
+        EXPECT_EQ(fake.host, &host);
+        EXPECT_EQ(fake.sink, out.get());
+
+        EXPECT_EQ(table->simulate(session, &host, bytes(request), out.get(), error.get()),
+                  kStatus + 4);
+        EXPECT_EQ(fake.handle, fake.session_handle());
+        EXPECT_EQ(fake.data, request.data());
+        EXPECT_EQ(fake.sink, out.get());
+
+        praenora_simulation_plan* plan = nullptr;
+        ASSERT_EQ(table->prepare(session, &host, bytes(request), &plan, out.get(), error.get()),
+                  PRAENORA_STATUS_OK);
+        ASSERT_NE(plan, nullptr);
+        EXPECT_NE(plan, fake.plan_handle());
+        EXPECT_EQ(fake.handle, fake.session_handle());
+
+        double values[2] = {1.5, 2.5}, results[4] = {0, 0, 0, 0};
+        std::int32_t outcome = PRAENORA_SIMULATION_RUN_OK;
+        TextSink failure;
+        EXPECT_EQ(table->run(plan, &host, values, 2, results, 4, &outcome, failure.get(),
+                             error.get()),
+                  kStatus + 6);
+        EXPECT_EQ(fake.handle, fake.plan_handle());
+        EXPECT_EQ(fake.values, values);
+        EXPECT_EQ(fake.counts, (std::vector<std::uint64_t>{2, 4}));
+        EXPECT_EQ(fake.sink, failure.get());
+        EXPECT_EQ(results[0], 3.0);
+        EXPECT_EQ(outcome, PRAENORA_SIMULATION_RUN_FAILED);
+
+        std::int32_t outcomes[1] = {PRAENORA_SIMULATION_RUN_FAILED};
+        EXPECT_EQ(table->run_batch(plan, &host, values, 2, 1, results, 4, outcomes, error.get()),
+                  kStatus + 7);
+        EXPECT_EQ(fake.handle, fake.plan_handle());
+        EXPECT_EQ(fake.counts, (std::vector<std::uint64_t>{2, 1, 4}));
+        EXPECT_EQ(results[0], 4.5);
+        EXPECT_EQ(outcomes[0], PRAENORA_SIMULATION_RUN_OK);
+
+        praenora_simulation_kernel kernel{};
+        kernel.struct_size = static_cast<std::uint32_t>(sizeof kernel);
+        EXPECT_EQ(table->open_kernel(session, &host, bytes(options), &kernel, error.get()),
+                  kStatus + 8);
+        EXPECT_EQ(fake.handle, fake.session_handle());
+        table->close_kernel(&kernel);
+
+        table->close_plan(plan);
+        EXPECT_EQ(fake.handle, fake.plan_handle());
+        table->close_session(session);
+        EXPECT_EQ(fake.handle, fake.session_handle());
+    }
+    EXPECT_EQ(fake.calls.describe.load(), 1);
+    EXPECT_EQ(fake.calls.open_session.load(), 1);
+    EXPECT_EQ(fake.calls.describe_model.load(), 1);
+    EXPECT_EQ(fake.calls.simulate.load(), 1);
+    EXPECT_EQ(fake.calls.prepare.load(), 1);
+    EXPECT_EQ(fake.calls.run.load(), 1);
+    EXPECT_EQ(fake.calls.run_batch.load(), 1);
+    EXPECT_EQ(fake.calls.open_kernel.load(), 1);
+    EXPECT_EQ(fake.calls.close_kernel.load(), 1);
+    EXPECT_EQ(fake.calls.close_plan.load(), 1);
+    EXPECT_EQ(fake.calls.close_session.load(), 1);
+
+    // Each function but close_kernel, the provider's own, is timed, with an event of its own.
+    const CallTiming timing = state->end_call();
+    ASSERT_EQ(timing.services.size(), 1u);
+    EXPECT_EQ(timing.services.front().first, kSimulation);
+    EXPECT_EQ(timing.services.front().second.calls, 10u);
+    EXPECT_EQ(timing.services.front().second.lookups, 0u);
+    EXPECT_EQ(event_names(timing),
+              (std::vector<std::string>{
+                  "praenora.simulation.describe", "praenora.simulation.open_session",
+                  "praenora.simulation.describe_model", "praenora.simulation.simulate",
+                  "praenora.simulation.prepare", "praenora.simulation.run",
+                  "praenora.simulation.run_batch", "praenora.simulation.open_kernel",
+                  "praenora.simulation.close_plan", "praenora.simulation.close_session"}));
+    for (const auto& event : timing.events) {
+        EXPECT_EQ(event.service, kSimulation);
+        EXPECT_FALSE(event.other_thread) << event.name;
+        EXPECT_LE(event.start, event.end) << event.name;
+    }
+    EXPECT_EQ(timing.dropped, 0u);
+}
+
+TEST(ServiceTiming, ForwardsEveryModelConversionFunction) {
+    static FakeConversion fake;
+    const auto* table = static_cast<const praenora_model_conversion_v0*>(
+        timed_service_table(PRAENORA_MODEL_CONVERSION_SERVICE, 0, &fake.table));
+    ASSERT_NE(table, nullptr);
+    ASSERT_NE(table, &fake.table);
+    EXPECT_EQ(table->header.struct_size, sizeof(praenora_model_conversion_v0));
+    EXPECT_EQ(table->header.abi_minor, PRAENORA_MODEL_CONVERSION_SERVICE_MINOR);
+
+    const auto state = std::make_shared<TimingState>();
+    state->begin_call(true);
+    const praenora_host_api host{};
+    TextSink text, report, error;
+    const std::string options = "{}", source = "source";
+    {
+        const CurrentCall current(*state);
+        EXPECT_EQ(table->describe(table->context, text.get()), kStatus + 1);
+        EXPECT_EQ(fake.sinks, (std::vector<praenora_sink*>{text.get()}));
+        EXPECT_EQ(table->convert(table->context, &host, bytes(options), bytes(source), text.get(),
+                                 report.get(), error.get()),
+                  kStatus + 2);
+        EXPECT_EQ(fake.host, &host);
+        EXPECT_EQ(fake.data, (std::vector<const char*>{options.data(), source.data()}));
+        EXPECT_EQ(fake.sinks,
+                  (std::vector<praenora_sink*>{text.get(), report.get(), error.get()}));
+    }
+    EXPECT_EQ(fake.describes, 1);
+    EXPECT_EQ(fake.converts, 1);
+    const CallTiming timing = state->end_call();
+    EXPECT_EQ(services_of(timing, "praenora.model-conversion@0").calls, 2u);
+    EXPECT_EQ(event_names(timing),
+              (std::vector<std::string>{"praenora.model-conversion.describe",
+                                        "praenora.model-conversion.convert"}));
+}
+
+TEST(ServiceTiming, ForwardsEveryPythonFunction) {
+    static FakePython fake;
+    const auto* table = static_cast<const praenora_python_v0*>(
+        timed_service_table(PRAENORA_PYTHON_SERVICE, 0, &fake.table));
+    ASSERT_NE(table, nullptr);
+    ASSERT_NE(table, &fake.table);
+    EXPECT_EQ(table->header.struct_size, sizeof(praenora_python_v0));
+
+    const auto state = std::make_shared<TimingState>();
+    state->begin_call(true);
+    const praenora_host_api host{};
+    TextSink out, error;
+    const std::string path = "/p", digest = "d", name = "m:C", args = "{}", method = "go";
+    {
+        const CurrentCall current(*state);
+        EXPECT_EQ(table->describe(table->context, out.get()), kStatus + 1);
+        EXPECT_EQ(fake.sinks, (std::vector<praenora_sink*>{out.get()}));
+
+        praenora_python_object* object = nullptr;
+        ASSERT_EQ(table->create_object(table->context, &host, bytes(path), bytes(digest),
+                                       bytes(name), bytes(args), &object, error.get()),
+                  PRAENORA_STATUS_OK);
+        ASSERT_NE(object, nullptr);
+        EXPECT_NE(object, fake.object_handle());
+        EXPECT_EQ(fake.host, &host);
+        EXPECT_EQ(fake.data,
+                  (std::vector<const char*>{path.data(), digest.data(), name.data(), args.data()}));
+        EXPECT_EQ(fake.sinks, (std::vector<praenora_sink*>{error.get()}));
+
+        EXPECT_EQ(table->call(object, bytes(method), bytes(args), out.get(), error.get()),
+                  kStatus + 3);
+        EXPECT_EQ(fake.handle, fake.object_handle());
+        EXPECT_EQ(fake.data, (std::vector<const char*>{method.data(), args.data()}));
+        EXPECT_EQ(fake.sinks, (std::vector<praenora_sink*>{out.get(), error.get()}));
+
+        table->release_object(object);
+        EXPECT_EQ(fake.handle, fake.object_handle());
+        table->release_object(nullptr); // does nothing
+    }
+    EXPECT_EQ(fake.describes, 1);
+    EXPECT_EQ(fake.creates, 1);
+    EXPECT_EQ(fake.calls, 1);
+    EXPECT_EQ(fake.releases, 1);
+    const CallTiming timing = state->end_call();
+    EXPECT_EQ(services_of(timing, "praenora.python@0").calls, 4u);
+    EXPECT_EQ(event_names(timing),
+              (std::vector<std::string>{"praenora.python.describe", "praenora.python.create_object",
+                                        "praenora.python.call", "praenora.python.release_object"}));
+}
+
+// A NULL handle is refused by the forwarding table itself, without calling the provider and
+// without counting a call: INVALID_ARGUMENT, with a canonical error document (its keys sorted)
+// that names the service.
+TEST(ServiceTiming, NullHandleIsRefusedWithoutTheProvider) {
+    static FakeSimulation simulation;
+    static FakePython python;
+    const praenora_simulation_v0* table = simulation_table(simulation);
+    const auto* python_table = static_cast<const praenora_python_v0*>(
+        timed_service_table(PRAENORA_PYTHON_SERVICE, 0, &python.table));
+    ASSERT_NE(table, nullptr);
+    ASSERT_NE(python_table, nullptr);
+
+    const auto state = std::make_shared<TimingState>();
+    state->begin_call(true);
+    const praenora_host_api host{};
+    const std::string request = "{}", method = "go";
+    TextSink out, simulate_error, call_error;
+    {
+        const CurrentCall current(*state);
+        EXPECT_EQ(table->simulate(nullptr, &host, bytes(request), out.get(), simulate_error.get()),
+                  PRAENORA_STATUS_INVALID_ARGUMENT);
+        EXPECT_EQ(
+            python_table->call(nullptr, bytes(method), bytes(request), out.get(), call_error.get()),
+            PRAENORA_STATUS_INVALID_ARGUMENT);
+    }
+    EXPECT_EQ(simulate_error.text(),
+              "{\"code\":2,\"details\":{\"service\":\"praenora.simulation\"},"
+              "\"message\":\"simulate: the session is NULL\"}");
+    EXPECT_EQ(call_error.text(), "{\"code\":2,\"details\":{\"service\":\"praenora.python\"},"
+                                 "\"message\":\"call: the object is NULL\"}");
+    EXPECT_TRUE(out.text().empty());
+    EXPECT_EQ(simulation.calls.simulate, 0);
+    EXPECT_EQ(python.calls, 0);
+    const CallTiming timing = state->end_call();
+    EXPECT_EQ(services_of(timing, kSimulation).calls, 0u);
+    EXPECT_EQ(services_of(timing, "praenora.python@0").calls, 0u);
+    EXPECT_TRUE(timing.events.empty());
+}
+
+TEST(ServiceTiming, HeaderMismatchHandsOutTheProviderTable) {
+    // Any other minor, size or reserved field than this build's header describes: the provider's
+    // table as it is. So is a table of a service that is not timed, or of another major.
+    static FakeSimulation newer_minor, larger, reserved, other_major, untimed, timed;
+    newer_minor.table.header.abi_minor = PRAENORA_SIMULATION_SERVICE_MINOR + 1;
+    larger.table.header.struct_size += 8;
+    reserved.table.header.reserved = 1;
+    other_major.table.header.abi_major = 1;
+    for (FakeSimulation* fake : {&newer_minor, &larger, &reserved, &other_major}) {
+        EXPECT_EQ(timed_service_table(PRAENORA_SIMULATION_SERVICE, 0, &fake->table),
+                  &fake->table);
+    }
+    EXPECT_EQ(timed_service_table(PRAENORA_SIMULATION_SERVICE, 1, &other_major.table),
+              &other_major.table);
+    EXPECT_EQ(timed_service_table("test.echo", 0, &untimed.table), &untimed.table);
+    EXPECT_EQ(timed_service_table(PRAENORA_SIMULATION_SERVICE, 0, nullptr), nullptr);
+    EXPECT_NE(timed_service_table(PRAENORA_SIMULATION_SERVICE, 0, &timed.table), &timed.table);
+}
+
+TEST(ServiceTiming, KernelIsNotWrapped) {
+    // open_kernel() fills the kernel as the provider does; its functions are the provider's, and
+    // so is the table's close_kernel.
+    static FakeSimulation fake;
+    const praenora_simulation_v0* table = simulation_table(fake);
+    EXPECT_EQ(table->close_kernel, fake.table.close_kernel);
+    praenora_simulation_session* session = nullptr;
+    TextSink error;
+    ASSERT_EQ(table->open_session(table->context, nullptr, bytes(""), bytes(""), &session,
+                                  error.get()),
+              PRAENORA_STATUS_OK);
+    praenora_simulation_kernel kernel{};
+    kernel.struct_size = static_cast<std::uint32_t>(sizeof kernel);
+    EXPECT_EQ(table->open_kernel(session, nullptr, bytes("{}"), &kernel, error.get()),
+              kStatus + 8);
+    EXPECT_EQ(kernel.model, &fake.kernel_model);
+    EXPECT_EQ(kernel.rhs, &FakeSimulation::rhs);
+    EXPECT_EQ(kernel.state_count, 2u);
+    table->close_kernel(&kernel);
+    EXPECT_EQ(fake.calls.close_kernel.load(), 1);
+    table->close_session(session);
+}
+
+TEST(ServiceTiming, ChargesTheCallOnTheThread) {
+    // The call in flight on the calling thread is charged, before the instance its host argument
+    // names: here `named`, whose instance's host API is `host`.
+    static FakeConversion fake;
+    const auto* table = static_cast<const praenora_model_conversion_v0*>(
+        timed_service_table(PRAENORA_MODEL_CONVERSION_SERVICE, 0, &fake.table));
+    const praenora_host_api host{};
+    const auto named = std::make_shared<TimingState>();
+    const auto on_thread = std::make_shared<TimingState>();
+    register_timing_state(&host, named);
+    named->begin_call(false);
+    on_thread->begin_call(false);
+    std::thread caller([&] {
+        const CurrentCall current(*on_thread);
+        TextSink text, report, error;
+        table->convert(table->context, &host, bytes("{}"), bytes("x"), text.get(), report.get(),
+                       error.get());
+    });
+    caller.join();
+    const CallTiming charged = on_thread->end_call();
+    EXPECT_EQ(services_of(charged, "praenora.model-conversion@0").calls, 1u);
+    EXPECT_TRUE(charged.events.empty()); // no events asked for
+    EXPECT_TRUE(named->end_call().services.empty());
+    EXPECT_TRUE(named->take_between_calls().empty());
+    forget_timing_state(&host);
+    EXPECT_EQ(timing_state_of(&host), nullptr);
+}
+
+TEST(ServiceTiming, ChargesTheHandleCreatorFromAnotherThread) {
+    // A session made during a call of `creator`, used from a thread without a call of its own and
+    // without a host: charged to the creator's call in flight, as made on another thread; once that
+    // call has ended, to its between-calls totals, never to the call that ended.
+    static FakeSimulation fake;
+    fake.sleep = std::chrono::milliseconds(1);
+    const praenora_simulation_v0* table = simulation_table(fake);
+    const auto creator = std::make_shared<TimingState>();
+    creator->begin_call(true);
+    praenora_simulation_session* session = nullptr;
+    TextSink error;
+    {
+        const CurrentCall current(*creator);
+        ASSERT_EQ(table->open_session(table->context, nullptr, bytes(""), bytes(""), &session,
+                                      error.get()),
+                  PRAENORA_STATUS_OK);
+    }
+    const auto simulate_elsewhere = [&] {
+        std::thread other([&] {
+            TextSink result, failure;
+            table->simulate(session, nullptr, bytes("{}"), result.get(), failure.get());
+        });
+        other.join();
+    };
+    simulate_elsewhere();
+    const CallTiming call = creator->end_call();
+    const ServiceTimings during = services_of(call, kSimulation);
+    EXPECT_EQ(during.calls, 2u);
+    EXPECT_GE(during.total_ns, 1'000'000);
+    ASSERT_EQ(call.events.size(), 2u);
+    EXPECT_FALSE(call.events[0].other_thread);
+    EXPECT_EQ(call.events[1].name, "praenora.simulation.simulate");
+    EXPECT_TRUE(call.events[1].other_thread);
+
+    simulate_elsewhere();
+    const auto between = creator->take_between_calls();
+    ASSERT_EQ(between.count(kSimulation), 1u);
+    EXPECT_EQ(between.at(kSimulation).calls, 1u);
+    EXPECT_GE(between.at(kSimulation).total_ns, 1'000'000);
+    EXPECT_TRUE(creator->take_between_calls().empty()); // taken
+    // What was charged between calls is not the next call's.
+    simulate_elsewhere();
+    creator->begin_call(true);
+    EXPECT_TRUE(creator->end_call().services.empty());
+    EXPECT_EQ(creator->take_between_calls().at(kSimulation).calls, 1u);
+    table->close_session(session);
+    EXPECT_EQ(creator->take_between_calls().at(kSimulation).calls, 1u); // the close
+}
+
+TEST(ServiceTiming, ChargesTheHostArgumentBeforeTheHandleCreator) {
+    // From a thread without a call of its own, the instance that the host argument names is
+    // charged before the handle's creator.
+    static FakeSimulation fake;
+    const praenora_simulation_v0* table = simulation_table(fake);
+    const auto creator = std::make_shared<TimingState>();
+    const auto named = std::make_shared<TimingState>();
+    const praenora_host_api host{};
+    register_timing_state(&host, named);
+    praenora_simulation_session* session = nullptr;
+    TextSink error;
+    {
+        const CurrentCall current(*creator);
+        ASSERT_EQ(table->open_session(table->context, nullptr, bytes(""), bytes(""), &session,
+                                      error.get()),
+                  PRAENORA_STATUS_OK);
+    }
+    std::thread other([&] {
+        TextSink out, failure;
+        table->describe_model(session, &host, out.get(), failure.get());
+    });
+    other.join();
+    EXPECT_EQ(named->take_between_calls().at(kSimulation).calls, 1u);
+    EXPECT_EQ(creator->take_between_calls().at(kSimulation).calls, 1u); // the open_session
+    forget_timing_state(&host);
+    table->close_session(session);
+}
+
+TEST(ServiceTiming, UncountedWithoutAnyInstance) {
+    // No call on the thread, no host argument (or one that names no instance) and no handle: the
+    // call is forwarded and charged nowhere.
+    static FakeConversion fake;
+    const auto* table = static_cast<const praenora_model_conversion_v0*>(
+        timed_service_table(PRAENORA_MODEL_CONVERSION_SERVICE, 0, &fake.table));
+    const auto bystander = std::make_shared<TimingState>();
+    bystander->begin_call(true);
+    const praenora_host_api unknown{};
+    TextSink text, report, error;
+    EXPECT_EQ(table->describe(table->context, text.get()), kStatus + 1);
+    EXPECT_EQ(table->convert(table->context, nullptr, bytes("{}"), bytes("x"), text.get(),
+                             report.get(), error.get()),
+              kStatus + 2);
+    EXPECT_EQ(table->convert(table->context, &unknown, bytes("{}"), bytes("x"), text.get(),
+                             report.get(), error.get()),
+              kStatus + 2);
+    EXPECT_EQ(fake.describes, 1);
+    EXPECT_EQ(fake.converts, 2);
+    EXPECT_EQ(timing_state_of(nullptr), nullptr);
+    EXPECT_EQ(timing_state_of(&unknown), nullptr);
+    const CallTiming timing = bystander->end_call();
+    EXPECT_TRUE(timing.services.empty());
+    EXPECT_TRUE(timing.events.empty());
+    EXPECT_TRUE(bystander->take_between_calls().empty());
+}
+
+TEST(ServiceTiming, EventsCapped) {
+    // 4097 calls in one call: 4096 events and one dropped; the totals hold all of them.
+    static FakeConversion fake;
+    const auto* table = static_cast<const praenora_model_conversion_v0*>(
+        timed_service_table(PRAENORA_MODEL_CONVERSION_SERVICE, 0, &fake.table));
+    ASSERT_EQ(kMaxTimedEventsPerCall, 4096u);
+    const auto state = std::make_shared<TimingState>();
+    state->begin_call(true);
+    {
+        const CurrentCall current(*state);
+        TextSink out;
+        for (std::size_t i = 0; i < kMaxTimedEventsPerCall + 1; ++i) {
+            table->describe(table->context, out.get());
+        }
+    }
+    const CallTiming timing = state->end_call();
+    EXPECT_EQ(timing.events.size(), kMaxTimedEventsPerCall);
+    EXPECT_EQ(timing.dropped, 1u);
+    EXPECT_EQ(services_of(timing, "praenora.model-conversion@0").calls, kMaxTimedEventsPerCall + 1);
+    // The next call starts with none.
+    state->begin_call(true);
+    const CallTiming next = state->end_call();
+    EXPECT_TRUE(next.events.empty());
+    EXPECT_EQ(next.dropped, 0u);
+}
+
+TEST(ServiceTiming, LookupsAreCountedByKey) {
+    // A lookup during a call is the call's, with an event; between calls, the between-calls
+    // totals'. Lookups of services that are not timed are counted under their own keys.
+    const auto state = std::make_shared<TimingState>();
+    const auto start = praenora::detail::Clock::now();
+    state->begin_call(true);
+    state->add_lookup("praenora.simulation", 0, start, start + std::chrono::microseconds(3),
+                      true, false);
+    state->add_lookup("test.absent", 2, start, start + std::chrono::microseconds(1), false, true);
+    const CallTiming call = state->end_call();
+    ASSERT_EQ(call.services.size(), 2u);
+    EXPECT_EQ(call.services[0].first, kSimulation);
+    EXPECT_EQ(call.services[0].second.lookups, 1u);
+    EXPECT_EQ(call.services[0].second.lookup_ns, 3000);
+    EXPECT_EQ(call.services[0].second.calls, 0u);
+    EXPECT_EQ(call.services[1].first, "test.absent@2");
+    EXPECT_EQ(call.services[1].second.lookups, 1u);
+    ASSERT_EQ(call.events.size(), 2u);
+    EXPECT_EQ(call.events[0].name, "service.lookup");
+    EXPECT_EQ(call.events[0].service, kSimulation);
+    EXPECT_TRUE(call.events[0].provided);
+    EXPECT_FALSE(call.events[0].other_thread);
+    EXPECT_FALSE(call.events[1].provided);
+    EXPECT_TRUE(call.events[1].other_thread);
+
+    state->add_lookup("praenora.simulation", 0, start, start + std::chrono::microseconds(2),
+                      true, true);
+    const auto between = state->take_between_calls();
+    ASSERT_EQ(between.size(), 1u);
+    EXPECT_EQ(between.at(kSimulation).lookups, 1u);
+    EXPECT_EQ(between.at(kSimulation).lookup_ns, 2000);
+}
+
+TEST(ServiceTiming, HandleOutlivesItsInstance) {
+    // The instance is gone (its state retired and released) while a handle it made is still used
+    // and then closed: the calls are forwarded, charged nowhere, and the state goes with the
+    // handle.
+    static FakeSimulation fake;
+    const praenora_simulation_v0* table = simulation_table(fake);
+    auto state = std::make_shared<TimingState>();
+    const std::weak_ptr<TimingState> watch = state;
+    TimingState* const raw = state.get();
+    praenora_simulation_session* session = nullptr;
+    TextSink error;
+    state->begin_call(false);
+    {
+        const CurrentCall current(*state);
+        ASSERT_EQ(table->open_session(table->context, nullptr, bytes(""), bytes(""), &session,
+                                      error.get()),
+                  PRAENORA_STATUS_OK);
+    }
+    static_cast<void>(state->end_call());
+    state->retire();
+    state.reset();
+    ASSERT_FALSE(watch.expired()); // the handle holds it
+    std::thread other([&] {
+        TextSink out, failure;
+        EXPECT_EQ(table->simulate(session, nullptr, bytes("{}"), out.get(), failure.get()),
+                  kStatus + 4);
+    });
+    other.join();
+    EXPECT_EQ(fake.calls.simulate.load(), 1);
+    EXPECT_TRUE(raw->take_between_calls().empty());
+    table->close_session(session);
+    EXPECT_EQ(fake.calls.close_session.load(), 1);
+    EXPECT_TRUE(watch.expired());
+}
+
+TEST(ServiceTiming, AbandonedCallKeepsCallingSafely) {
+    // Like a module whose call never returns (fx-hang): its thread, and another of its own, keep
+    // calling the service while the call is abandoned (ended), its between-calls totals are
+    // taken, and the instance is retired and its state released. What was made before the
+    // retirement is counted once, nothing is counted afterwards, and nothing races (the sanitizer
+    // builds run this too).
+    static FakeSimulation fake;
+    fake.quiet = true;
+    const praenora_simulation_v0* table = simulation_table(fake);
+    auto state = std::make_shared<TimingState>();
+    TimingState* const raw = state.get();
+    state->begin_call(true);
+    praenora_simulation_session* session = nullptr;
+    TextSink error;
+    {
+        const CurrentCall current(*state);
+        ASSERT_EQ(table->open_session(table->context, nullptr, bytes(""), bytes(""), &session,
+                                      error.get()),
+                  PRAENORA_STATUS_OK);
+    }
+    std::atomic<bool> stop{false};
+    std::atomic<int> made{0};
+    // The task holds the state, as the worker's task holds the instance's host context.
+    std::thread worker([state, table, session, &stop, &made] {
+        const CurrentCall current(*state);
+        while (!stop.load()) {
+            TextSink out, failure;
+            table->simulate(session, nullptr, bytes("{}"), out.get(), failure.get());
+            made.fetch_add(1);
+        }
+    });
+    std::thread helper([table, session, &stop] {
+        while (!stop.load()) {
+            TextSink out, failure;
+            table->describe_model(session, nullptr, out.get(), failure.get());
+        }
+    });
+    while (made.load() < 50) {
+        std::this_thread::yield();
+    }
+    const CallTiming abandoned = state->end_call();
+    std::uint64_t counted = services_of(abandoned, kSimulation).calls;
+    EXPECT_GE(counted, 51u); // open_session and 50 simulate at least
+    EXPECT_LE(abandoned.events.size(), kMaxTimedEventsPerCall);
+    const auto take = [&] {
+        const auto between = raw->take_between_calls();
+        if (between.count(kSimulation) != 0) {
+            counted += between.at(kSimulation).calls;
+        }
+    };
+    for (int i = 0; i < 20; ++i) {
+        take();
+    }
+    const int before = made.load();
+    state->retire();
+    state.reset(); // the worker's task and the session still hold it
+    take();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    stop.store(true);
+    worker.join();
+    helper.join();
+    take(); // what began before the retirement
+    // Every simulate that ended before the retirement, the open_session included; nothing twice.
+    EXPECT_GE(counted, static_cast<std::uint64_t>(before) + 1);
+    EXPECT_LE(counted, static_cast<std::uint64_t>(fake.calls.simulate.load() +
+                                                  fake.calls.describe_model.load() + 1));
+    // From now on nothing is counted: the session's creator is retired.
+    TextSink out, failure;
+    table->simulate(session, nullptr, bytes("{}"), out.get(), failure.get());
+    EXPECT_TRUE(raw->take_between_calls().empty());
+    table->close_session(session);
+}
+
+namespace {
+
+// The largest amounts a module host's report may hold: a time, and a count, the largest a status
+// snapshot holds.
+constexpr std::int64_t kLargest = std::numeric_limits<std::int64_t>::max();
+constexpr std::uint64_t kLargestCount = praenora::detail::kMaxCount;
+
+// What a module host may report of a service it looked up: every amount at its largest.
+ServiceTimings huge() {
+    ServiceTimings used;
+    used.lookups = kLargestCount;
+    used.lookup_ns = kLargest;
+    return used;
+}
+
+// A report's call with the services `keys` (sorted), each looked up with an event.
+CallTiming reported(const std::vector<std::string>& keys) {
+    CallTiming call;
+    for (const std::string& key : keys) {
+        call.services.emplace_back(key, huge());
+        TimedEvent event;
+        event.name = "service.lookup";
+        event.service = key;
+        call.events.push_back(std::move(event));
+    }
+    return call;
+}
+
+std::vector<std::string> keys_of(const std::vector<std::pair<std::string, ServiceTimings>>& used) {
+    std::vector<std::string> keys;
+    for (const auto& entry : used) {
+        keys.push_back(entry.first);
+    }
+    return keys;
+}
+
+} // namespace
+
+TEST(ServiceTiming, ReportedKeysShareTheLookupCap) {
+    // A module host's reports let in keys under the instance's cap, which its own lookups and every
+    // report share: 60 keys looked up here, then 10 fresh ones reported, of which 4 fit; the timed
+    // services' keys always come in, and a key counted already comes in again.
+    const auto state = std::make_shared<TimingState>();
+    const auto start = praenora::detail::Clock::now();
+    for (int i = 0; i < 60; ++i) {
+        state->add_lookup("test.local" + std::to_string(i), 0, start, start, false, false);
+    }
+    std::vector<std::string> fresh;
+    for (int i = 0; i < 10; ++i) {
+        fresh.push_back("test.reported" + std::to_string(i) + "@0");
+    }
+    std::vector<std::string> keys = fresh;
+    keys.push_back(kSimulation);
+    std::sort(keys.begin(), keys.end());
+    CallTiming call = reported(keys);
+    TimedEvent run;
+    run.name = "praenora.simulation.run";
+    run.service = kSimulation;
+    call.events.push_back(run);
+    std::vector<std::pair<std::string, ServiceTimings>> between = {{"test.local3@0", huge()},
+                                                                   {"test.later@0", huge()}};
+    admit_reported_keys(state.get(), call, between);
+    // The first four fresh keys in their order, and the timed service's.
+    EXPECT_EQ(keys_of(call.services),
+              (std::vector<std::string>{kSimulation, "test.reported0@0", "test.reported1@0",
+                                        "test.reported2@0", "test.reported3@0"}));
+    // The events of the keys left out are gone; the others stay, in their order.
+    std::vector<std::string> events;
+    for (const TimedEvent& event : call.events) {
+        events.push_back(event.service);
+    }
+    EXPECT_EQ(events,
+              (std::vector<std::string>{kSimulation, "test.reported0@0", "test.reported1@0",
+                                        "test.reported2@0", "test.reported3@0", kSimulation}));
+    EXPECT_EQ(keys_of(between), (std::vector<std::string>{"test.local3@0"}));
+
+    // The cap is the step's for good: a lookup of a new key is not counted any more, nor a later
+    // report's new key, while the counted ones still are.
+    state->add_lookup("test.local99", 0, start, start, false, false);
+    EXPECT_TRUE(state->take_between_calls().count("test.local99@0") == 0);
+    CallTiming later = reported({"test.reported0@0", "test.reported9@0"});
+    std::vector<std::pair<std::string, ServiceTimings>> none;
+    admit_reported_keys(state.get(), later, none);
+    EXPECT_EQ(keys_of(later.services), (std::vector<std::string>{"test.reported0@0"}));
+    EXPECT_EQ(later.events.size(), 1u);
+    EXPECT_EQ(kMaxLookupKeys, 64u);
+
+    // Once the instance is gone, nothing is.
+    state->retire();
+    CallTiming retired = reported({kSimulation});
+    admit_reported_keys(state.get(), retired, none);
+    EXPECT_TRUE(retired.services.empty());
+    EXPECT_TRUE(retired.events.empty());
+}
+
+TEST(ServiceTiming, ReportedNamesAreCappedAsLookups) {
+    // A name counts as long as the module host measured it, before it wrote each byte that is not
+    // UTF-8 as U+FFFD: so the cap is the one of a lookup in this process.
+    const std::string replacement = "\xEF\xBF\xBD";
+    EXPECT_EQ(reported_name_bytes(""), 0u);
+    EXPECT_EQ(reported_name_bytes("test.a"), 6u);
+    EXPECT_EQ(reported_name_bytes("a" + replacement + "b" + replacement), 4u);
+    EXPECT_EQ(reported_name_bytes("\xEF\xBF"), 2u); // not a whole U+FFFD
+    std::string replaced;
+    for (std::size_t i = 0; i < kMaxLookupNameBytes; ++i) {
+        replaced += replacement;
+    }
+    const auto state = std::make_shared<TimingState>();
+    for (const std::string& name :
+         {std::string(kMaxLookupNameBytes, 'a'), std::string(kMaxLookupNameBytes + 1, 'b'),
+          replaced, replaced + "c", replaced.substr(3) + "d"}) {
+        SCOPED_TRACE(name.size());
+        CallTiming call = reported({name + "@0"});
+        std::vector<std::pair<std::string, ServiceTimings>> none;
+        admit_reported_keys(state.get(), call, none);
+        EXPECT_EQ(call.services.size(), reported_name_bytes(name) <= kMaxLookupNameBytes ? 1u : 0u);
+    }
+    EXPECT_EQ(state->admit_reported_key("no-major"), false);
+}
+
+TEST(ServiceTiming, ReportedKeysWithoutAStateAreTheTimedServicesOnly) {
+    // Without the instance's timing state, no cap can be shared: only the timed services' keys,
+    // at most three, come in.
+    CallTiming call = reported({"praenora.model-conversion@0", kSimulation, "test.other@1"});
+    std::vector<std::pair<std::string, ServiceTimings>> between = {{"praenora.python@0", huge()},
+                                                                   {"test.other@1", huge()}};
+    admit_reported_keys(nullptr, call, between);
+    EXPECT_EQ(keys_of(call.services),
+              (std::vector<std::string>{"praenora.model-conversion@0", kSimulation}));
+    EXPECT_EQ(call.events.size(), 2u);
+    EXPECT_EQ(keys_of(between), (std::vector<std::string>{"praenora.python@0"}));
+}
+
+TEST(ServiceTiming, ReportedTotalsSaturate) {
+    // Amounts as large as a module host may report them add up to their limit, never past it:
+    // 2^63 - 1 nanoseconds, and 2^53 - 1 calls or lookups, the largest count of a status snapshot.
+    EXPECT_EQ(kLargestCount, (std::uint64_t{1} << 53) - 1);
+    const auto state = std::make_shared<TimingState>();
+    ServiceTimings used = huge();
+    used.calls = kLargestCount;
+    used.total_ns = kLargest;
+    CallTiming between;
+    between.services = {{kSimulation, used}, {"test.other@1", huge()}};
+    for (int i = 0; i < 3; ++i) {
+        state->add_between_calls(between);
+    }
+    const auto start = praenora::detail::Clock::now();
+    state->add_lookup("test.other", 1, start, start + std::chrono::microseconds(1), true, false);
+    const auto taken = state->take_between_calls();
+    const ServiceTimings& simulation = taken.at(kSimulation);
+    EXPECT_EQ(simulation.calls, kLargestCount);
+    EXPECT_EQ(simulation.total_ns, kLargest);
+    EXPECT_EQ(simulation.lookups, kLargestCount);
+    EXPECT_EQ(simulation.lookup_ns, kLargest);
+    EXPECT_EQ(taken.at("test.other@1").lookup_ns, kLargest);
+    EXPECT_EQ(taken.at("test.other@1").lookups, kLargestCount); // one more counted, and capped
+
+    CallTiming call;
+    for (int i = 0; i < 3; ++i) {
+        praenora::detail::add_service_timings(call, kSimulation, used);
+    }
+    ASSERT_EQ(call.services.size(), 1u);
+    EXPECT_EQ(call.services[0].second.calls, kLargestCount);
+    EXPECT_EQ(call.services[0].second.total_ns, kLargest);
+
+    // And the helpers themselves, both ways.
+    using praenora::detail::saturating_add;
+    EXPECT_EQ(saturating_add(kLargest, std::int64_t{1}), kLargest);
+    EXPECT_EQ(saturating_add(std::numeric_limits<std::int64_t>::min(), std::int64_t{-1}),
+              std::numeric_limits<std::int64_t>::min());
+    EXPECT_EQ(saturating_add(std::int64_t{-5}, std::int64_t{7}), 2);
+    using praenora::detail::add_count;
+    EXPECT_EQ(add_count(kLargestCount, 1), kLargestCount);
+    EXPECT_EQ(add_count(std::numeric_limits<std::uint64_t>::max(), 0), kLargestCount);
+    EXPECT_EQ(add_count(1, std::numeric_limits<std::uint64_t>::max()), kLargestCount);
+    EXPECT_EQ(add_count(kLargestCount - 1, 1), kLargestCount);
+    EXPECT_EQ(add_count(2, 3), 5u);
+}

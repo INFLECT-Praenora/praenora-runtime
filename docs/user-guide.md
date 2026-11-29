@@ -116,7 +116,7 @@ published on 2026-11-22.
 | `praenora modules check <manifest>` | The contract checks of a module ([module-developer-guide.md](module-developer-guide.md#contract-checks)), with the services its manifest declares served by their providers. `--vectors F` uses other test vectors. |
 | `praenora providers list` | Every service provider manifest on the provider search paths: the services each offers and whether the runtime can use it ([Finding service providers](#finding-service-providers)). |
 | `praenora graph <config>` or `--workflow <name>@<version>` | A workflow definition's schedule and connections: `--format text` (default), `json`, `dot` or `asyncapi`. |
-| `praenora run <config>` | Validates and runs a workflow. Options: `--ticks N`, `--seed S`, `--output-dir D`, `--overwrite`, `--trace`, `--status-file F`, `--isolation in-process\|process`; `--listen ADDR` serves the run through the control API while it runs ([Watching and running over HTTP](#watching-and-running-over-http)). |
+| `praenora run <config>` | Validates and runs a workflow. Options: `--ticks N`, `--seed S`, `--output-dir D`, `--overwrite`, `--trace`, `--trace-timings` ([Profiling a slow run](#profiling-a-slow-run)), `--status-file F`, `--isolation in-process\|process`; `--listen ADDR` serves the run through the control API while it runs ([Watching and running over HTTP](#watching-and-running-over-http)). |
 | `praenora serve --listen ADDR --config-root D --output-root D` | A long-running server of the control API that opens runs on request ([Watching and running over HTTP](#watching-and-running-over-http)). |
 | `praenora status <file>` | Prints the status file a run keeps. |
 | `praenora status --server ADDR` | The runs of a server of the control API, or with `--run ID` one run's status. |
@@ -225,7 +225,8 @@ traces every message and runs only three ticks:
 ```
 
 Overrides such as `--ticks` and `--seed` are recorded in the run record, and change the
-fingerprint; `--output-dir`, `--trace`, `--status-file` and the logging options do not.
+fingerprint; `--output-dir`, `--trace`, `--trace-timings`, `--status-file` and the logging options
+do not.
 
 `--isolation process` runs each step's module in a module host, a process of its own, instead of
 the tool's process ([Process isolation](#process-isolation)). The outputs and the fingerprint are
@@ -482,9 +483,11 @@ writes nothing to disk. With one, it writes:
 | `run-record.json` | The run record: the `reproducibility` section that the fingerprint hashes (versions, workflow and catalog digests, time base, seed, ticks, timeouts, input digests, the runtime services of providers with each provider's identity, digests and engine, and per step the module, its manifest and library digests, parameters, seed and the services it may use), and the `execution` section (start and finish times, status, ticks completed, the error of a failed run (naming the run's directories by placeholders such as `<output>` and `<home>`), overrides, platform, where each module and provider manifest was found (relative to its search path, never as an absolute path), where each step's module instance ran, whether it shared compiled models, and its sandbox profile (`isolation`), each output file's digest and message count, the final status snapshot). It is written when the run starts and rewritten when it ends. |
 | `outputs/<output>.jsonl` | One envelope per line for each recorded workflow output (`outputs.record`, by default all of them). |
 | `trace/messages.jsonl` | With `--trace` (or `outputs.trace_messages: true`): every envelope into and out of a step, as `{"tick", "step", "direction", "port", "envelope"}`, plus the result's `diagnostics` when it has them, and the runtime services each call into a step's module looked up, as `{"tick", "step", "phase", "service", "major", "provided", "count"}`. |
+| `trace/timings.json` | With `--trace-timings` (or `outputs.trace_timings: true`): the timing profile, where the run's time went, as a timeline ([Profiling a slow run](#profiling-a-slow-run)). The run record's `execution.timings` gives its SHA-256 and number of events. |
 | `status.json` | The status file, when it is configured inside the directory. |
 
-Every file is UTF-8 with `\n` line endings, and the outputs and the trace are byte-deterministic.
+Every file is UTF-8 with `\n` line endings, and the outputs and the trace are byte-deterministic;
+the timing profile is not (it holds instants), and changes none of the others.
 An envelope carries the data of one output and where it came from:
 
 ```bash
@@ -546,6 +549,45 @@ either form: `Workflow::status_json(PathForm::placeholders)` in C++ and
 `Workflow.status(path_form="placeholders")` in Python give the status file's, `status_json()` and
 `status()` the absolute paths. The placeholders and the rules are in
 [specs/observability.md](specs/observability.md#known-directories-in-the-files-of-a-run).
+
+## Profiling a slow run
+
+Every run keeps a summary of where its time went, in its status (each step's `timings`: the time
+of its load and its lifecycle calls, and of its invocations by part, from preparing the inputs and
+waiting for the library to the module's own time and checking the result; the workflow's
+`timings`: opening, starting, the ticks by part and the teardown) and in its metrics. For the
+detail, ask the run for its timing profile, a timeline of every tick, invocation and call:
+
+```bash
+./build/dev/bin/praenora run examples/workflows/estimate-predict/workflow.yaml \
+    --module-path build/dev/modules --output-dir "$RUN" --overwrite --trace-timings
+```
+
+The run writes `$RUN/trace/timings.json` in the Chrome trace event format. Open it in Perfetto: go
+to [ui.perfetto.dev](https://ui.perfetto.dev), choose *Open trace file* and pick the file (it is
+read in the browser, not uploaded). The process `praenora example.estimate-predict@0.1.0` has a
+track for the run's thread, `praenora:run`, with the spans `open`, `start` (with each step's
+`load`, `create` and `initialize`), one `tick` after the other (each with its `inputs`, an `invoke`
+per step and its `outputs`) and `teardown`, inside `run`; and a track for each step's worker,
+`praenora:<step>`, with a `module` span for each call: the module's own time. Within an `invoke`,
+`prepare`, `library_wait`, `call` and `check` follow one another, so a long `call` with a short
+`module` inside it is time spent handing the call over, a long `check` or its `validation` spans
+are the runtime's checks of the result, and a long `library_wait` is a wait for another run's call
+into the same library. A step in a module host (`--isolation process`) has its track in a process
+of its own, `praenora-module-host <step>`, whose `module` spans the module host measured; its
+`call` spans then also hold the round trip to the module host. Selecting a span shows its args
+(the step, the tick and the outcome).
+Perfetto's SQL (*Query*) answers questions over the whole file, such as the slowest invocations:
+
+```sql
+select extract_arg(arg_set_id, 'args.step') as step,
+       extract_arg(arg_set_id, 'args.tick') as tick, dur / 1e6 as ms
+from slice where name = 'invoke' order by dur desc limit 10
+```
+
+The profile changes no output, trace or fingerprint, and is kept only where the run writes its
+files: without an output directory no profile is written, and a warning says so. What it holds is
+specified in [specs/observability.md](specs/observability.md#timing-profile).
 
 ## Stopping a run
 

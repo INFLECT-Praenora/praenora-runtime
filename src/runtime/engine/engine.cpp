@@ -2,20 +2,24 @@
 
 #include "core/duration.hpp"
 #include "core/paths.hpp"
+#include "core/saturating.hpp"
 #include "core/time.hpp"
 #include "document/json_util.hpp"
 #include "document/schema_registry.hpp"
 #include "engine/envelope.hpp"
 #include "engine/result_check.hpp"
+#include "instance/service_timing.hpp"
 #include "isolation/child_settings.hpp"
 #include "loader/library_file.hpp"
 #include "loader/library_gate.hpp"
 #include "observability/status_json.hpp"
+#include "platform/platform.hpp"
 #include "provider/provider_loader.hpp"
 
 #include <praenora/sdk/status.h>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <exception>
 #include <mutex>
@@ -27,7 +31,6 @@ namespace praenora::detail {
 
 namespace fs = std::filesystem;
 using nlohmann::json;
-using Clock = std::chrono::steady_clock;
 
 namespace {
 
@@ -170,6 +173,65 @@ std::string current_exception_text() {
     }
 }
 
+// A duration on the steady clock in whole nanoseconds.
+std::chrono::nanoseconds to_nanoseconds(Clock::duration duration) {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(duration);
+}
+
+// The time from `start` until now.
+std::chrono::nanoseconds since(Clock::time_point start) {
+    return to_nanoseconds(Clock::now() - start);
+}
+
+// Adds what the call that came to `result` used of its services to the step's service time; a
+// problem only loses it.
+void record_services(MetricsRegistry& metrics, const std::string& step,
+                     const CallResult& result) noexcept {
+    try {
+        for (const auto& [key, used] : result.timing.services) {
+            metrics.add_service_time(step, key, used);
+        }
+    } catch (...) {
+        // A status detail; the run goes on.
+    }
+}
+
+// Records the lifecycle call `call` of `step` that `result` describes, which came back to the
+// engine at `back`, and what it used of its services; a problem only loses the record.
+void record_call(MetricsRegistry& metrics, const std::string& step, LifecycleCall call,
+                 const CallResult& result, Clock::time_point back) noexcept {
+    try {
+        metrics.record_call(step, call, lifecycle_timings(result, back));
+    } catch (...) {
+        // A status detail; the run goes on.
+    }
+    record_services(metrics, step, result);
+}
+
+// The args of the timed event `event` in the timing profile: the service's key for a service
+// call; for a lookup the service's name and major, as the module gave them, and whether a table
+// was provided; and "thread": "other" for one made on another thread of the module.
+json event_args(const TimedEvent& event) {
+    json args;
+    if (event.name == kLookupEvent) {
+        const std::string::size_type at = event.service.rfind('@');
+        std::uint32_t major = 0;
+        if (at != std::string::npos) {
+            const char* digits = event.service.data() + at + 1;
+            std::from_chars(digits, event.service.data() + event.service.size(), major);
+        }
+        args = {{"service", event.service.substr(0, at)},
+                {"major", major},
+                {"provided", event.provided}};
+    } else {
+        args = {{"service", event.service}};
+    }
+    if (event.other_thread) {
+        args["thread"] = "other";
+    }
+    return args;
+}
+
 // What the teardown left undone for an instance in `state` that it may not call.
 const char* left_undone(StepState state) {
     switch (state) {
@@ -182,7 +244,50 @@ const char* left_undone(StepState state) {
     }
 }
 
+// The run's thread's window of the call that came to `result`: from the end of its wait for the
+// library until it came back to the engine at `back`; none for a call that never came to the
+// library's gate.
+std::int64_t call_window(const CallResult& result, Clock::time_point back) {
+    if (result.waited == Clock::time_point{}) {
+        return 0;
+    }
+    return std::max<std::int64_t>(to_nanoseconds(back - result.waited).count(), 0);
+}
+
 } // namespace
+
+InvocationTimings call_parts(const CallResult& result, Clock::time_point back) {
+    InvocationTimings parts;
+    parts.library_wait_ns = result.library_wait.count();
+    for (const auto& entry : result.timing.services) {
+        // Saturating: a module host's report may hold any amount up to 2^63 - 1.
+        parts.services_ns = saturating_add(parts.services_ns, entry.second.total_ns);
+    }
+    const std::int64_t window = call_window(result, back);
+    const CallTiming& timing = result.timing;
+    std::int64_t module_total = window; // unknown: the whole window is the module's
+    if (!result.called) {
+        module_total = 0; // the module was not called: the window is the hand-off's
+        parts.transport_ns = window;
+    } else if (timing.module_start && timing.module_end) {
+        module_total = to_nanoseconds(*timing.module_end - *timing.module_start).count();
+        parts.transport_ns = std::max<std::int64_t>(window - module_total, 0);
+    }
+    parts.module_ns = std::max<std::int64_t>(module_total - parts.services_ns, 0);
+    return parts;
+}
+
+CallTimings lifecycle_timings(const CallResult& result, Clock::time_point back) {
+    const InvocationTimings parts = call_parts(result, back);
+    CallTimings timings;
+    timings.outcome = to_string(result.outcome);
+    timings.duration_ns = parts.library_wait_ns + call_window(result, back); // the parts' sum
+    timings.library_wait_ns = parts.library_wait_ns;
+    timings.transport_ns = parts.transport_ns;
+    timings.module_ns = parts.module_ns;
+    timings.services_ns = parts.services_ns;
+    return timings;
+}
 
 // One step of the run.
 struct Engine::Step {
@@ -192,6 +297,7 @@ struct Engine::Step {
     std::unique_ptr<ModuleInstance> instance;
     bool failed = false; // reported as failed in the metrics from now on
     bool crashed = false; // its module host crashed while it loaded the module: no instance
+    int track = 0;        // its worker's tid in the timing profile: 1 + its place in the schedule
     // Set by the teardown when a call into the instance is refused: the abandoned call the
     // refusal named. The instance is then kept as it is.
     std::optional<LibraryCall> kept;
@@ -200,14 +306,59 @@ struct Engine::Step {
 // Where a failure happened.
 struct Engine::Failure {
     Failure(Step* step_, const char* phase_, std::optional<std::uint64_t> tick_ = std::nullopt,
-            const CallResult* call_ = nullptr, CallOutcome counted_ = CallOutcome::failed)
-        : step(step_), phase(phase_), tick(tick_), call(call_), counted(counted_) {}
+            const CallResult* call_ = nullptr, CallOutcome counted_ = CallOutcome::failed,
+            const InvocationTimings* parts_ = nullptr)
+        : step(step_), phase(phase_), tick(tick_), call(call_), counted(counted_), parts(parts_) {}
 
     Step* step;                        // the step at fault, if any
     const char* phase;                 // load, create, initialize or invoke (with a step)
     std::optional<std::uint64_t> tick; // the tick it happened in, if any
     const CallResult* call;            // the call into the module, if it was one
     CallOutcome counted;               // how a failed invocation is counted
+    // Where a failed invocation's time went, as far as it was measured; without them, the call's
+    // own parts (call_parts(), with the call's return for its return to the engine).
+    const InvocationTimings* parts;
+};
+
+// The time of one invocation on the run's thread, as run_step() measures it: it begins as the
+// step's turn comes, its prepare lasts until the call comes to its library's gate, the call's own
+// parts are call_parts()'s (its window ending as the call comes back to the engine), the
+// validation of its outputs is added up as they are validated, and its check is the rest from the
+// call's return, until the parts are taken: so the parts add up to the invocation's whole time.
+// The timing profile's spans of the invocation are these intervals: prepare from `began` to
+// `gate`, library_wait to `waited`, call to `back`, check to the end, and each validation within
+// the check (`validations`, kept only with a profile).
+struct Engine::Invocation {
+    Clock::time_point began = Clock::now();
+    Clock::time_point gate = began;   // when the call came to its library's gate
+    Clock::time_point waited = began; // when it left the gate
+    Clock::time_point back = began;   // when the call came back to the engine
+    ValidationTime validation;
+    std::vector<std::pair<Clock::time_point, Clock::time_point>> validations;
+    InvocationTimings parts; // the call's parts and prepare, once the call came back
+
+    Invocation() = default;
+    Invocation(const Invocation&) = delete; // `validation` may point at `validations`
+    Invocation& operator=(const Invocation&) = delete;
+
+    // The call came back to the engine just now, with `result`.
+    void call_returned(const CallResult& result) {
+        back = Clock::now();
+        parts = call_parts(result, back);
+        const bool gated = result.waited != Clock::time_point{}; // else it never came to the gate
+        gate = gated ? result.waited - result.library_wait : back;
+        waited = gated ? result.waited : back;
+        parts.prepare_ns = std::max<std::int64_t>(to_nanoseconds(gate - began).count(), 0);
+    }
+    // The parts of the invocation's whole time until `end`: its check is what the validation
+    // leaves of the time since the call came back, never below 0.
+    InvocationTimings until(Clock::time_point end) const {
+        InvocationTimings measured = parts;
+        measured.validation_ns = validation.total.count();
+        measured.check_ns =
+            std::max<std::int64_t>((to_nanoseconds(end - back) - validation.total).count(), 0);
+        return measured;
+    }
 };
 
 Engine::Engine(ValidatedWorkflow workflow, EngineSettings settings)
@@ -257,7 +408,24 @@ Engine::Engine(ValidatedWorkflow workflow, EngineSettings settings)
         }
         metrics_.register_step(resolved.id, resolved.manifest->name,
                                to_string(resolved.manifest->version));
+        // The step's timed services (instance/service_timing.hpp) are in its service time from the
+        // start, before any call.
+        for (const std::string& key : resolved.services) {
+            const auto service = workflow_.services.find(key);
+            if (service != workflow_.services.end() &&
+                is_timed_service(service->second.service.name, service->second.service.major)) {
+                metrics_.add_service_time(resolved.id, key, ServiceTimings{});
+            }
+        }
+        step.track = static_cast<int>(steps_.size()) + 2;
         steps_.push_back(std::move(step));
+    }
+    if (settings_.opened == Clock::time_point{}) {
+        settings_.opened = Clock::now();
+    }
+    pid_ = current_process_id();
+    if (settings_.open_duration > std::chrono::nanoseconds::zero()) {
+        metrics_.set_run_part(RunPart::open, settings_.open_duration);
     }
     metrics_.set_workflow_state(WorkflowState::created);
 }
@@ -297,6 +465,8 @@ void Engine::start() {
 }
 
 void Engine::start_run() {
+    starting_ = Clock::now();
+    run_started_ = *starting_;
     set_state(WorkflowState::starting);
     const std::int64_t started_at = now_unix_ns();
     metrics_.mark_started(started_at);
@@ -315,6 +485,8 @@ void Engine::start_run() {
             return; // stopped
         }
     }
+    record_start();
+    flush_timings();
     set_state(WorkflowState::ready);
     update_end_reached();
     if (end_reached_.load()) {
@@ -325,18 +497,34 @@ void Engine::start_run() {
 void Engine::load_providers() {
     // Only the providers of the steps in this process: a step in a module host has its own loaded
     // there (start_step()), and this process never loads a provider that only such steps use.
+    const Clock::time_point loading = Clock::now();
     for (const ProviderLoad& load : provider_loads(workflow_, IsolationMode::in_process)) {
         const LoadedProvider* provider = nullptr;
+        const Clock::time_point began = Clock::now();
         try {
             provider =
                 &load_provider(*load.provider, load.services, load.library_sha256, settings_.logs);
         } catch (const Error& error) {
+            const Clock::time_point failed_at = Clock::now();
+            trace_provider(*load.provider, began, failed_at);
+            metrics_.set_run_part(RunPart::providers, to_nanoseconds(failed_at - loading));
             throw fail(error, Failure{nullptr, nullptr});
         }
+        trace_provider(*load.provider, began, Clock::now());
         for (std::size_t i = 0; i < load.services.size(); ++i) {
             const ServiceVersion& service = load.services[i];
             provider_tables_[load.keys[i]] = provider->service(service.name, service.major);
         }
+    }
+    metrics_.set_run_part(RunPart::providers, since(loading));
+}
+
+void Engine::record_start() {
+    if (starting_) {
+        const Clock::time_point started = Clock::now();
+        metrics_.set_run_part(RunPart::start, to_nanoseconds(started - *starting_));
+        trace_span("run", "start", *starting_, started);
+        starting_.reset();
     }
 }
 
@@ -360,9 +548,197 @@ void Engine::open_output(std::int64_t started_at) {
         if (workflow_.config.trace_messages) {
             trace_ = std::make_unique<TraceWriter>(*dir / "trace" / "messages.jsonl");
         }
-    } else if (workflow_.config.trace_messages) {
-        log(LogLevel::warn, "no message trace is written: the run has no output directory",
-            {{"praenora.event", "trace.skipped"}});
+        if (workflow_.config.trace_timings) {
+            open_timings(*dir);
+        }
+    } else {
+        if (workflow_.config.trace_messages) {
+            log(LogLevel::warn, "no message trace is written: the run has no output directory",
+                {{"praenora.event", "trace.skipped"}, {"praenora.trace", "messages"}});
+        }
+        if (workflow_.config.trace_timings) {
+            log(LogLevel::warn, "no timing profile is written: the run has no output directory",
+                {{"praenora.event", "trace.skipped"}, {"praenora.trace", "timings"}});
+        }
+    }
+}
+
+void Engine::open_timings(const fs::path& dir) {
+    try {
+        auto writer = std::make_unique<TimingWriter>(dir / "trace" / "timings.json",
+                                                     settings_.opened);
+        writer->process(pid_,
+                        "praenora " +
+                            identity(workflow_.definition->name, workflow_.definition->version),
+                        0);
+        writer->thread(pid_, 1, "praenora:run", 1);
+        for (const Step& step : steps_) {
+            // A step in a module host has no worker of its own in this process.
+            if (step.resolved->isolation.mode == IsolationMode::in_process) {
+                writer->thread(pid_, step.track, "praenora:" + step.resolved->id, step.track);
+            }
+        }
+        writer->complete(
+            "run", "open", settings_.opened,
+            settings_.opened + std::chrono::duration_cast<Clock::duration>(settings_.open_duration),
+            pid_, 1, json::object());
+        writer->flush();
+        timings_ = std::move(writer);
+    } catch (const Error& error) {
+        timings_failed(error);
+    }
+}
+
+template <class Write> void Engine::with_timings(Write&& write) noexcept {
+    if (timings_ == nullptr) {
+        return;
+    }
+    try {
+        write(*timings_);
+    } catch (const Error& error) {
+        timings_failed(error);
+    } catch (...) {
+        timings_.reset(); // the profile ends there; the run goes on
+        try {
+            timings_failed(Error(ErrorCode::INTERNAL,
+                                 "internal error while writing the timing profile: " +
+                                     current_exception_text()));
+        } catch (...) {
+            // Out of memory: the profile is ended all the same.
+        }
+    }
+}
+
+void Engine::trace_span(const char* cat, const char* name, Clock::time_point start,
+                        Clock::time_point end) noexcept {
+    with_timings([&](TimingWriter& writer) {
+        writer.complete(cat, name, start, end, pid_, 1, json::object());
+    });
+}
+
+void Engine::trace_load(const Step& step, Clock::time_point start,
+                        Clock::time_point end) noexcept {
+    with_timings([&](TimingWriter& writer) {
+        writer.complete("step", "load", start, end, pid_, 1, {{"step", step.resolved->id}});
+    });
+}
+
+void Engine::trace_module_host(const Step& step, std::int64_t pid) noexcept {
+    with_timings([&](TimingWriter& writer) {
+        writer.process(pid, "praenora-module-host " + step.resolved->id, step.track);
+        writer.thread(pid, 1, "praenora:" + step.resolved->id, 1);
+    });
+}
+
+void Engine::trace_provider(const ProviderManifest& provider, Clock::time_point start,
+                            Clock::time_point end) noexcept {
+    with_timings([&](TimingWriter& writer) {
+        writer.complete("run", "providers", start, end, pid_, 1,
+                        {{"provider", identity(provider.name, provider.version)}});
+    });
+}
+
+void Engine::trace_tick(std::uint64_t tick, double logical_time, Clock::time_point start,
+                        Clock::time_point end) noexcept {
+    with_timings([&](TimingWriter& writer) {
+        writer.complete("tick", "tick", start, end, pid_, 1,
+                        {{"tick", tick}, {"logical_time", logical_time}});
+    });
+}
+
+void Engine::trace_call(const Step& step, const char* call, const CallResult& result,
+                        Clock::time_point back) noexcept {
+    with_timings([&](TimingWriter& writer) {
+        // From the wait for the library on, as lifecycle_timings() counts the call's duration.
+        const Clock::time_point began = result.waited == Clock::time_point{}
+                                            ? back
+                                            : result.waited - result.library_wait;
+        writer.complete("step", call, began, back, pid_, 1,
+                        {{"step", step.resolved->id}, {"outcome", to_string(result.outcome)}});
+        module_span(writer, step, call, std::nullopt, result);
+    });
+}
+
+void Engine::trace_invoke(const Step& step, std::uint64_t tick, const Invocation& invocation,
+                          CallOutcome outcome, Clock::time_point end,
+                          const CallResult& result) noexcept {
+    if (!result.called) {
+        return; // not an invocation
+    }
+    with_timings([&](TimingWriter& writer) {
+        const json none = json::object();
+        writer.complete(
+            "step", "invoke", invocation.began, end, pid_, 1,
+            {{"step", step.resolved->id}, {"tick", tick}, {"outcome", to_string(outcome)}});
+        writer.complete("step", "prepare", invocation.began, invocation.gate, pid_, 1, none);
+        writer.complete("step", "library_wait", invocation.gate, invocation.waited, pid_, 1,
+                        none);
+        writer.complete("step", "call", invocation.waited, invocation.back, pid_, 1, none);
+        writer.complete("step", "check", invocation.back, end, pid_, 1, none);
+        for (const auto& [start, stop] : invocation.validations) {
+            writer.complete("step", "validation", start, stop, pid_, 1, none);
+        }
+        module_span(writer, step, "invoke", tick, result);
+    });
+}
+
+void Engine::module_span(TimingWriter& writer, const Step& step, const char* call,
+                         std::optional<std::uint64_t> tick, const CallResult& result) const {
+    const CallTiming& timing = result.timing;
+    if (!result.called) {
+        return;
+    }
+    // The step's track: its worker in this process, or its module host's call thread.
+    const std::int64_t pid = timing.process_id.value_or(pid_);
+    const int tid = timing.process_id ? 1 : step.track;
+    // The call's service calls and lookups, on the step's track, also those made on another
+    // thread of the module, and those of a call that never returned.
+    for (const TimedEvent& event : timing.events) {
+        writer.complete("service", event.name, event.start, event.end, pid, tid, event_args(event));
+    }
+    // The module's own instants: a call that never returned has none.
+    if (!timing.module_start || !timing.module_end) {
+        return;
+    }
+    json args = {{"call", call}};
+    if (tick) {
+        args["tick"] = *tick;
+    }
+    if (timing.dropped > 0) {
+        args["dropped"] = timing.dropped;
+    }
+    if (timing.estimated) {
+        args["clock"] = "estimated";
+    }
+    writer.complete("step", "module", *timing.module_start, *timing.module_end, pid, tid, args);
+}
+
+void Engine::flush_timings() noexcept {
+    with_timings([](TimingWriter& writer) { writer.flush(); });
+}
+
+std::optional<TimingFileSummary> Engine::close_timings(WorkflowState final_state,
+                                                       Clock::time_point end) noexcept {
+    std::optional<TimingFileSummary> closed;
+    with_timings([&](TimingWriter& writer) {
+        closed = writer.close("run", "run", run_started_, end, pid_, 1,
+                              {{"fingerprint", workflow_.fingerprint},
+                               {"final_state", to_string(final_state)}});
+    });
+    timings_.reset();
+    return closed;
+}
+
+void Engine::timings_failed(const Error& error) noexcept {
+    timings_.reset(); // the file keeps what was written
+    try {
+        // Not the run's failure: like a status file that cannot be written, it degrades health.
+        metrics_.set_last_error(record_of(error, current_tick_));
+        log(LogLevel::warn,
+            std::string("the timing profile is not written any further: ") + error.what(),
+            {{"praenora.event", "trace.failed"}, {"praenora.trace", "timings"}});
+    } catch (...) {
+        // Out of memory: the profile is ended all the same.
     }
 }
 
@@ -397,6 +773,13 @@ bool Engine::start_step(Step& step) {
     }
 
     std::shared_ptr<LoadedModule> module;
+    // The load is measured however it ends; a library another step loaded already takes no time.
+    const Clock::time_point loading = Clock::now();
+    const auto measure_load = [&] {
+        const Clock::time_point loaded = Clock::now();
+        metrics_.record_load(resolved.id, to_nanoseconds(loaded - loading));
+        trace_load(step, loading, loaded);
+    };
     if (resolved.isolation.mode == IsolationMode::process) {
         // A module host of the step's own, never shared with another step, which loads the module
         // with validation's digest too. A stop ends the load: the module host is killed.
@@ -412,9 +795,15 @@ bool Engine::start_step(Step& step) {
         child.share_compiled_models = resolved.isolation.share_compiled_models;
         // The sandbox profile it applies before it loads any library.
         child.sandbox = resolved.isolation.sandbox;
+        // The timed events of its calls' service calls and lookups, with a timing profile.
+        child.timing_events = timings_ != nullptr;
         try {
             module = LoadedModule::load_in_child(manifest, std::move(child));
+            if (const std::optional<std::int64_t> pid = module->code().process_id()) {
+                trace_module_host(step, *pid);
+            }
         } catch (const Error& error) {
+            measure_load();
             if (error.code() == ErrorCode::CANCELLED && stop_flag_.load()) {
                 stop_run(std::nullopt);
                 return false;
@@ -431,12 +820,14 @@ bool Engine::start_step(Step& step) {
                 // its code runs (LIBRARY_DIGEST_MISMATCH), as in a module host.
                 library = LoadedModule::load(manifest, nullptr, resolved.library_sha256);
             } catch (const Error& error) {
+                measure_load();
                 throw fail(error, Failure{&step, "load"});
             }
             loaded = modules_.emplace(&manifest, std::move(library)).first;
         }
         module = loaded->second;
     }
+    measure_load();
 
     InstanceOptions options;
     options.step = resolved.id;
@@ -457,6 +848,10 @@ bool Engine::start_step(Step& step) {
     options.run_fingerprint = workflow_.fingerprint;
     options.stop_flag = &stop_flag_;
     options.record_lookups = trace_ != nullptr;
+    // Its calls of the public services through the forwarding tables, which time them, and their
+    // events with a timing profile.
+    options.time_services = true;
+    options.timing_events = timings_ != nullptr;
     step.instance = std::make_unique<ModuleInstance>(std::move(module), std::move(options));
     sync_step_state(step);
 
@@ -492,6 +887,11 @@ bool Engine::lifecycle_call(Step& step, const char* phase,
     }
     const std::string text = canonical_json(document);
     const CallResult result = call(step, [&] { return ((*step.instance).*method)(text); });
+    const Clock::time_point back = Clock::now();
+    record_call(metrics_, step.resolved->id,
+                std::string(phase) == "create" ? LifecycleCall::create : LifecycleCall::initialize,
+                result, back);
+    trace_call(step, phase, result, back);
     sync_step_state(step);
     if (result.outcome == CallOutcome::succeeded) {
         trace_lookups(step);
@@ -583,6 +983,8 @@ TickResult Engine::tick_once() {
     }
     current_tick_ = tick;
     const auto started = Clock::now();
+    tick_started_ = started;
+    TickParts parts;
 
     // 1. The workflow inputs.
     std::map<std::string, json> messages; // this tick's, by source endpoint
@@ -611,10 +1013,13 @@ TickResult Engine::tick_once() {
         }
         messages.emplace(source_endpoint.to_string(), std::move(envelope));
     }
+    const auto inputs_read = Clock::now();
+    parts.inputs = to_nanoseconds(inputs_read - started);
+    trace_span("tick", "inputs", started, inputs_read);
 
     // 2. The steps, in schedule order.
     for (Step& step : steps_) {
-        if (!run_step(step, tick, window_end, messages)) {
+        if (!run_step(step, tick, window_end, messages, parts.steps)) {
             current_tick_.reset();
             result.finished = true;
             return result; // stopped
@@ -622,6 +1027,7 @@ TickResult Engine::tick_once() {
     }
 
     // 3. The workflow outputs.
+    const auto recording = Clock::now();
     for (const auto& [name, connection] : workflow_.graph.outputs) {
         const auto message = messages.find(connection.from.to_string());
         if (message == messages.end()) {
@@ -640,14 +1046,21 @@ TickResult Engine::tick_once() {
     if (trace_ != nullptr) {
         trace_->flush();
     }
+    const auto recorded = Clock::now();
+    parts.outputs = to_nanoseconds(recorded - recording);
+    trace_span("tick", "outputs", recording, recorded);
     previous_ = std::move(messages);
     current_tick_.reset();
 
-    // 4. The tick is complete.
-    const auto duration =
-        std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started);
+    // 4. The tick is complete. What the steps' modules used of their services between their calls
+    // joins their service time.
+    take_services_between_calls();
+    const auto ended = Clock::now();
+    const auto duration = to_nanoseconds(ended - started);
     ticks_completed_.store(tick + 1);
-    metrics_.record_tick(tick, window_end, duration);
+    metrics_.record_tick(tick, window_end, duration, parts);
+    trace_tick(tick, window_end, started, ended);
+    flush_timings();
     log(LogLevel::debug, "tick " + std::to_string(tick) + " completed",
         {{"praenora.event", "tick.completed"},
          {"praenora.tick", tick},
@@ -664,7 +1077,11 @@ TickResult Engine::tick_once() {
 }
 
 bool Engine::run_step(Step& step, std::uint64_t tick, double logical_time,
-                      std::map<std::string, json>& messages) {
+                      std::map<std::string, json>& messages, std::chrono::nanoseconds& steps) {
+    Invocation invocation; // its prepare from now on
+    if (timings_ != nullptr) {
+        invocation.validation.spans = &invocation.validations;
+    }
     const ResolvedStep& resolved = *step.resolved;
     json inputs = json::object();
     const auto incoming = workflow_.graph.incoming.find(resolved.id);
@@ -690,12 +1107,12 @@ bool Engine::run_step(Step& step, std::uint64_t tick, double logical_time,
         stop_run(tick);
         return false;
     }
-    const json invocation = {{"pmp_version", kPmpVersion},
-                             {"step", resolved.id},
-                             {"tick", tick},
-                             {"logical_time", logical_time},
-                             {"inputs", inputs}};
-    const std::string document = canonical_json(invocation);
+    const json invocation_document = {{"pmp_version", kPmpVersion},
+                                      {"step", resolved.id},
+                                      {"tick", tick},
+                                      {"logical_time", logical_time},
+                                      {"inputs", inputs}};
+    const std::string document = canonical_json(invocation_document);
     if (trace_ != nullptr) {
         for (const auto& [port, envelope] : inputs.items()) {
             trace_->write(tick, resolved.id, "in", port, envelope, nullptr);
@@ -703,41 +1120,61 @@ bool Engine::run_step(Step& step, std::uint64_t tick, double logical_time,
     }
 
     const CallResult result = call(step, [&] { return step.instance->invoke(document, tick); });
+    invocation.call_returned(result);
+    record_services(metrics_, resolved.id, result);
     if (result.outcome == CallOutcome::cancelled) {
         // An invoke stopped while it waited for its library never reached the module: like a
         // stop that comes before the call, it is not an invocation.
         if (result.called) {
+            const Clock::time_point end = Clock::now();
             metrics_.record_invocation(resolved.id, result.outcome, result.duration, now_unix_ns(),
-                                       std::nullopt);
+                                       std::nullopt, invocation.until(end));
+            trace_invoke(step, tick, invocation, result.outcome, end, result);
         }
         sync_step_state(step);
         stop_run(tick);
         return false;
     }
     if (result.outcome != CallOutcome::succeeded) {
+        const Clock::time_point end = Clock::now();
+        const InvocationTimings parts = invocation.until(end);
+        trace_invoke(step, tick, invocation, result.outcome, end, result);
         throw fail(call_error(step, "invoke", result, tick),
-                   Failure{&step, "invoke", tick, &result, result.outcome});
+                   Failure{&step, "invoke", tick, &result, result.outcome, &parts});
     }
 
     std::optional<json> diagnostics;
-    auto outputs = check_result(step, tick, logical_time, result, diagnostics);
-    metrics_.record_invocation(resolved.id, CallOutcome::succeeded, result.duration, now_unix_ns(),
-                               std::nullopt);
-    sync_step_state(step);
-    // The lookups of an invoke that did not succeed, or whose result is invalid, are traced when
-    // the teardown starts, at the same place: nothing is traced in between.
-    trace_lookups(step);
-    if (trace_ != nullptr && diagnostics && outputs.empty()) {
-        trace_->write_diagnostics(tick, resolved.id, *diagnostics); // nothing else carries them
-    }
-    for (auto& [port, envelope] : outputs) {
-        if (trace_ != nullptr) {
-            trace_->write(tick, resolved.id, "out", port, envelope,
-                          diagnostics ? &*diagnostics : nullptr);
+    auto outputs = check_result(step, tick, logical_time, result, diagnostics, invocation);
+    // The invocation is counted once its outputs are traced and routed, the end of its check,
+    // which is also the end of its whole time; or as soon as writing the trace fails.
+    const auto count = [&] {
+        const auto end = Clock::now();
+        steps += to_nanoseconds(end - invocation.began);
+        metrics_.record_invocation(resolved.id, CallOutcome::succeeded, result.duration,
+                                   now_unix_ns(), std::nullopt, invocation.until(end));
+        trace_invoke(step, tick, invocation, CallOutcome::succeeded, end, result);
+        sync_step_state(step);
+    };
+    try {
+        // The lookups of an invoke that did not succeed, or whose result is invalid, are traced
+        // when the teardown starts, at the same place: nothing is traced in between.
+        trace_lookups(step);
+        if (trace_ != nullptr && diagnostics && outputs.empty()) {
+            trace_->write_diagnostics(tick, resolved.id, *diagnostics); // nothing else carries them
         }
-        const Endpoint source{Endpoint::Kind::step, resolved.id, port};
-        messages[source.to_string()] = std::move(envelope);
+        for (auto& [port, envelope] : outputs) {
+            if (trace_ != nullptr) {
+                trace_->write(tick, resolved.id, "out", port, envelope,
+                              diagnostics ? &*diagnostics : nullptr);
+            }
+            const Endpoint source{Endpoint::Kind::step, resolved.id, port};
+            messages[source.to_string()] = std::move(envelope);
+        }
+    } catch (...) {
+        count();
+        throw;
     }
+    count();
     log(LogLevel::debug, "invocation completed",
         {{"praenora.event", "invocation.completed"},
          {"praenora.tick", tick},
@@ -761,20 +1198,37 @@ void Engine::trace_lookups(Step& step) {
     }
 }
 
-std::vector<std::pair<std::string, json>> Engine::check_result(Step& step, std::uint64_t tick,
-                                                               double logical_time,
-                                                               const CallResult& result,
-                                                               std::optional<json>& diagnostics) {
+void Engine::take_services_between_calls() noexcept {
+    for (Step& step : steps_) {
+        if (step.instance == nullptr) {
+            continue;
+        }
+        try {
+            for (const auto& [key, used] : step.instance->take_services_between_calls()) {
+                metrics_.add_service_time(step.resolved->id, key, used);
+            }
+        } catch (...) {
+            // A status detail; the run goes on.
+        }
+    }
+}
+
+std::vector<std::pair<std::string, json>>
+Engine::check_result(Step& step, std::uint64_t tick, double logical_time, const CallResult& result,
+                     std::optional<json>& diagnostics, Invocation& invocation) {
     const ResolvedStep& resolved = *step.resolved;
     const CapabilityDef& capability = *resolved.capability;
     const std::string who = "step '" + resolved.id + "' (module " + step.module +
                             ") returned an invalid result at tick " + std::to_string(tick) + ": ";
     const auto invalid = [&](std::string message, std::string pointer, json details) {
+        const Clock::time_point end = Clock::now();
+        const InvocationTimings parts = invocation.until(end);
+        trace_invoke(step, tick, invocation, CallOutcome::failed, end, result);
         SourceLocation location;
         location.pointer = std::move(pointer);
         return fail(
             Error(ErrorCode::OUTPUT_INVALID, who + message, std::move(location), dump(details)),
-            Failure{&step, "invoke", tick, &result, CallOutcome::failed});
+            Failure{&step, "invoke", tick, &result, CallOutcome::failed, &parts});
     };
 
     // The acceptance rules, shared with the contract checks.
@@ -784,7 +1238,7 @@ std::vector<std::pair<std::string, json>> Engine::check_result(Step& step, std::
             [this](const PortDef& port) -> const MessageTypeDef& {
                 return message_type(port.type, port.type_version);
             },
-            accepted)) {
+            accepted, &invocation.validation)) {
         throw invalid(problem->message, problem->pointer, problem->details);
     }
 
@@ -795,10 +1249,15 @@ std::vector<std::pair<std::string, json>> Engine::check_result(Step& step, std::
         json envelope = make_envelope(fingerprint16_, tick, logical_time, source, def.type,
                                       def.type_version, std::move(data));
         if (settings_.validate_payloads) {
-            if (const auto issues = envelope_schema().validate(envelope); !issues.empty()) {
+            const auto validating = Clock::now();
+            const auto issues = envelope_schema().validate(envelope);
+            invocation.validation.add(validating, Clock::now());
+            if (!issues.empty()) {
                 // Not the module's failure: its invocation succeeded and counts as such.
+                const Clock::time_point end = Clock::now();
                 metrics_.record_invocation(resolved.id, CallOutcome::succeeded, result.duration,
-                                           now_unix_ns(), std::nullopt);
+                                           now_unix_ns(), std::nullopt, invocation.until(end));
+                trace_invoke(step, tick, invocation, CallOutcome::succeeded, end, result);
                 sync_step_state(step);
                 throw fail(broken_envelope(
                                "output " + quoted(port) + " of step " + quoted(resolved.id), tick,
@@ -872,7 +1331,10 @@ Error Engine::fail(const Error& error, const Failure& failure) {
             if (failed_call != nullptr && failed_call->called && failure.phase != nullptr &&
                 std::string(failure.phase) == "invoke") {
                 metrics_.record_invocation(resolved.id, failure.counted, failed_call->duration,
-                                           record.at_unix_ns, record);
+                                           record.at_unix_ns, record,
+                                           failure.parts != nullptr
+                                               ? *failure.parts
+                                               : call_parts(*failed_call, failed_call->returned));
             } else {
                 metrics_.set_step_error(resolved.id, record);
             }
@@ -924,11 +1386,21 @@ std::optional<Error> Engine::finish(WorkflowState final_state, std::optional<Err
     std::optional<Error> problem;
     std::vector<OutputRecorder::FileInfo> files;
     std::optional<OutputRecorder::FileInfo> trace;
+    std::optional<TimingFileSummary> timing_file;
     try {
+        if (current_tick_) {
+            // A tick cut short: its span in the timing profile ends here.
+            trace_tick(*current_tick_, bound(*current_tick_ + 1), tick_started_, Clock::now());
+        }
+        record_start(); // a run that ends while it starts
         if (final_state != WorkflowState::completed) {
             set_state(WorkflowState::stopping);
         }
+        const Clock::time_point tearing_down = Clock::now();
         teardown();
+        const Clock::time_point torn_down = Clock::now();
+        metrics_.set_run_part(RunPart::teardown, to_nanoseconds(torn_down - tearing_down));
+        trace_span("run", "teardown", tearing_down, torn_down);
         current_tick_.reset();
 
         // Each file is closed whatever happens to the other; one that cannot be completed is
@@ -970,6 +1442,8 @@ std::optional<Error> Engine::finish(WorkflowState final_state, std::optional<Err
         if (problem) {
             turn_into_failure(*problem);
         }
+        // The run span ends with the teardown; the run's state is known once the files are.
+        timing_file = close_timings(final_state, torn_down);
         for (int attempt = 0; attempt < 2; ++attempt) {
             const std::lock_guard<std::mutex> lock(mutex_);
             if (!record_) {
@@ -984,7 +1458,8 @@ std::optional<Error> Engine::finish(WorkflowState final_state, std::optional<Err
             status.state = final_state;
             status.health = compute_health(status);
             try {
-                record_->write_final(ending, now_unix_ns(), files, status.to_json(), trace);
+                record_->write_final(ending, now_unix_ns(), files, status.to_json(), trace,
+                                     timing_file);
                 break;
             } catch (const Error& e) {
                 const WorkflowState before = final_state;
@@ -1043,6 +1518,9 @@ std::optional<Error> Engine::finish(WorkflowState final_state, std::optional<Err
         }
         try {
             metrics_.set_workflow_state(WorkflowState::failed);
+            if (timings_ != nullptr) {
+                timing_file = close_timings(WorkflowState::failed, Clock::now());
+            }
             if (problem) {
                 log(LogLevel::error, problem->what(), {{"praenora.event", "run.failed"}});
             }
@@ -1058,7 +1536,8 @@ std::optional<Error> Engine::finish(WorkflowState final_state, std::optional<Err
                     StatusSnapshot status = metrics_.snapshot();
                     status.state = WorkflowState::failed;
                     status.health = compute_health(status);
-                    record_->write_final(ending, now_unix_ns(), files, status.to_json(), trace);
+                    record_->write_final(ending, now_unix_ns(), files, status.to_json(), trace,
+                                         timing_file);
                 }
             }
         } catch (...) {
@@ -1135,6 +1614,9 @@ void Engine::teardown() noexcept {
         try {
             show_step_state(step, StepState::busy);
             const CallResult result = step.instance->finalize();
+            const Clock::time_point back = Clock::now();
+            record_call(metrics_, step.resolved->id, LifecycleCall::finalize, result, back);
+            trace_call(step, "finalize", result, back);
             trace(step);
             if (result.outcome == CallOutcome::refused) {
                 keep(step, result.refused_by);
@@ -1164,8 +1646,13 @@ void Engine::teardown() noexcept {
             continue; // an unresponsive or crashed instance is never destroyed
         }
         show_step_state(*it, StepState::busy);
-        std::string details;
-        const CallOutcome destroyed = it->instance->destroy(&details);
+        CallResult destroy_call;
+        const CallOutcome destroyed = it->instance->destroy(&destroy_call);
+        const Clock::time_point back = Clock::now();
+        if (destroy_call.called || destroyed == CallOutcome::refused) {
+            record_call(metrics_, it->resolved->id, LifecycleCall::destroy, destroy_call, back);
+            trace_call(*it, "destroy", destroy_call, back);
+        }
         trace(*it);
         if (destroyed == CallOutcome::refused) {
             keep(*it, it->instance->last_refusal());
@@ -1180,7 +1667,7 @@ void Engine::teardown() noexcept {
                 }
                 CallResult result;
                 result.outcome = destroyed;
-                result.details_json = details;
+                result.details_json = destroy_call.details_json;
                 const Error error = call_error(*it, "destroy", result, std::nullopt);
                 metrics_.set_step_error(it->resolved->id, teardown_record_of(error, "destroy"));
                 log(LogLevel::warn, error.what(),
@@ -1194,6 +1681,8 @@ void Engine::teardown() noexcept {
         }
         sync_step_state(*it);
     }
+    // What the modules used of their services between their calls, up to now.
+    take_services_between_calls();
     // Instances first (their worker threads are joined), then the libraries. The instances that
     // may not be called are left as they are, for good.
     for (auto it = steps_.rbegin(); it != steps_.rend(); ++it) {

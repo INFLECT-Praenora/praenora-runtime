@@ -17,6 +17,7 @@
 #include <praenora/runtime/workflow.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -47,10 +48,13 @@ struct Workflow::Impl {
     // record and of the status file name by placeholders. With the context's OTLP exporter, the
     // log hub gets the exporter's sink, with the run's attributes (`telemetry_run`, whose number
     // Runtime::open() sets), and the run is added to the export (`telemetry`) once the engine
-    // exists. Throws praenora::Error: IO_ERROR from the output directory or the log file, and the
+    // exists. `opened`: when Runtime::open() began, before it read the configuration; the time
+    // from then until the engine is built is the run's open part, which the engine records.
+    // Throws praenora::Error: IO_ERROR from the output directory or the log file, and the
     // engine's errors.
     Impl(std::shared_ptr<const detail::RuntimeContext> runtime_context,
-         detail::ValidatedWorkflow workflow, const LogOptions& logging, bool overwrite);
+         detail::ValidatedWorkflow workflow, const LogOptions& logging, bool overwrite,
+         std::chrono::steady_clock::time_point opened);
     Impl(const Impl&) = delete;
     Impl& operator=(const Impl&) = delete;
 

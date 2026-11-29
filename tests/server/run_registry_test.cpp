@@ -368,7 +368,17 @@ TEST(RunRegistry, OpensRunsUnderTheOutputRoot) {
     EXPECT_EQ(document.at("reproducibility").at("ticks"), 2);
     EXPECT_EQ(document.at("fingerprint"), entry.at("fingerprint"));
     EXPECT_EQ(body_of(api.handle(request("GET", "/v0/runs/1"))).at("kind"), "status-snapshot");
-    EXPECT_EQ(body_of(api.handle(request("GET", "/v0/runs/1/metrics"))).at("metrics").size(), 8u);
+    // The metric points of the run: the step's four outcome counters and the ticks' summary, among
+    // others (what else there is changes with what the runtime measures).
+    const json metrics = body_of(api.handle(request("GET", "/v0/runs/1/metrics"))).at("metrics");
+    std::map<std::string, std::size_t> points_by_name;
+    for (const json& point : metrics) {
+        ++points_by_name[point.at("name").get<std::string>()];
+    }
+    EXPECT_EQ(points_by_name["praenora.step.invocations"], 4u);
+    EXPECT_EQ(points_by_name["praenora.step.invocation.duration"], 1u);
+    EXPECT_EQ(points_by_name["praenora.workflow.tick.duration"], 1u);
+    EXPECT_EQ(points_by_name["praenora.workflow.ticks"], 1u);
     EXPECT_TRUE(body_of(api.handle(request("GET", "/v0/runs/1/outputs"))).is_object());
     const Response prometheus = api.handle(request("GET", "/metrics"));
     ASSERT_EQ(prometheus.status, 200);

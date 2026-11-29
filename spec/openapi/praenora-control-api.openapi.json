@@ -309,6 +309,10 @@
           "trace_messages": {
             "description": "Trace every message to trace/messages.jsonl.",
             "type": "boolean"
+          },
+          "trace_timings": {
+            "description": "Write the run's timing profile to trace/timings.json.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -936,6 +940,34 @@
               "ticks_completed": {
                 "$ref": "#/definitions/count"
               },
+              "timings": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "events": {
+                        "$ref": "#/definitions/count"
+                      },
+                      "file": {
+                        "const": "trace/timings.json"
+                      },
+                      "sha256": {
+                        "$ref": "#/definitions/sha256"
+                      }
+                    },
+                    "required": [
+                      "file",
+                      "sha256",
+                      "events"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The run's timing profile, written at the end: its file in the output directory (the Chrome trace event format), the SHA-256 of its bytes and its number of events; null when the run wrote none. Outside the hashed section: it does not change the fingerprint."
+              },
               "trace": {
                 "additionalProperties": false,
                 "properties": {
@@ -1203,6 +1235,47 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
+          "call_timings": {
+            "additionalProperties": false,
+            "description": "Where the time of one lifecycle call went: duration_ns is the whole time the caller spent on it, the wait for the library's gate included; the other durations are its parts.",
+            "properties": {
+              "duration_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
+              "library_wait_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
+              "module_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
+              "outcome": {
+                "enum": [
+                  "succeeded",
+                  "failed",
+                  "timed_out",
+                  "cancelled",
+                  "unresponsive",
+                  "refused",
+                  "crashed"
+                ]
+              },
+              "services_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
+              "transport_ns": {
+                "$ref": "#/definitions/duration_ns"
+              }
+            },
+            "required": [
+              "outcome",
+              "duration_ns",
+              "library_wait_ns",
+              "transport_ns",
+              "module_ns",
+              "services_ns"
+            ],
+            "type": "object"
+          },
           "catalog_id": {
             "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$",
             "type": "string"
@@ -1285,6 +1358,43 @@
             ],
             "type": "object"
           },
+          "invocation_timings": {
+            "additionalProperties": false,
+            "description": "Where the time of a step's invocations went, added up over the run.",
+            "properties": {
+              "check_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
+              "library_wait_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
+              "module_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
+              "prepare_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
+              "services_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
+              "transport_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
+              "validation_ns": {
+                "$ref": "#/definitions/duration_ns"
+              }
+            },
+            "required": [
+              "prepare_ns",
+              "library_wait_ns",
+              "transport_ns",
+              "module_ns",
+              "services_ns",
+              "check_ns",
+              "validation_ns"
+            ],
+            "type": "object"
+          },
           "module_name": {
             "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$",
             "type": "string"
@@ -1293,9 +1403,45 @@
             "pattern": "^(?!(inputs|outputs)$)[a-z][a-z0-9_]*$",
             "type": "string"
           },
+          "optional_duration_ns": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/duration_ns"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A duration in nanoseconds on the steady clock, or null until it is measured."
+          },
           "semver": {
             "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
             "type": "string"
+          },
+          "service_timings": {
+            "additionalProperties": false,
+            "description": "What a step used of one service: the calls through the service's functions and the lookups of the service, with their time.",
+            "properties": {
+              "calls": {
+                "$ref": "#/definitions/count"
+              },
+              "lookup_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
+              "lookups": {
+                "$ref": "#/definitions/count"
+              },
+              "total_ns": {
+                "$ref": "#/definitions/duration_ns"
+              }
+            },
+            "required": [
+              "calls",
+              "total_ns",
+              "lookups",
+              "lookup_ns"
+            ],
+            "type": "object"
           },
           "source_location": {
             "additionalProperties": false,
@@ -1326,10 +1472,130 @@
             },
             "type": "object"
           },
+          "step_timings": {
+            "additionalProperties": false,
+            "description": "Where the time of a step went, in nanoseconds on the steady clock.",
+            "properties": {
+              "calls": {
+                "additionalProperties": false,
+                "description": "The step's lifecycle calls; null for a call not made.",
+                "properties": {
+                  "create": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/call_timings"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "destroy": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/call_timings"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "finalize": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/call_timings"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "initialize": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/call_timings"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "create",
+                  "initialize",
+                  "finalize",
+                  "destroy"
+                ],
+                "type": "object"
+              },
+              "invocations": {
+                "$ref": "#/definitions/invocation_timings"
+              },
+              "load_ns": {
+                "$ref": "#/definitions/optional_duration_ns"
+              },
+              "services": {
+                "additionalProperties": {
+                  "$ref": "#/definitions/service_timings"
+                },
+                "description": "By service key (<name>@<major>), sorted.",
+                "type": "object"
+              }
+            },
+            "required": [
+              "load_ns",
+              "calls",
+              "invocations",
+              "services"
+            ],
+            "type": "object"
+          },
           "timestamp": {
             "description": "RFC 3339 UTC time with exactly 9 fractional digits.",
             "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{9}Z$",
             "type": "string"
+          },
+          "workflow_timings": {
+            "additionalProperties": false,
+            "description": "Where the time of the run went, in nanoseconds on the steady clock: the parts of the run (null until measured) and, as totals over the ticks, what the ticks spent on the workflow's inputs, the steps, the workflow's outputs and the rest.",
+            "properties": {
+              "open_ns": {
+                "$ref": "#/definitions/optional_duration_ns"
+              },
+              "providers_ns": {
+                "$ref": "#/definitions/optional_duration_ns"
+              },
+              "start_ns": {
+                "$ref": "#/definitions/optional_duration_ns"
+              },
+              "teardown_ns": {
+                "$ref": "#/definitions/optional_duration_ns"
+              },
+              "tick_inputs_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
+              "tick_other_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
+              "tick_outputs_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
+              "tick_steps_ns": {
+                "$ref": "#/definitions/duration_ns"
+              }
+            },
+            "required": [
+              "open_ns",
+              "start_ns",
+              "providers_ns",
+              "teardown_ns",
+              "tick_inputs_ns",
+              "tick_steps_ns",
+              "tick_outputs_ns",
+              "tick_other_ns"
+            ],
+            "type": "object"
           }
         },
         "description": "The state, health and per-step metrics of a workflow at one moment.",
@@ -1436,6 +1702,9 @@
                 "timed_out": {
                   "$ref": "#/definitions/count"
                 },
+                "timings": {
+                  "$ref": "#/definitions/step_timings"
+                },
                 "total_duration_ns": {
                   "$ref": "#/definitions/duration_ns"
                 }
@@ -1449,7 +1718,8 @@
                 "succeeded",
                 "failed",
                 "timed_out",
-                "cancelled"
+                "cancelled",
+                "timings"
               ],
               "type": "object"
             },
@@ -1499,6 +1769,16 @@
                   "null"
                 ]
               },
+              "max_tick_duration_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
+              "mean_tick_duration_ns": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "min_tick_duration_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
               "name": {
                 "$ref": "#/definitions/catalog_id"
               },
@@ -1527,6 +1807,12 @@
               "ticks_completed": {
                 "$ref": "#/definitions/count"
               },
+              "timings": {
+                "$ref": "#/definitions/workflow_timings"
+              },
+              "total_tick_duration_ns": {
+                "$ref": "#/definitions/duration_ns"
+              },
               "uptime_ns": {
                 "$ref": "#/definitions/duration_ns"
               },
@@ -1541,7 +1827,12 @@
               "state",
               "health",
               "uptime_ns",
-              "ticks_completed"
+              "ticks_completed",
+              "total_tick_duration_ns",
+              "min_tick_duration_ns",
+              "max_tick_duration_ns",
+              "mean_tick_duration_ns",
+              "timings"
             ],
             "type": "object"
           }

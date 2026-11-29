@@ -306,6 +306,7 @@ steps:
 | `directory` | path or `null` | `null` | Where the run writes its run record, outputs and trace; `null` writes nothing. `--output-dir` (or `WorkflowOptions::output_dir`) wins. A directory that already holds a run record is refused unless overwrite is requested. |
 | `record` | list of workflow output names | every output | The workflow outputs written to `outputs/<output>.jsonl`; an empty list records none, an unknown name is `CONFIG_INVALID`. |
 | `trace_messages` | boolean | `false` | Write every envelope into and out of a step, and the runtime services each call into a step's module looked up, to `trace/messages.jsonl`. `--trace` turns it on. Without an output directory nothing is traced, and a warning says so. |
+| `trace_timings` | boolean | `false` | Write the run's timing profile, where its time went, to `trace/timings.json`: a timeline in the Chrome trace event format, which Perfetto opens ([observability.md](specs/observability.md#timing-profile)). `--trace-timings` turns it on. Without an output directory no profile is written, and a warning says so; the status's timings are kept either way. It changes no output and not the fingerprint. |
 
 The files are described in [user-guide.md](user-guide.md#what-a-run-writes).
 
@@ -346,6 +347,7 @@ A setting given by the caller wins over the file, which wins over the defaults:
 | Output directory | `--output-dir D` | `output_dir` | `outputs.directory` |
 | Replace an earlier run | `--overwrite` | `overwrite` | |
 | Message trace | `--trace` | `trace_messages` | `outputs.trace_messages` |
+| Timing profile | `--trace-timings` | `trace_timings` | `outputs.trace_timings` |
 | Status file (empty: none) | `--status-file F` | `status_file` | `observability.status_file` |
 | Isolation of every step | `--isolation M` | `isolation` | `run.isolation`, `steps.<id>.isolation` |
 

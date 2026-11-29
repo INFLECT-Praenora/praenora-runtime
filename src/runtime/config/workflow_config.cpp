@@ -284,6 +284,9 @@ private:
         if (const json* trace = find_value(outputs, "trace_messages")) {
             config.trace_messages = trace->get<bool>();
         }
+        if (const json* timings = find_value(outputs, "trace_timings")) {
+            config.trace_timings = timings->get<bool>();
+        }
     }
 
     void read_observability(const json* observability, WorkflowConfig& config) {
@@ -362,6 +365,9 @@ void apply_overrides(const WorkflowOptions& overrides, WorkflowConfig& config,
     }
     if (overrides.trace_messages) {
         config.trace_messages = *overrides.trace_messages;
+    }
+    if (overrides.trace_timings) {
+        config.trace_timings = *overrides.trace_timings;
     }
     if (overrides.status_file) {
         // An empty one means none, in place of the configuration's.

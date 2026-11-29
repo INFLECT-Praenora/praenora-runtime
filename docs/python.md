@@ -87,7 +87,7 @@ without the `{"ok": true, "result": ...}` around it.
 Workflow(config, module_paths=None, output_dir=None, seed=None, log_level=None, *,
          ticks=None, overwrite=False, trace_messages=None, status_file=None,
          log_format=None, log_file=None, catalog_paths=None, provider_paths=None,
-         isolation=None)
+         isolation=None, trace_timings=None)
 ```
 
 The constructor validates the configuration, with its arguments as overrides
@@ -95,8 +95,11 @@ The constructor validates the configuration, with its arguments as overrides
 loaded yet. `seed` and `ticks` are whole numbers from 0 to 2^53 - 1; `log_level` and `log_format`
 take the names of the tool's options in any case; `isolation` is `"in-process"` or `"process"`,
 exactly so, as `--isolation` takes them, and sets every step's isolation mode
-([Process isolation](#process-isolation)); `status_file=""` (like `log_file=""`) means none, in
-place of the configuration's; `None` leaves a setting to the configuration. A `with` block closes
+([Process isolation](#process-isolation)); `trace_timings=True` writes the run's timing profile to
+`<output_dir>/trace/timings.json`, as `--trace-timings` does
+([observability.md](specs/observability.md#timing-profile)); `status_file=""` (like
+`log_file=""`) means none, in place of the configuration's; `None` leaves a setting to the
+configuration. A `with` block closes
 the run when it ends.
 
 | Method or property | Does |

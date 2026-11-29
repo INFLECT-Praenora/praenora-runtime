@@ -174,7 +174,8 @@ failed, 2 usage, 3 validation, 4 load, 5 timeout, 70 internal, 74 I/O, 130 inter
 ## Where to go next
 
 - [docs/user-guide.md](docs/user-guide.md): the `praenora` tool, the example workflow, outputs,
-  status, watching and running over HTTP, the OTLP export, and troubleshooting.
+  status, profiling a slow run, watching and running over HTTP, the OTLP export, and
+  troubleshooting.
 - [docs/configuration.md](docs/configuration.md): writing a workflow configuration.
 - [docs/module-developer-guide.md](docs/module-developer-guide.md): writing a module, in C++ or in
   Python.

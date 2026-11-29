@@ -39,12 +39,17 @@ struct OtlpExporterCounters {
 
 // An ExportMetricsServiceRequest: one resource (`resource`, in order), one scope praenora.runtime
 // of version `scope_version`, and its metrics, each name once, in the order of their first point:
-//   praenora.step.invocations and praenora.workflow.ticks: sums, monotonic and cumulative
-//     (aggregationTemporality 2), asInt;
-//   praenora.step.invocation.duration: summaries with count, sum and, when the count is not 0,
-//     quantileValues 0 (min) and 1 (max);
-//   praenora.step.invocation.last_duration (unit ns): a gauge of each summary's last, asInt;
-//   praenora.workflow.tick.duration and praenora.workflow.uptime: gauges, asInt;
+//   the counters (praenora.step.invocations, praenora.workflow.ticks,
+//     praenora.step.invocation.time, praenora.step.service.calls, praenora.step.service.time and
+//     praenora.workflow.tick.time): sums, monotonic and cumulative (aggregationTemporality 2),
+//     asInt;
+//   praenora.step.invocation.duration and praenora.workflow.tick.duration: summaries with count,
+//     sum and, when the count is not 0, quantileValues 0 (min) and 1 (max);
+//   praenora.step.invocation.last_duration and praenora.workflow.tick.last_duration (unit ns):
+//     gauges of each summary's last, asInt;
+//   the gauges (praenora.workflow.uptime, praenora.step.call.duration,
+//     praenora.step.load.duration, praenora.workflow.start.duration and
+//     praenora.workflow.teardown.duration): gauges, asInt;
 // then, with `counters`, praenora.telemetry.exports.failed (unit {export}, attribute
 // praenora.signal metrics or logs) and praenora.telemetry.log_records.dropped (unit {record}),
 // cumulative sums. A run's points carry their attributes (in the order of metrics_json(), which

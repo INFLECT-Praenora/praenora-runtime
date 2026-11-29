@@ -296,6 +296,24 @@ praenora_add_cli_test(cli.run.empty_status_file
     AFTER_CMD status "${_praenora_empty_status}/status.json"
     AFTER_EXPECT_EXIT 74)
 
+# --trace-timings writes the run's timing profile, which its run record names, and the record
+# stays valid; the usage lists the flag.
+set(_praenora_trace_timings "${_praenora_cli_out}/trace-timings")
+praenora_add_cli_test(cli.run.trace_timings
+    CLEAN_DIR "${_praenora_trace_timings}"
+    CMD run "${_praenora_cli_configs}/isolation/workflow.yaml" ${_praenora_fixture_paths}
+        --output-dir "${_praenora_trace_timings}" --trace-timings --json
+    EXPECT_JSON_PATH ok result.state result.ticks_completed
+    EXPECT_JSON_VALUE true completed 3
+    EXPECT_FILE "${_praenora_trace_timings}/run-record.json"
+    EXPECT_FILE_JSON_PATH execution.timings.file execution.timings.sha256 execution.timings.events
+    EXPECT_FILE_JSON_VALUE trace/timings.json * *
+    AFTER_CMD validate --document "${_praenora_trace_timings}/run-record.json")
+praenora_add_cli_test(cli.run.help_lists_trace_timings
+    CMD run --help
+    EXPECT_STDOUT_REGEX
+        "\\[--trace\\] \\[--trace-timings\\].*\n  --trace-timings +write a timing profile of the run")
+
 # A missing input file exits 74 from every command.
 set(_praenora_missing "${_praenora_cli_out}/missing")
 praenora_add_cli_test(cli.validate.missing_file

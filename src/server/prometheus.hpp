@@ -29,8 +29,19 @@ struct RunMetrics {
 //                                      left out at count 0, then _sum and _count)
 //   its "last"                         praenora_step_invocation_last_duration_nanoseconds (gauge)
 //   praenora.workflow.ticks            praenora_workflow_ticks_total (counter)
-//   praenora.workflow.tick.duration    praenora_workflow_tick_duration_nanoseconds (gauge)
+//   praenora.workflow.tick.duration    praenora_workflow_tick_duration_nanoseconds (summary, as the
+//                                      step's)
+//   its "last"                         praenora_workflow_tick_last_duration_nanoseconds (gauge)
 //   praenora.workflow.uptime           praenora_workflow_uptime_nanoseconds (gauge)
+//   praenora.step.invocation.time      praenora_step_invocation_time_nanoseconds_total (counter)
+//   praenora.step.call.duration        praenora_step_call_duration_nanoseconds (gauge)
+//   praenora.step.load.duration        praenora_step_load_duration_nanoseconds (gauge)
+//   praenora.step.service.calls        praenora_step_service_calls_total (counter)
+//   praenora.step.service.time         praenora_step_service_time_nanoseconds_total (counter)
+//   praenora.workflow.tick.time        praenora_workflow_tick_time_nanoseconds_total (counter)
+//   praenora.workflow.start.duration   praenora_workflow_start_duration_nanoseconds (gauge)
+//   praenora.workflow.teardown.duration
+//                                      praenora_workflow_teardown_duration_nanoseconds (gauge)
 // A sample's labels are its point's attributes, each key with every character but A-Z a-z 0-9 _
 // replaced by '_' (praenora.step is praenora_step), then praenora_run_number and
 // praenora_run_fingerprint (and quantile); label values escape '\', '"' and the line feed. A

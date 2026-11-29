@@ -24,7 +24,7 @@ enum class ServerMode { run, serve };
 struct RunRequest {
     std::string configuration;
     std::optional<std::uint64_t> seed, ticks;
-    std::optional<bool> trace_messages;
+    std::optional<bool> trace_messages, trace_timings;
     std::optional<IsolationMode> isolation;
 };
 
