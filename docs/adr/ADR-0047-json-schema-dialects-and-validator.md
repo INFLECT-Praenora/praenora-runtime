@@ -47,10 +47,15 @@ the runtime today.
   (with `"dependencies": {"a": ["b"]}` the runtime accepts `{"a": 1}` and the exported payload
   refuses it); an `$id` other than the root's; nesting deeper than 256 levels (reported, not
   skipped); or a keyword other than `title`, `description`, `$comment` or `examples` beside a
-  `$ref` (the export drops the others, whether the `$ref` is a string or not). Entries of the root
-  `$defs` that no reference reaches are not looked at, because the export inlines references and
-  erases `$defs`, so they never appear in a document; a referenced entry is checked, however it is
-  reached. A test holds the envelope, which the export embeds likewise, to the same rule. The
+  `$ref` (the export puts what the reference points at in the place of the schema that has the
+  `$ref`, so it drops the others, whether the `$ref` is a string or not). At the root of the
+  schema, `$schema`, `$id`, `$defs` and `definitions` may stand beside a `$ref` as well: they
+  describe the schema document and not the data, and the export erases the dialect and the
+  definitions of any root. Below the root they are refused beside a `$ref` like any other
+  keyword (an `$id` there is refused with or without a `$ref`). Entries of the root `$defs` that
+  no reference reaches are not looked at, because the export inlines references and erases
+  `$defs`, so they never appear in a document; a referenced entry is checked, however it is
+  reached, from the root's own `$ref` too. A test holds the envelope, which the export embeds likewise, to the same rule. The
   export erases `$defs` as well as `definitions`; its output did not change.
 - **The validator is jsoncons** (the `jsonschema` extension; Boost Software License 1.0; header-only;
   C++11), required exactly, `find_package(jsoncons 1.10.0 EXACT CONFIG)` and the pin (the reporter's signature changed in 1.7, and the adapter reads three message texts, which a test pins), commit

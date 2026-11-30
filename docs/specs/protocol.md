@@ -236,8 +236,10 @@ schema of its kind:
   `$anchor`, `minContains` or `maxContains` (draft-07 lacks them), no `dependencies`,
   `additionalItems` or `items` that is an array (2020-12 lacks them, so the runtime would ignore
   what a reader of the export applies), no `$id` but the root's, no nesting deeper than 256
-  levels, and no keyword but `title`, `description`, `$comment` or `examples` beside a `$ref`
-  (entries of the root `$defs` that no reference reaches are not looked at); otherwise the catalog
+  levels, and no keyword but `title`, `description`, `$comment` or `examples` beside a `$ref`. At
+  the root of the schema, `$schema`, `$id`, `$defs` and `definitions` MAY stand beside a `$ref` as
+  well; below the root they are refused there like any other keyword. Entries of the root `$defs`
+  that no reference reaches (the root's own `$ref` counts) are not looked at. Otherwise the catalog
   does not load (`SCHEMA_VIOLATION`, at `/schema`).
 - `status` is `draft`, `stable` or `deprecated`. It informs users; the runtime treats every status
   alike.

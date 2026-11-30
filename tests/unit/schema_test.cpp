@@ -391,6 +391,26 @@ TEST(Schema, KeywordsBeyondTheAsyncApiSubset) {
         beyond(R"("properties": {"p": {"$ref": "#/$defs/n", "title": "t", "description": "d",
                           "$comment": "c", "examples": [1]}}, "$defs": {"n": {"type": "number"}}})")
             .empty());
+    // At the root, the keywords that describe the schema document may stand beside a $ref too: the
+    // export puts the target in the place of the root. ($schema is in `head`.)
+    EXPECT_TRUE(beyond(R"("$id": "urn:x:root", "$ref": "#/$defs/n", "title": "t",
+                          "$defs": {"n": {"type": "number"}}, "definitions": {"m": {}}})")
+                    .empty());
+    EXPECT_EQ(beyond(R"("$ref": "#/$defs/n", "type": "number", "$defs": {"n": {}}})"),
+              std::vector<std::string>{"(root) (type beside $ref)"});
+    // Below the root they are keywords beside a $ref like any other; an $id is reported once.
+    for (const char* keyword : {R"("$schema": "https://json-schema.org/draft/2020-12/schema")",
+                                R"("$defs": {})", R"("definitions": {})"}) {
+        SCOPED_TRACE(keyword);
+        const auto found = beyond(std::string(R"("properties": {"p": {"$ref": "#/$defs/n", )") +
+                                  keyword + R"(}}, "$defs": {"n": {"type": "number"}}})");
+        ASSERT_EQ(found.size(), 1u);
+        EXPECT_EQ(found[0].rfind("/properties/p (", 0), 0u) << found[0];
+        EXPECT_NE(found[0].find(" beside $ref)"), std::string::npos) << found[0];
+    }
+    EXPECT_EQ(beyond(R"("properties": {"p": {"$ref": "#/$defs/n", "$id": "urn:x:p"}},
+                        "$defs": {"n": {"type": "number"}}})"),
+              std::vector<std::string>{"/properties/p ($id)"});
     // An $id other than the root's.
     const auto ids = beyond(R"("$id": "urn:x:root", "properties": {"p": {"$id": "urn:x:inner"}}})");
     ASSERT_EQ(ids.size(), 1u);
@@ -423,8 +443,7 @@ TEST(Schema, KeywordsBeyondTheAsyncApiSubset) {
     // A $ref of the root itself reaches its entry like any other.
     const auto from_root = beyond(R"("$ref": "#/$defs/a", "$defs": {"a": )" + tuple +
                                   R"(, "unused": )" + tuple + "}}");
-    EXPECT_EQ(from_root,
-              (std::vector<std::string>{"(root) ($defs beside $ref)", "/$defs/a (prefixItems)"}));
+    EXPECT_EQ(from_root, std::vector<std::string>{"/$defs/a (prefixItems)"});
     // Draft-07 (declared, or by default) has no such keywords, and ignores the siblings of $ref.
     EXPECT_TRUE(praenora::detail::beyond_asyncapi_subset(
                     json::parse(R"({"properties": {"p": {"$ref": "#/definitions/n", "maximum": 1}},

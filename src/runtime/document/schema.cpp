@@ -1536,13 +1536,22 @@ void find_beyond_asyncapi(const nlohmann::json& node, const std::string& pointer
     if (depth > 0 && node.contains("$id")) {
         found.push_back(where + " ($id)");
     }
-    // The AsyncAPI export follows a "$ref" and drops the keywords beside it.
+    // The AsyncAPI export puts what a "$ref" points at in the place of the schema that has it, so
+    // the keywords beside the "$ref" are dropped. That loses nothing for the annotations, which no
+    // validator reads, and at the root for the keywords that describe the schema document and
+    // not the data: "$schema", "$id", "$defs" and "definitions" (the export erases the dialect and
+    // the definitions of any root). Below the root "$schema", "$defs" and "definitions" are
+    // refused like any other keyword; an "$id" there is reported above, with or without a "$ref".
     if (node.contains("$ref")) {
         std::string beside;
         for (const auto& item : node.items()) {
             const std::string& key = item.key();
-            if (key != "$ref" && key != "description" && key != "title" && key != "$comment" &&
-                key != "examples" && key != "$schema" && key != "$id") {
+            const bool annotation =
+                key == "title" || key == "description" || key == "$comment" || key == "examples";
+            const bool of_the_document =
+                key == "$id" ||
+                (depth == 0 && (key == "$schema" || key == "$defs" || key == "definitions"));
+            if (key != "$ref" && !annotation && !of_the_document) {
                 beside += (beside.empty() ? "" : ", ") + key;
             }
         }

@@ -135,6 +135,19 @@ class DialectTest(unittest.TestCase):
         self.assertEqual(list(migrated)[0], "$schema")
         self.assertEqual(run_script("--check", str(path)).returncode, 0)
 
+    def test_a_root_ref_keeps_its_dialect_and_definitions_beside_it(self):
+        for name in ("definitions", "$defs"):
+            with self.subTest(name):
+                path = self.write({"$schema": D07, "title": "t", "$ref": f"#/{name}/n",
+                                   name: {"n": {"items": [{"$ref": f"#/{name}/m"}]},
+                                          "m": {"type": "number"}}})
+                result = run_script(str(path))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
+                                 {"$schema": D2020, "title": "t", "$ref": "#/$defs/n",
+                                  "$defs": {"n": {"prefixItems": [{"$ref": "#/$defs/m"}]},
+                                            "m": {"type": "number"}}})
+
     def test_a_message_type_data_schema_without_dollar_schema_too(self):
         path = self.write({"kind": "message-type", "schema": {"definitions": {}}}, "0.1.0.json")
         self.assertEqual(run_script(str(path)).returncode, 0)
@@ -183,6 +196,19 @@ class UnsafeTest(unittest.TestCase):
                 self.refused({"$schema": D07, "definitions": {"n": {"type": "number"}},
                               "properties": {"p": {"$ref": "#/definitions/n", keyword: value}}},
                              "beside $ref")
+
+    def test_document_keywords_beside_a_ref_are_refused_below_the_root(self):
+        for keyword, value in (("$schema", D07), ("definitions", {}), ("$defs", {}), ("$id", "urn:x:p")):
+            with self.subTest(keyword):
+                self.refused({"$schema": D07, "definitions": {"n": {"type": "number"}},
+                              "properties": {"p": {"$ref": "#/definitions/n", keyword: value}}},
+                             "beside $ref")
+
+    def test_an_id_or_a_constraint_beside_the_ref_of_the_root_is_refused(self):
+        for keyword, value in (("$id", "urn:x:root"), ("type", "number")):
+            with self.subTest(keyword):
+                self.refused({"$schema": D07, keyword: value, "$ref": "#/definitions/n",
+                              "definitions": {"n": {"type": "number"}}}, "beside $ref")
 
     def test_a_non_string_ref_with_siblings_is_refused(self):
         self.refused({"$schema": D07, "properties": {"p": {"$ref": 5, "maximum": 1}}}, "beside $ref")

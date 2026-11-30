@@ -29,9 +29,13 @@ of ``const``, ``enum``, ``default`` and ``examples``. It applies these rules:
 
 Draft-07 ignores the keywords beside a ``$ref``; 2020-12 applies them. A ``$ref`` that has siblings is
 therefore only accepted when all of them are ``title``, ``description``, ``$comment`` or ``examples``
-(the annotations that the runtime's AsyncAPI export and its check for ignored siblings also let
-through); anything else stops the script with exit status 2 and the migration of that file is not
-written, because the meaning would change. So does a ``$ref`` that cannot be resolved.
+(the annotations, which the runtime's check of a message type's schema against the AsyncAPI export
+also lets through) or, at the root of the schema, ``$schema``, ``definitions`` or ``$defs``: they
+declare the dialect and hold what references point at, and constrain nothing in either dialect.
+Anything else stops the script with exit status 2 and the migration of that file is not written,
+because the meaning would change. That includes an ``$id`` beside the ``$ref`` of the root, which
+the runtime accepts in a schema that is already 2020-12: draft-07 ignores it there and 2020-12
+would make it the base of the references. So does a ``$ref`` that cannot be resolved.
 
 A local ``$ref`` (``#/...``) is followed from the root of the file. Below a subschema that has an
 ``$id`` of its own that is wrong, because the reference resolves against that ``$id``: the script
@@ -57,8 +61,10 @@ from pathlib import Path
 DRAFT07 = "http://json-schema.org/draft-07/schema"
 DRAFT2020 = "https://json-schema.org/draft/2020-12/schema"
 
-# Allowed beside a $ref: the annotations that the runtime treats as such (schema.cpp).
+# Allowed beside a $ref: the annotations that the runtime treats as such (find_beyond_asyncapi() in
+# schema.cpp), and at the root of the schema the keywords that constrain nothing in either dialect.
 ANNOTATIONS = {"title", "description", "$comment", "examples"}
+BESIDE_A_ROOT_REF = {"$schema", "definitions", "$defs"}
 
 # Keywords whose value is one subschema, a map of subschemas, or an array of subschemas.
 SCHEMA_KEYWORDS = (
@@ -185,7 +191,7 @@ def migrate_schema(node, where, stats, root, under_id=False):
         return migrate_schema(sub, sub_where, stats, root, under_id)
 
     if "$ref" in node:
-        extra = set(node) - {"$ref"} - ANNOTATIONS
+        extra = set(node) - {"$ref"} - ANNOTATIONS - (BESIDE_A_ROOT_REF if node is root else set())
         if extra:
             raise Unsafe(f"{where}: keywords beside $ref change meaning in 2020-12: {sorted(extra)}")
 
