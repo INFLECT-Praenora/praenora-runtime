@@ -136,6 +136,12 @@ void Catalog::State::add(LoadedDocument document) {
         try {
             type.compiled = std::make_shared<const CompiledSchema>(type.schema, key);
         } catch (const Error& error) {
+            // Only a defect of the schema is a defect of the entry. Anything else, such as the
+            // thread of a deep schema that cannot be started (RESOURCE_EXHAUSTED), keeps its
+            // code.
+            if (error.code() != ErrorCode::SCHEMA_VIOLATION) {
+                throw;
+            }
             schema_violation(document, "/schema" + error.location().pointer,
                              std::string("the schema of the data does not compile: ") +
                                  error.what());

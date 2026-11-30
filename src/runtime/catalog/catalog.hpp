@@ -97,6 +97,8 @@ public:
     // - SCHEMA_VIOLATION when an entry does not match the schema of its kind, or a message type's
     //   schema does not compile (the location names the entry: "catalog/<path>" for embedded
     //   entries, the file path otherwise);
+    // - RESOURCE_EXHAUSTED when the thread that compiles a deep schema cannot be started, which
+    //   says nothing about the entry;
     // - FORMAT_VERSION_UNSUPPORTED for an unknown format_version;
     // - CATALOG_ENTRY_DUPLICATE when an id@version appears twice within one kind (the message
     //   names both origins).

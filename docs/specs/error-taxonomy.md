@@ -59,7 +59,7 @@ as `a/b` names both parties that commonly own the fix; `none` marks codes that r
 | 3 | `INVALID_STATE` | usage | 2 | caller/runtime | no | The operation is not allowed in the current state. |
 | 4 | `NOT_FOUND` | environment | 74 | environment | no | A required file, directory or resource does not exist. |
 | 5 | `UNSUPPORTED` | compatibility | 3 | caller/module | no | The requested feature or version is not supported. |
-| 6 | `RESOURCE_EXHAUSTED` | environment | 74 | environment | yes | A resource limit was reached, for example memory or an output size limit. |
+| 6 | `RESOURCE_EXHAUSTED` | environment | 74 | environment | yes | A resource limit was reached, for example memory, the threads the process may start or an output size limit. |
 | 7 | `CANCELLED` | cancelled | 130 | none | no | The operation was cancelled. |
 | 8 | `TIMEOUT` | timeout | 5 | module | yes | The operation did not finish before its deadline. |
 | 9 | `IO_ERROR` | environment | 74 | environment | yes | Reading or writing a file or a connection failed. |
@@ -271,7 +271,7 @@ error.
 | `UNAUTHENTICATED`, `PERMISSION_DENIED` | The credentials that the request carries, and whether they allow the operation it asks for ([ADR-0042](../adr/ADR-0042-control-and-status-api-over-http.md)): the `Authorization: Bearer` header and the tokens of `--token-file` and `--read-token-file`; for `PERMISSION_DENIED`, `details.reason`: `scope` (a read token, or a TCP listener without tokens, on a control route) or `host` (a `Host` header that names no address of the server) ([control-api.md](control-api.md#security-rules)). |
 | `INVALID_ARGUMENT`, `INVALID_STATE` | The calling code or command line: argument values, and the order of calls (for example `tick()` before `start()`, or two control calls at once). |
 | `UNSUPPORTED` | A version or feature this runtime does not offer, named in the message; for a step in process mode, located at the `isolation.mode` that set it: process isolation on Windows; for a step in process mode with `sandbox: restricted`, located at the `isolation.sandbox` that set it: the restricted sandbox profile anywhere but on macOS ([process-isolation.md](process-isolation.md#configuration)). |
-| `RESOURCE_EXHAUSTED` | Memory, or a module output beyond the 256 MiB sink limit; from the control API, a server that holds `--max-runs` runs (delete a finished one). |
+| `RESOURCE_EXHAUSTED` | Memory, a thread that cannot be started for a deeply nested schema or document (the limit of threads or of address space), or a module output beyond the 256 MiB sink limit; from the control API, a server that holds `--max-runs` runs (delete a finished one). |
 | `NOT_FOUND` | A module search path that is not a directory, or a configured one that does not exist (warnings); from the control API, a path, a run or a configuration under the configuration root that does not exist. |
 | `INPUT_MISSING`, `INTERNAL`, `UNKNOWN` | A defect, usually of the runtime: keep the run record and the log, and report it. An envelope that fails its schema is `INTERNAL` and blames neither the module nor the data. |
 | `FAILED` | Contract checks that failed (`praenora modules check`); the check report is in the details. |

@@ -94,6 +94,12 @@ ModuleManifest load_manifest(const std::filesystem::path& file) {
             manifest.parameters_schema,
             manifest.name + "@" + to_string(manifest.version) + " parameters_schema");
     } catch (const Error& error) {
+        // Only a defect of the schema makes the manifest invalid. Anything else, such as the
+        // thread of a deep schema that cannot be started (RESOURCE_EXHAUSTED), says nothing
+        // about the manifest and keeps its code.
+        if (error.code() != ErrorCode::SCHEMA_VIOLATION) {
+            throw;
+        }
         reader.fail(ErrorCode::MANIFEST_INVALID, "/parameters_schema",
                     std::string("not a valid JSON Schema: ") + error.what());
     }

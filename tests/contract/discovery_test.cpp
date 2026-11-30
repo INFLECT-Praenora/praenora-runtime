@@ -16,6 +16,7 @@
 #include "platform/platform.hpp"
 
 #include "module_fixtures.hpp"
+#include "schema_fixtures.hpp"
 #include "scoped_environment.hpp"
 #include "test_support.hpp"
 
@@ -511,6 +512,26 @@ TEST(Manifest, Draft07ParameterWithADefaultBesideItsReferenceGetsTheReferencedDe
     EXPECT_EQ(manifest.parameters->apply_defaults(nlohmann::json::object(), issues),
               nlohmann::json::parse(R"({"gain": 0.25})"));
     EXPECT_TRUE(issues.empty());
+}
+
+// A parameters_schema that cannot be compiled because its thread cannot be started is a resource
+// error of the host: the manifest is not called invalid.
+TEST(Manifest, ThreadThatCannotBeStartedIsNotAnInvalidManifest) {
+    const praenora::test::ScratchDir scratch;
+    const nlohmann::json schema = nlohmann::json::parse(
+        R"({"type": "object", "properties": {"gain": {"type": "number", "default": 0.5}}})");
+    // Reading it once compiles the module-manifest schema, which the registry keeps.
+    EXPECT_NE(manifest_with_parameters(scratch, schema).parameters, nullptr);
+    const praenora::test::SchemaThreadsCannotStart no_threads;
+    try {
+        manifest_with_parameters(scratch, schema);
+        FAIL() << "the manifest was read";
+    } catch (const praenora::Error& error) {
+        EXPECT_EQ(error.code(), ErrorCode::RESOURCE_EXHAUSTED) << error.what();
+        EXPECT_TRUE(contains(error.what(), "parameters_schema' cannot be compiled"))
+            << error.what();
+        EXPECT_FALSE(contains(error.what(), "not a valid JSON Schema")) << error.what();
+    }
 }
 
 TEST(Manifest, ParametersSchemaOfAnotherDialectOrWithACycleIsRefused) {

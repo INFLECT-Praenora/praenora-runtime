@@ -6,6 +6,7 @@
 #include "document/json_util.hpp"
 #include "document/schema.hpp"
 
+#include "schema_fixtures.hpp"
 #include "test_support.hpp"
 
 #include <praenora/runtime/error.hpp>
@@ -131,6 +132,24 @@ TEST(Catalog, EntryViolatingItsSchemaIsSchemaViolation) {
         EXPECT_EQ(error.code(), ErrorCode::SCHEMA_VIOLATION);
         EXPECT_NE(std::string(error.what()).find("broken.json"), std::string::npos) << error.what();
         EXPECT_NE(error.location().file.find("broken.json"), std::string::npos);
+    }
+}
+
+// A message type's schema that cannot be compiled because its thread cannot be started is a
+// resource error of the host: the entry is not called a schema violation.
+TEST(Catalog, ThreadThatCannotBeStartedIsNotASchemaViolation) {
+    const auto dir = praenora::test::utf8_path(PRAENORA_TEST_CATALOG_DIR);
+    // Loading it once compiles the schemas of the entry kinds, which the registry keeps.
+    EXPECT_FALSE(Catalog::load({dir}).entries().empty());
+    const praenora::test::SchemaThreadsCannotStart no_threads;
+    try {
+        (void)Catalog::load({dir});
+        FAIL() << "expected RESOURCE_EXHAUSTED";
+    } catch (const Error& error) {
+        EXPECT_EQ(error.code(), ErrorCode::RESOURCE_EXHAUSTED) << error.what();
+        const std::string what = error.what();
+        EXPECT_NE(what.find("cannot be compiled"), std::string::npos) << what;
+        EXPECT_EQ(what.find("does not compile"), std::string::npos) << what;
     }
 }
 

@@ -36,12 +36,14 @@ praenora_target_warnings(praenora_test_support)
 
 # praenora_whitebox_support: helpers for white-box tests, which see the runtime's internal headers
 # and dependencies (LogCapture; the header-only instance_fixtures.hpp for tests that drive module
-# instances and validation_fixtures.hpp for tests of the validation sequence). It never links the
-# object library itself; praenora_add_gtest(WHITEBOX) does, together with this library.
+# instances, validation_fixtures.hpp for tests of the validation sequence and schema_fixtures.hpp
+# for tests of code that compiles JSON Schemas). It never links the object library itself;
+# praenora_add_gtest(WHITEBOX) does, together with this library.
 add_library(praenora_whitebox_support STATIC
     log_capture.hpp
     log_capture.cpp
     instance_fixtures.hpp
+    schema_fixtures.hpp
     validation_fixtures.hpp)
 target_include_directories(praenora_whitebox_support PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"

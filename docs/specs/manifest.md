@@ -166,7 +166,7 @@ be read, is located at the file only:
 | 6 | `library.path` and every `library.dependency_paths` entry are relative. | `MANIFEST_INVALID` |
 | 7 | Capability by capability, in order: its version is a usable semantic version, and the capability is not listed before. | `MANIFEST_INVALID` |
 | 8 | Service by service in `requires.services`, in order: its major and minor fit in 32 bits, and its name and major are not listed before. | `MANIFEST_INVALID` |
-| 9 | `parameters_schema` compiles. | `MANIFEST_INVALID` |
+| 9 | `parameters_schema` compiles. | `MANIFEST_INVALID` when it is not a valid schema; a failure that is not the schema's, such as the thread of a deeply nested schema that cannot be started, keeps its own code (`RESOURCE_EXHAUSTED`) |
 | 10 | `tests.vectors` is relative. | `MANIFEST_INVALID` |
 
 An integer is read by its value (checks 5 and 8): one written `-0`, which JSON allows and the schema
