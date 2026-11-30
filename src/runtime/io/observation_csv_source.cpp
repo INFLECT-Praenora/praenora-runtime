@@ -53,7 +53,6 @@ struct ColumnLayout {
     std::optional<std::string> missing_token;
 };
 
-// Reads the rows of one table: the column layout, then each row by the observation rules.
 // The columns whose cells the missing token can stand in for: the value, its limits and the other
 // optional measurement columns. Identifiers and the time are never absent (ADR-0048).
 bool is_value_column(const std::string& column) {
@@ -61,6 +60,7 @@ bool is_value_column(const std::string& column) {
            column == "lower_limit" || column == "upper_limit" || column == "weight";
 }
 
+// Reads the rows of one table: the column layout, then each row by the observation rules.
 class RowReader {
 public:
     RowReader(const CsvTable& table, const ColumnLayout& layout, std::string origin)
