@@ -128,10 +128,10 @@ inline std::size_t channel_buffer_bytes() {
 // A size for a payload that the channel's buffers cannot take whole, so that a write of it blocks
 // until the peer reads: `at_least`, or more when this host's buffers need more (twice what
 // channel_buffer_bytes() counts, and a little over). nullopt when that is more than `at_most`, the
-// largest payload the test may write (the limit of a call's frame, or of a store entry): such a
-// host's buffers take whatever the test may write, so no write of it stalls, and a larger payload
-// would be refused for its size, which is not what the test is about. A test that needs the
-// stalled write skips then, saying no_stalling_write().
+// largest payload the test may write (the limit of a store entry or of a json-document input, or
+// the bound a test sets itself): such a host's buffers take whatever the test may write, so no
+// write of it stalls, and a larger payload would be refused for its size, which is not what the
+// test is about. A test that needs the stalled write skips then, saying no_stalling_write().
 inline std::optional<std::size_t> beyond_the_channel_buffers(std::size_t at_least,
                                                              std::size_t at_most) {
     const std::size_t buffers = channel_buffer_bytes();

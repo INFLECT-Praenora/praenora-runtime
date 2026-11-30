@@ -210,8 +210,10 @@ that none is left running.
   (`tests/isolation/deaf_module_host_test.cpp`: a call larger than the channel's buffers, a stop
   during it, in a run too, and the end of a module host that does not take a store answer; each
   sizes its payload above the buffers of this host's socket pairs, and those that need the write
-  to stall skip where the buffers take the largest payload they may write, a call's frame of
-  4 MiB or a store entry of 128 MiB, as on a host whose socket buffers are set to tens of MiB);
+  to stall skip where the buffers take the largest payload they write: a create document of
+  128 MiB (a bound of the tests; a call's frame carries any document) or a store entry of 128 MiB,
+  on a host whose socket buffers are some 32 MiB each, and the document of a json-document input,
+  at most 16 MiB, on a host whose buffers are some 4 MiB each);
   and modes that answer the load and every call as a module host does, but for each call's timing
   report, which they leave out, send twice, after the result or for no call, or make malformed,
   for the tests that such a report is dropped and the call goes on, its module time unknown

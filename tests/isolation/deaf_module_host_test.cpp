@@ -9,6 +9,7 @@
 // buffers ("deaf-store-after-load"), or first serves create and initialize ("deaf-at-invoke").
 #include "core/paths.hpp"
 #include "discovery/manifest.hpp"
+#include "document/yaml_loader.hpp"
 #include "instance/module_instance.hpp"
 #include "isolation/child_settings.hpp"
 #include "isolation/compiled_model_store.hpp"
@@ -86,28 +87,50 @@ bool has_event(const CapturedLogs& logs, const std::string& event) {
     return false;
 }
 
-// The largest padding these tests give a call's document: a call's frame is limited to 4 MiB, and
-// the document holds more than its padding.
-constexpr std::size_t kMaxPad = std::size_t{3} << 20;
+// The padding of a call's document on a stock Linux or macOS host, where the channel's buffers are
+// some hundreds of KiB.
+constexpr std::size_t kStockPad = std::size_t{1} << 20;
 
-// The padding, in bytes, of a call's document that this host's channel cannot take whole (1 MiB on
-// a stock Linux or macOS host, where the buffers are some hundreds of KiB), or 0 when no document
-// that a call may carry is that large: a host tuned for throughput (Rivanna's
-// net.core.wmem_default is 16 MiB) takes such a document in its buffers, so the write never
-// blocks. The tests that need a write that stalls skip then.
-std::size_t stalling_pad() {
-    return praenora::test::beyond_the_channel_buffers(std::size_t{1} << 20, kMaxPad).value_or(0);
+// The largest padding these tests give a create document. A call's frame may carry any document
+// (up to 2^32 - 1 bytes), so this is only a bound on what a test builds and writes: that of a
+// store entry, 128 MiB.
+constexpr std::size_t kMaxCreatePad = praenora::detail::kMaxCompiledModelBytes;
+
+// The largest padding these tests give the document of a json-document input: such a document is
+// at most kMaxDocumentBytes (16 MiB), and it holds a little more than its padding.
+constexpr std::size_t kMaxInputPad = praenora::detail::kMaxDocumentBytes - (std::size_t{64} << 10);
+
+// The padding, in bytes, of a create document that this host's channel cannot take whole: 1 MiB
+// on a stock host, more where the buffers are larger (a host tuned for throughput, with
+// net.core.wmem_default at 16 MiB, say); nullopt where that is more than kMaxCreatePad. A test
+// that needs the write to stall skips then, saying no_stalling_create().
+std::optional<std::size_t> stalling_create_pad() {
+    return praenora::test::beyond_the_channel_buffers(kStockPad, kMaxCreatePad);
 }
 
-std::string no_stalling_write() {
-    return praenora::test::no_stalling_write("the padding of any document a call may carry",
-                                             kMaxPad);
+std::string no_stalling_create() {
+    return praenora::test::no_stalling_write("the largest create document these tests write",
+                                             kMaxCreatePad);
 }
 
-// fx-echo's create document with a parameter of stalling_pad() bytes: more than the channel's
-// buffers take.
+// The same for the document of a json-document input, which the run sends in an invocation;
+// nullopt where the buffers take the largest document such an input may hold.
+std::optional<std::size_t> stalling_input_pad() {
+    return praenora::test::beyond_the_channel_buffers(kStockPad, kMaxInputPad);
+}
+
+std::string no_stalling_input() {
+    return praenora::test::no_stalling_write(
+        "the largest document a json-document input may hold (kMaxDocumentBytes, 16 MiB)",
+        kMaxInputPad);
+}
+
+// fx-echo's create document with a parameter of stalling_create_pad() bytes, more than the
+// channel's buffers take; of kStockPad bytes where no create document of these tests is that
+// large.
 std::string large_create_document() {
-    return praenora::test::create_document("fx-echo", {{"pad", std::string(stalling_pad(), 'p')}});
+    return praenora::test::create_document(
+        "fx-echo", {{"pad", std::string(stalling_create_pad().value_or(kStockPad), 'p')}});
 }
 
 } // namespace
@@ -142,8 +165,8 @@ TEST(Isolation, ACallTheModuleHostDoesNotTakeEndsAtItsDeadlineAndGrace) {
 // at once, long before the call's deadline: the module host, which has not seen the call, is
 // killed, and the call ends cancelled (a run ends stopped).
 TEST(Isolation, AStopReachesACallTheModuleHostDoesNotTake) {
-    if (stalling_pad() == 0) {
-        GTEST_SKIP() << no_stalling_write();
+    if (!stalling_create_pad()) {
+        GTEST_SKIP() << no_stalling_create();
     }
     const FakeModuleHost fake("deaf-after-load");
     CapturedLogs logs;
@@ -239,20 +262,21 @@ TEST(Isolation, EndingAModuleHostThatDoesNotTakeAStoreAnswerEnds) {
     }
 }
 
-// A run stopped while the runtime writes an invocation (of 1 MiB) that the step's module host does
-// not take ends stopped at once: the module host, which never began the call, is killed. Its
-// instance went with it, so the teardown neither finalizes nor destroys it, and does not report
+// A run stopped while the runtime writes an invocation (of 1 MiB or more) that the step's module
+// host does not take ends stopped at once: the module host, which never began the call, is killed.
+// Its instance went with it, so the teardown neither finalizes nor destroys it, and does not report
 // that as a failure: a warning (teardown.skipped) says what was left undone, the step ends
 // destroyed, and the run's health is not unhealthy.
 TEST(Isolation, AStopDuringACallTheModuleHostDoesNotTakeEndsTheRunWithoutAFailedTeardown) {
-    if (stalling_pad() == 0) {
-        GTEST_SKIP() << no_stalling_write();
+    const std::optional<std::size_t> pad = stalling_input_pad();
+    if (!pad) {
+        GTEST_SKIP() << no_stalling_input();
     }
     const FakeModuleHost fake("deaf-at-invoke");
     const ScratchDir dir;
     const fs::path log = dir.path() / "run.log";
     praenora::test::write_text_file(dir.path() / "source.json",
-                                    json{{"pad", std::string(stalling_pad(), 'p')}}.dump());
+                                    json{{"pad", std::string(*pad, 'p')}}.dump());
     const fs::path config = dir.path() / "workflow.yaml";
     praenora::test::write_text_file(config,
                                     "kind: workflow-config\n"
