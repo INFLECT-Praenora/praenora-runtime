@@ -17,7 +17,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <iostream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -40,7 +42,10 @@ const std::string kUsage =
     "Serves the control API on ADDR until SIGINT or SIGTERM (such as Ctrl+C): POST /v0/runs opens\n"
     "a run of a configuration under the configuration root, which writes to\n"
     "<output-root>/run-<k>/ and logs to <output-root>/run-<k>.log; the routes of /v0/runs/{id}\n"
-    "watch and stop it, and DELETE forgets it once it is over. On a signal the server stops\n"
+    "watch and stop it, and DELETE forgets it once it is over. Warnings that validation found\n"
+    "when a run was opened (its configuration is still valid, as for data rows before the run's\n"
+    "start) go to standard error, after a line that names the run, and\n"
+    "GET /v0/runs/{id}/diagnostics answers them. On a signal the server stops\n"
     "listening, asks every run to stop, waits for each one to end (a run in a call that does not\n"
     "return ends at its own deadline) and exits with 0; a second signal ends it at once with 130.\n"
     "One server per output root.\n"
@@ -66,6 +71,15 @@ std::vector<Flag> flags() {
     const std::vector<Flag>& listening = listen_flags();
     result.insert(result.end(), listening.begin(), listening.end());
     return result;
+}
+
+// What serve prints to standard error when it opened the run of `facts` and the validation left
+// `report`, its warnings and notes: a line that names the run, then the diagnostics as
+// `praenora run` prints its own (ValidationReport::to_text()).
+std::string opened_with_diagnostics(const server::RunFacts& facts, const ValidationReport& report) {
+    return "praenora: run " + facts.id + " (" + facts.configuration + ") was opened with " +
+           std::to_string(report.diagnostics.size()) +
+           " warning(s) or note(s) of its validation:\n" + report.to_text();
 }
 
 // The value of a flag that serve needs.
@@ -109,6 +123,18 @@ int command_serve(const std::vector<std::string>& args) {
             }
             settings.log_level = globals.log_level;
             settings.log_format = globals.log_format;
+            // A run's warnings go to standard error when it is opened, as `praenora run` prints
+            // those of its run. Requests are answered on several threads: each run's lines are
+            // written whole, one run at a time. (The mutex outlives the registry, declared
+            // below.)
+            std::mutex printing;
+            settings.on_diagnostics = [&printing](const server::RunFacts& facts,
+                                                  const ValidationReport& report) {
+                const std::string text = opened_with_diagnostics(facts, report);
+                const std::lock_guard<std::mutex> lock(printing);
+                std::cerr << text;
+                std::cerr.flush();
+            };
 
             // The environment is written before the Runtime reads it and before the watcher thread
             // starts.

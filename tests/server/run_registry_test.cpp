@@ -30,8 +30,10 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <regex>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -53,6 +55,7 @@ using praenora::server::output_directory_refusal;
 using praenora::server::RegistrySettings;
 using praenora::server::resolve_configuration;
 using praenora::server::Response;
+using praenora::server::RunFacts;
 using praenora::server::RunRegistry;
 using praenora::server::SingleRun;
 using praenora::test::body_of;
@@ -518,6 +521,80 @@ TEST(RunRegistry, StatusNamesTheRunsDirectoriesByPlaceholders) {
                                       praenora::test::directory_forms({roots.dir.path()}));
 }
 
+// A run whose validation left a warning (one of the two rows of its data file is before the
+// run's start): the registry hands it to RegistrySettings::on_diagnostics once, with the run's
+// facts and the report as the workflow holds it, and GET /v0/runs/{id}/diagnostics answers the
+// report with the run's directories named by placeholders. A report that throws changes nothing,
+// and a run without warnings is not reported and answers the empty report.
+TEST(RunRegistry, ReportsAndServesTheWarningsOfARunsValidation) {
+    Roots roots;
+    write_text_file(roots.configs / "rows.csv", "series_id,variable_id,time,value\n"
+                                                "S1,x,-1.0,1\n"
+                                                "S1,x,0.5,2\n");
+    write_text_file(roots.configs / "early.yaml",
+                    "kind: workflow-config\n"
+                    "format_version: \"0.1.0\"\n"
+                    "workflow: { name: test.single, version: \"0.1.0\" }\n"
+                    "run: { ticks: 1 }\n"
+                    "inputs:\n"
+                    "  source: { source: observation-csv, path: rows.csv }\n"
+                    "steps:\n" +
+                        config_step("a", "fx-echo"));
+    struct Reported {
+        std::string id, configuration, report;
+    };
+    std::mutex mutex;
+    std::vector<Reported> reported;
+    RegistrySettings settings = roots.settings();
+    settings.on_diagnostics = [&](const RunFacts& facts, const praenora::ValidationReport& report) {
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            reported.push_back({facts.id, facts.configuration, report.to_json()});
+        }
+        throw std::runtime_error("a report that fails");
+    };
+    RunRegistry registry(fixture_runtime(), settings);
+    const ControlApi api(fixture_runtime(), registry, loopback_settings());
+    ASSERT_EQ(create(api, "single.yaml").status, 201);
+    const Response created = create(api, "early.yaml");
+    ASSERT_EQ(created.status, 201) << created.body; // although the report threw
+    EXPECT_EQ(body_of(created).at("id"), "2");
+
+    ASSERT_EQ(reported.size(), 1u); // run 1 has no warning
+    EXPECT_EQ(reported[0].id, "2");
+    EXPECT_EQ(reported[0].configuration, "early.yaml");
+    const json held = json::parse(reported[0].report);
+    ASSERT_EQ(held.at("diagnostics").size(), 1u) << reported[0].report;
+    const std::string held_file =
+        held.at("diagnostics").at(0).at("location").at("file").get<std::string>();
+    EXPECT_TRUE(fs::path(praenora::test::utf8_path(held_file)).is_absolute()) << held_file;
+
+    const Response answered = api.handle(request("GET", "/v0/runs/2/diagnostics"));
+    ASSERT_EQ(answered.status, 200) << answered.body;
+    EXPECT_EQ(answered.content_type, "application/json; charset=utf-8");
+    const json report = body_of(answered);
+    EXPECT_EQ(report.at("ok"), true);
+    ASSERT_EQ(report.at("diagnostics").size(), 1u) << answered.body;
+    const json& warning = report.at("diagnostics").at(0);
+    EXPECT_EQ(warning.at("severity"), "warning");
+    EXPECT_EQ(warning.at("name"), "TARGET_DATA_INVALID");
+    EXPECT_EQ(warning.at("message"), held.at("diagnostics").at(0).at("message"));
+    EXPECT_TRUE(contains(warning.at("message").get<std::string>(), "1 of 2 rows")) << answered.body;
+    EXPECT_EQ(warning.at("location"),
+              json({{"file", std::string("<configuration>") +
+                                 static_cast<char>(fs::path::preferred_separator) + "rows.csv"},
+                    {"line", 2}}));
+    praenora::test::expect_names_none(report, praenora::test::directory_forms({roots.dir.path()}));
+
+    const Response none = api.handle(request("GET", "/v0/runs/1/diagnostics"));
+    ASSERT_EQ(none.status, 200) << none.body;
+    EXPECT_EQ(none.body, R"({"ok":true,"diagnostics":[]})");
+    // The report is fixed when the run is opened: the same once the run is over.
+    ASSERT_TRUE(wait_until_over(registry, "2"));
+    EXPECT_EQ(api.handle(request("GET", "/v0/runs/2/diagnostics")).body, answered.body);
+    EXPECT_EQ(reported.size(), 1u);
+}
+
 TEST(RunRegistry, OpenFailuresAnswerTheirStatuses) {
     Roots roots;
     RunRegistry registry(fixture_runtime(), roots.settings());
@@ -799,9 +876,10 @@ TEST(RunRegistry, QueriesRaceRemoveAndShutdown) {
     const JoinOnExit joining(done, readers);
     for (int i = 0; i < 4; ++i) {
         readers.emplace_back([&] {
-            const char* paths[] = {"/v0/runs",          "/v0/runs/1",         "/v0/runs/1/metrics",
-                                   "/v0/runs/1/record", "/v0/runs/1/outputs", "/metrics",
-                                   "/v0/runs/2",        "/v0/runs/2/record"};
+            const char* paths[] = {
+                "/v0/runs",          "/v0/runs/1",         "/v0/runs/1/metrics",
+                "/v0/runs/1/record", "/v0/runs/1/outputs", "/v0/runs/1/diagnostics",
+                "/metrics",          "/v0/runs/2",         "/v0/runs/2/record"};
             while (!done.load()) {
                 for (const char* path : paths) {
                     const int status = api.handle(request("GET", path)).status;
@@ -864,6 +942,11 @@ TEST(SingleRun, ServesTheOneRunOfRunMode) {
     EXPECT_EQ(runs.at(0).at("created_at"), "2023-11-14T22:13:20.123456789Z");
     EXPECT_EQ(body_of(api.handle(request("GET", "/v0/server"))).at("mode"), "run");
     EXPECT_EQ(api.handle(request("GET", "/v0/runs/2")).status, 404);
+    // The run's validation found nothing to warn of.
+    EXPECT_EQ(api.handle(request("GET", "/v0/runs/1/diagnostics")).body,
+              workflow->diagnostics_json(praenora::PathForm::placeholders));
+    EXPECT_EQ(api.handle(request("GET", "/v0/runs/1/diagnostics")).body,
+              R"({"ok":true,"diagnostics":[]})");
     EXPECT_EQ(api.handle(post_json("/v0/runs", R"({"configuration":"slow.yaml"})")).status, 404);
     EXPECT_EQ(api.handle(request("DELETE", "/v0/runs/1")).status, 404);
     EXPECT_EQ(error_of([&] { source.remove("1"); }).code(), ErrorCode::NOT_FOUND);

@@ -361,6 +361,113 @@ TEST_F(ListenerTest, ServeOpensRunsOnRequestAndDeletesThem) {
     EXPECT_FALSE(fs::exists(sockets.socket("s")));
 }
 
+// Validation warnings of the runs that serve opens (data rows before the run's start): the tool
+// prints them to standard error when it opens the run, after a line that names the run, and
+// GET /v0/runs/{id}/diagnostics answers them, in run mode too, where the tool printed them as it
+// does without a listener. A run without warnings prints nothing.
+TEST_F(ListenerTest, ServeAndRunListenShowTheWarningsOfARunsValidation) {
+    ScratchDir dir;
+    const SocketDir sockets;
+    const fs::path configs = dir.path() / "configs";
+    write_fixture_config(configs / "single.yaml", "test.single", "run: { ticks: 1 }\n",
+                         config_step("a", "fx-echo"));
+    write_text_file(configs / "sub" / "rows.csv", "series_id,variable_id,time,value\n"
+                                                  "S1,x,-1.0,1\n"
+                                                  "S1,x,0.5,2\n");
+    write_text_file(configs / "sub" / "early.yaml",
+                    "kind: workflow-config\n"
+                    "format_version: \"0.1.0\"\n"
+                    "workflow: { name: test.single, version: \"0.1.0\" }\n"
+                    "run: { ticks: 1 }\n"
+                    "inputs:\n"
+                    "  source: { source: observation-csv, path: rows.csv }\n"
+                    "steps:\n" +
+                        config_step("a", "fx-echo"));
+    const std::string warning = "warning[TARGET_DATA_INVALID]";
+    const auto warnings_of = [&](httplib::Client& client, const std::string& id) {
+        const auto answered = client.Get("/v0/runs/" + id + "/diagnostics");
+        return answered && answered->status == 200 ? json::parse(answered->body) : json();
+    };
+    {
+        const fs::path serve_dir = dir.path() / "serve";
+        fs::create_directories(serve_dir);
+        ToolProcess tool(joined({"serve", "--listen", sockets.address("s"), "--config-root",
+                                 utf8(configs), "--output-root", utf8(serve_dir / "outputs"),
+                                 "--address-file", utf8(serve_dir / "address")},
+                                fixture_paths()),
+                         serve_dir);
+        const std::optional<std::string> address = tool.address_in(serve_dir / "address");
+        ASSERT_TRUE(address) << tool.outputs();
+        const auto client = client_of(*address);
+        const auto quiet = post(*client, "/v0/runs", R"({"configuration":"single.yaml"})");
+        ASSERT_TRUE(quiet);
+        ASSERT_EQ(quiet->status, 201) << quiet->body;
+        EXPECT_FALSE(contains(tool.err(), "run 1")) << tool.outputs();
+        const auto early = post(*client, "/v0/runs", R"({"configuration":"sub/early.yaml"})");
+        ASSERT_TRUE(early);
+        ASSERT_EQ(early->status, 201) << early->body;
+        // Printed before the request is answered.
+        const std::string printed = tool.err();
+        const std::size_t named = printed.find(
+            "praenora: run 2 (sub/early.yaml) was opened with 1 warning(s) or note(s) of its "
+            "validation:\n");
+        ASSERT_NE(named, std::string::npos) << tool.outputs();
+        const std::size_t line = printed.find("rows.csv:2: " + warning, named);
+        EXPECT_NE(line, std::string::npos) << tool.outputs();
+        EXPECT_EQ(printed.find(warning, line + 1 + warning.size()), std::string::npos)
+            << tool.outputs(); // once
+
+        EXPECT_EQ(warnings_of(*client, "1"), json({{"ok", true}, {"diagnostics", json::array()}}));
+        const json report = warnings_of(*client, "2");
+        ASSERT_TRUE(report.is_object()) << tool.outputs();
+        ASSERT_EQ(report.at("diagnostics").size(), 1u) << report.dump();
+        EXPECT_EQ(report.at("diagnostics").at(0).at("name"), "TARGET_DATA_INVALID");
+        EXPECT_EQ(report.at("diagnostics").at(0).at("location"),
+                  json({{"file", "<configuration>/rows.csv"}, {"line", 2}}));
+        ASSERT_FALSE(wait_for_state(*client, "2", "completed").is_null()) << tool.outputs();
+        tool.signal(SIGTERM);
+        EXPECT_EQ(tool.wait(), 0) << tool.outputs();
+    }
+    {
+        const fs::path run_dir = dir.path() / "run";
+        fs::create_directories(run_dir);
+        // 600 ticks of fx-slow over the same rows, so that the run is there to be asked.
+        write_text_file(configs / "sub" / "slow.yaml",
+                        "kind: workflow-config\n"
+                        "format_version: \"0.1.0\"\n"
+                        "workflow: { name: test.single, version: \"0.1.0\" }\n"
+                        "run: { ticks: 600 }\n"
+                        "inputs:\n"
+                        "  source: { source: observation-csv, path: late.csv }\n"
+                        "steps:\n" +
+                            config_step("a", "fx-slow", "{ sleep_ms: 50, cooperative: true }"));
+        write_text_file(configs / "sub" / "late.csv", "series_id,variable_id,time,value\n"
+                                                      "S1,x,-1.0,1\n"
+                                                      "S1,x,599.5,2\n");
+        ToolProcess tool(joined({"run", utf8(configs / "sub" / "slow.yaml"), "--listen",
+                                 sockets.address("r"), "--address-file", utf8(run_dir / "address")},
+                                fixture_paths()),
+                         run_dir);
+        const std::optional<std::string> address = tool.address_in(run_dir / "address");
+        ASSERT_TRUE(address) << tool.outputs();
+        const auto client = client_of(*address);
+        json report;
+        ASSERT_TRUE(eventually([&] {
+            report = warnings_of(*client, "1");
+            return report.is_object() || !tool.running();
+        })) << tool.outputs();
+        ASSERT_TRUE(report.is_object()) << tool.outputs();
+        ASSERT_EQ(report.at("diagnostics").size(), 1u) << report.dump();
+        EXPECT_EQ(report.at("diagnostics").at(0).at("location"),
+                  json({{"file", "<configuration>/late.csv"}, {"line", 2}}));
+        EXPECT_TRUE(contains(tool.err(), "late.csv:2: " + warning)) << tool.outputs();
+        const auto stopped = post(*client, "/v0/runs/1/stop", "");
+        ASSERT_TRUE(stopped);
+        EXPECT_EQ(stopped->status, 202) << stopped->body;
+        EXPECT_EQ(tool.wait(), 130) << tool.outputs();
+    }
+}
+
 TEST_F(ListenerTest, ServeChecksTokensTheHostAndTheBodySizeOverARealConnection) {
     ScratchDir dir;
     write_fixture_config(dir.path() / "configs" / "single.yaml", "test.single",

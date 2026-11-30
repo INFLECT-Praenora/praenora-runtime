@@ -53,6 +53,7 @@ public:
     std::string metrics_json() const override { return metrics_json_; }
     std::string run_record_json() const override { return run_record_json_; }
     std::string latest_outputs_json() const override { return outputs_json_; }
+    std::string diagnostics_json() const override { return diagnostics_json_; }
     void request_stop() noexcept override { ++stops; }
 
     server::RunFacts facts_;
@@ -61,6 +62,7 @@ public:
     std::string metrics_json_ = R"({"metrics":[]})";
     std::string run_record_json_ = "null";
     std::string outputs_json_ = "{}";
+    std::string diagnostics_json_ = R"({"ok":true,"diagnostics":[]})";
     std::atomic<int> stops{0};
 };
 

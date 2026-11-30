@@ -618,7 +618,10 @@ curl --unix-socket "$HOME/.praenora.sock" -X POST -H 'Content-Type: application/
 
 `praenora serve` runs until SIGINT or SIGTERM (Ctrl+C) and opens a run for each `POST /v0/runs`,
 from a configuration under its configuration root; run `k` writes to `<output-root>/run-<k>/` and
-logs to `<output-root>/run-<k>.log`:
+logs to `<output-root>/run-<k>.log`. Warnings that validation found when it opened a run (for
+example data rows before the run's start) go to the server's standard error, after a line that
+names the run, and `GET /v0/runs/<k>/diagnostics` answers them, as it does for the run of
+`praenora run --listen`:
 
 ```bash
 rm -f "$RUN/address"

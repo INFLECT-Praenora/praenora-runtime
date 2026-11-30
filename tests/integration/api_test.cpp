@@ -2131,6 +2131,39 @@ TEST(Api, AWorkflowWithoutWarningsHasNoDiagnostics) {
         write_config(dir.path(), "test.single", "run: { ticks: 1 }\n", step("a", "fx-echo"));
     const std::unique_ptr<Workflow> workflow = runtime.open(file);
     EXPECT_TRUE(workflow->diagnostics().diagnostics.empty());
+    for (const PathForm form : {PathForm::absolute, PathForm::placeholders}) {
+        EXPECT_EQ(workflow->diagnostics_json(form), R"({"ok":true,"diagnostics":[]})");
+    }
+}
+
+// The warnings as a document: in the absolute form the report as diagnostics() writes it, and in
+// the placeholders form the same report but for the run's directories, which placeholders name
+// (the data file lies beside the configuration).
+TEST(Api, DiagnosticsJsonNamesTheRunsDirectoriesByPlaceholders) {
+    ScratchDir dir;
+    const Runtime runtime(fixture_options());
+    const std::unique_ptr<Workflow> workflow = runtime.open(write_replay_config(dir.path()));
+    const std::string absolute = workflow->diagnostics_json(PathForm::absolute);
+    EXPECT_EQ(absolute, workflow->diagnostics().to_json());
+    ASSERT_EQ(json::parse(absolute).at("diagnostics").size(), 1u) << absolute;
+    const std::string absolute_file =
+        json::parse(absolute).at("diagnostics").at(0).at("location").at("file").get<std::string>();
+    EXPECT_TRUE(fs::path(praenora::test::utf8_path(absolute_file)).is_absolute()) << absolute;
+
+    const std::string placeholders = workflow->diagnostics_json(PathForm::placeholders);
+    const json named = json::parse(placeholders);
+    const std::string named_file = std::string("<configuration>") +
+                                   static_cast<char>(fs::path::preferred_separator) + "obs.csv";
+    EXPECT_EQ(named.at("diagnostics").at(0).at("location").at("file"), named_file);
+    praenora::test::expect_names_none(named, praenora::test::directory_forms({dir.path()}));
+    // Nothing else differs, and the keys come in the order of the absolute form.
+    json expected = json::parse(absolute);
+    expected["diagnostics"][0]["location"]["file"] = named_file;
+    EXPECT_EQ(named, expected);
+    EXPECT_EQ(placeholders.find("\"severity\""), absolute.find("\"severity\""));
+    EXPECT_LT(placeholders.find("\"severity\""), placeholders.find("\"code\""));
+    // The workflow's own report keeps its absolute paths.
+    EXPECT_EQ(workflow->diagnostics().to_json(), absolute);
 }
 
 TEST(Api, RunRecordHoldsTheCountsOfTheReplayInputsOutsideTheFingerprint) {

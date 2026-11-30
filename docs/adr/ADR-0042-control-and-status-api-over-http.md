@@ -175,6 +175,20 @@ rules (the last bullet). The builder notes are Proposed.
 
 ### Builder notes (Proposed)
 
+- A thirteenth route, `GET /v0/runs/{id}/diagnostics` (read, `getRunDiagnostics`), answers the
+  warnings and notes of the validation that opened the run
+  ([ADR-0022](ADR-0022-target-data-intake.md)), which otherwise only the process that opened the
+  run could see: a validation report, the schemas `ValidationReport` and `Diagnostic`. It is a
+  route of its own, like the other queries of a `Workflow`, and not a field of the run entry,
+  which the run list would then repeat for every run on every request. Its paths are named by
+  placeholders, like those of the status snapshot: the public API gains
+  `Workflow::diagnostics_json(PathForm)` (`absolute` is `diagnostics().to_json()`), made with
+  `PathAnchors::apply_to_diagnostic()`, which keeps the order of the keys. In serve mode the tool
+  also prints a run's warnings to standard error when it opens the run
+  (`RegistrySettings::on_diagnostics`, called once the run is started, outside the registry's
+  mutex, what it throws dropped); it does not write them to the run's log file, which only the
+  runtime writes, and the runtime logs no validation warning, since `praenora run` prints them
+  itself and a log record on standard error would repeat each one.
 - `Workflow::status_json(PathForm)` and the status file share one function,
   `Workflow::Impl::status_document(PathForm)` (`src/runtime/api/workflow.cpp`): the snapshot's
   document from `detail::status_snapshot_json()`, with `PathAnchors::apply_to_status_snapshot()`
@@ -296,8 +310,8 @@ rules (the last bullet). The builder notes are Proposed.
   answered compact (`run_record_json()` writes it indented); the other documents as the workflow
   gives them.
 - The OpenAPI document: operation ids `getHealth`, `getServer`, `getOpenApiDocument`, `listRuns`,
-  `createRun`, `getRunStatus`, `getRunMetrics`, `getRunRecord`, `getRunOutputs`, `stopRun`,
-  `deleteRun` and `getMetrics`; a top-level `security` of `bearer` or none (Unix sockets and TCP
+  `createRun`, `getRunStatus`, `getRunMetrics`, `getRunRecord`, `getRunOutputs`,
+  `getRunDiagnostics`, `stopRun`, `deleteRun` and `getMetrics`; a top-level `security` of `bearer` or none (Unix sockets and TCP
   without tokens need no token), with `GET /v0/health`'s `security` empty; every operation lists
   500 besides its own error statuses, and 413 for both `POST` routes; its 415 says that a
   `charset`, when given, is `utf-8`; `GET /metrics`'s media type is `text/plain; version=0.0.4`.

@@ -106,6 +106,12 @@ public:
     // report that Runtime::validate() gives for the same configuration, in the same order; empty
     // when there are none. Fixed once the workflow is open.
     const ValidationReport& diagnostics() const noexcept;
+    // diagnostics() as a validation report document, {"ok": true, "diagnostics": [...]}, in
+    // `form`: absolute, as diagnostics().to_json() writes it, or placeholders, where each
+    // diagnostic's message, the file of its location and the strings of its details name the
+    // run's directories by placeholders, as the status file's error records do (the form for
+    // others to read, which the control API answers).
+    std::string diagnostics_json(PathForm form) const;
 
 private:
     friend class Runtime;

@@ -1,12 +1,16 @@
 // The directories a run knows, each named by a placeholder, and their replacement in the error
 // records of the files that a run writes for others to read: the run record and the status file
-// (docs/specs/observability.md#known-directories-in-the-files-of-a-run). What stays in the process
-// keeps absolute paths: thrown errors, RunSummary, Workflow::status() and status_json(),
+// (docs/specs/observability.md#known-directories-in-the-files-of-a-run), and in the diagnostics
+// of the validation that opened the run, when they are asked for in that form
+// (Workflow::diagnostics_json(PathForm::placeholders)). What stays in the process keeps absolute
+// paths: thrown errors, RunSummary, Workflow::status(), status_json() and diagnostics(),
 // StatusSnapshot::to_json() and the logs.
 #ifndef PRAENORA_RUNTIME_OBSERVABILITY_PATH_ANCHORS_HPP
 #define PRAENORA_RUNTIME_OBSERVABILITY_PATH_ANCHORS_HPP
 
 #include "discovery/search_paths.hpp"
+
+#include <praenora/runtime/error.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -71,6 +75,13 @@ public:
     // workflow.last_error and the last_error of every step, when they are objects. Nothing else in
     // the snapshot changes.
     void apply_to_status_snapshot(nlohmann::json& snapshot) const;
+
+    // apply() on the parts of `diagnostic` (a finding of a validation) that can name files, those
+    // of an error record: its message, the file of its location, and every string of its details,
+    // however deeply nested, the details' keys kept in their order (details that are not JSON are
+    // one text). Its severity, code, step and module and the pointer of its location stay as they
+    // are.
+    void apply_to_diagnostic(Diagnostic& diagnostic) const;
 
 private:
     struct Anchor {

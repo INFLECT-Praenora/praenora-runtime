@@ -1,6 +1,86 @@
 {
   "components": {
     "schemas": {
+      "Diagnostic": {
+        "additionalProperties": false,
+        "description": "One finding of a validation.",
+        "properties": {
+          "category": {
+            "enum": [
+              "cancelled",
+              "compatibility",
+              "data",
+              "environment",
+              "execution",
+              "internal",
+              "load",
+              "timeout",
+              "usage",
+              "validation"
+            ],
+            "type": "string"
+          },
+          "code": {
+            "description": "The error code.",
+            "type": "integer"
+          },
+          "details": {
+            "description": "More about the finding, when it has any: an object, or a string when it is not JSON."
+          },
+          "location": {
+            "additionalProperties": false,
+            "properties": {
+              "column": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "pointer": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "module": {
+            "description": "The module it concerns, name@version, if one.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The code's stable name.",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "note",
+              "warning"
+            ],
+            "type": "string"
+          },
+          "step": {
+            "description": "The step it concerns, if one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "code",
+          "name",
+          "category",
+          "message",
+          "location"
+        ],
+        "type": "object"
+      },
       "Error": {
         "additionalProperties": false,
         "description": "The error document of praenora::Error::to_json().",
@@ -374,6 +454,28 @@
       "StopRequest": {
         "description": "No fields. The body may also be empty; its Content-Type is application/json all the same, as every POST's.",
         "maxProperties": 0,
+        "type": "object"
+      },
+      "ValidationReport": {
+        "additionalProperties": false,
+        "description": "The document of praenora::ValidationReport::to_json(). GET /v0/runs/{id}/diagnostics answers the warnings and notes of the validation that opened the run (Workflow::diagnostics_json()), which name the run's directories by placeholders.",
+        "properties": {
+          "diagnostics": {
+            "description": "In the order found; empty when validation found nothing.",
+            "items": {
+              "$ref": "#/components/schemas/Diagnostic"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "description": "Whether no diagnostic has severity error: true for a run that was opened.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "diagnostics"
+        ],
         "type": "object"
       },
       "pmp-envelope": {
@@ -2413,6 +2515,86 @@
           }
         },
         "summary": "The run's status snapshot, its error records naming the run's directories by placeholders.",
+        "x-praenora-scope": "read"
+      }
+    },
+    "/v0/runs/{id}/diagnostics": {
+      "get": {
+        "operationId": "getRunDiagnostics",
+        "parameters": [
+          {
+            "description": "The run id: decimal, without leading zeros.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationReport"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "UNAUTHENTICATED: a TCP listener with tokens got no valid bearer token.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "enum": [
+                    "Bearer"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "PERMISSION_DENIED: the Host header names no address of the server (details.reason host), or the credentials lack the route's scope (details.reason scope)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "NOT_FOUND: no such run or configuration; in run mode, POST /v0/runs and DELETE /v0/runs/{id}."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "An error of category execution, environment or internal; INTERNAL, without its text, for anything unexpected."
+          }
+        },
+        "summary": "The warnings and notes of the validation that opened the run, as a validation report that names the run's directories by placeholders.",
         "x-praenora-scope": "read"
       }
     },

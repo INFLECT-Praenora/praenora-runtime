@@ -121,6 +121,9 @@ public:
     std::string metrics_json() const override { return workflow_->metrics_json(); }
     std::string run_record_json() const override { return workflow_->run_record_json(); }
     std::string latest_outputs_json() const override { return workflow_->latest_outputs_json(); }
+    std::string diagnostics_json() const override {
+        return workflow_->diagnostics_json(PathForm::placeholders);
+    }
     void request_stop() noexcept override { workflow_->request_stop(); }
 
     Workflow& workflow() const { return *workflow_; }
@@ -303,26 +306,40 @@ std::shared_ptr<RunHandle> RunRegistry::create(const RunRequest& request) {
     facts.output = output_name;
     auto entry = std::make_shared<Entry>();
     entry->run = std::make_shared<WorkflowRun>(std::move(workflow), std::move(facts));
-    const std::lock_guard<std::mutex> lock(mutex_);
-    if (closing_) {
-        // shutdown() began while the run was opened: it is closed unstarted (the workflow's
-        // destructor), and the request refused.
-        throw Error(ErrorCode::INVALID_STATE, "the server is shutting down: no new run");
-    }
-    // Registered first, started last: should either throw, no joinable thread is left behind.
     const std::shared_ptr<WorkflowRun> run = entry->run;
-    runs_.emplace(k, entry);
-    try {
-        entry->driver = std::thread([run] {
-            try {
-                run->workflow().run();
-            } catch (...) {
-                // The failure is the run's: its state, status and run record say what it was.
-            }
-        });
-    } catch (...) {
-        runs_.erase(k); // the workflow is closed unstarted when the last handle goes
-        throw;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (closing_) {
+            // shutdown() began while the run was opened: it is closed unstarted (the workflow's
+            // destructor), and the request refused.
+            throw Error(ErrorCode::INVALID_STATE, "the server is shutting down: no new run");
+        }
+        // Registered first, started last: should either throw, no joinable thread is left
+        // behind.
+        runs_.emplace(k, entry);
+        try {
+            entry->driver = std::thread([run] {
+                try {
+                    run->workflow().run();
+                } catch (...) {
+                    // The failure is the run's: its state, status and run record say what it
+                    // was.
+                }
+            });
+        } catch (...) {
+            runs_.erase(k); // the workflow is closed unstarted when the last handle goes
+            throw;
+        }
+    }
+    // The run is open and started. What its validation warned of is reported outside the mutex,
+    // and a report that fails changes nothing: the request is answered with the run.
+    const ValidationReport& diagnostics = run->workflow().diagnostics();
+    if (settings_.on_diagnostics && !diagnostics.diagnostics.empty()) {
+        try {
+            settings_.on_diagnostics(run->facts(), diagnostics);
+        } catch (...) {
+            // Dropped, as RegistrySettings::on_diagnostics says.
+        }
     }
     return run;
 }
