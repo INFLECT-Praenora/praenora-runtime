@@ -9,5 +9,5 @@
     { "id": "x", "name": "X", "unit": "mmol", "value_type": "scalar" },
     { "id": "age", "name": "Age", "unit": "y", "value_type": "scalar", "role": "covariate" }
   ],
-  "x-circle-outcomes": { "variable_ids": [] }
+  "x-outcomes": { "variable_ids": [] }
 }

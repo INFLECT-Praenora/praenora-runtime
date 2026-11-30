@@ -571,7 +571,7 @@ TEST(Fingerprint, ADescriptorChangesItAsPartOfTheResultsDo) {
     prose["description"] = "Words";
     prose["data"]["id"] = "other-data";
     prose["data"]["media_type"] = "text/csv";
-    prose["x-circle-outcomes"] = {{"variable_ids", json::array({"x"})}};
+    prose["x-outcomes"] = {{"variable_ids", json::array({"x"})}};
     prose["variables"][0]["name"] = "Renamed";
     EXPECT_EQ(validated_with(prose).fingerprint, reference.fingerprint);
     // The descriptor's id is not hashed, but the run record reads it.

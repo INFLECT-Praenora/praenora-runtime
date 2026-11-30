@@ -740,7 +740,7 @@ fs::path example_with_descriptor(const fs::path& dir) {
       "time_unit": "d",
       "variables": [{"id": "population", "name": "Population", "unit": "count",
                      "value_type": "scalar", "lower_bound": 0}],
-      "x-circle-outcomes": {"variable_ids": []}
+      "x-outcomes": {"variable_ids": []}
     })");
     write_text_file(dir / "meta" / "target.json", descriptor.dump(2));
     return dir / "workflow.yaml";

@@ -559,8 +559,7 @@ TEST(DescriptorSource, TheOutcomeListIsOpaqueToTheRuntime) {
            "S1,x,0.5,1\n"
            "S1,death,0.5,0\n");
     c.descriptor()["variables"].push_back(variable("death", "validation", "1"));
-    c.descriptor()["x-circle-outcomes"] = {
-        {"variable_ids", json::array({"death", "not-a-variable"})}};
+    c.descriptor()["x-outcomes"] = {{"variable_ids", json::array({"death", "not-a-variable"})}};
     const auto source = c.source();
     EXPECT_EQ(variable_ids(source->batch(0, 0.0, 1.0)), (std::vector<std::string>{"x"}));
     EXPECT_EQ(source->counts()->rows_not_delivered_by_role, 1u);

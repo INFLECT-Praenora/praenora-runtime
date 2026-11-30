@@ -338,7 +338,7 @@ TEST(TargetDescriptor, UnknownKeysAreRefusedExceptXKeysAtTheTopAndInData) {
     }
     {
         Case c;
-        c.descriptor()["x-circle-outcomes"] = {{"variable_ids", json::array({"x"})}};
+        c.descriptor()["x-outcomes"] = {{"variable_ids", json::array({"x"})}};
         c.descriptor()["data"]["x-note"] = "kept";
         (void)c.load();
     }
@@ -525,7 +525,7 @@ TEST(TargetDescriptorDigest, ProseAndPathsDoNotChangeIt) {
     c.descriptor()["data"]["role"] = "observations";
     c.descriptor()["data"]["sha256"] = std::string(64, '0');
     c.descriptor()["data"]["x-note"] = "words";
-    c.descriptor()["x-circle-outcomes"] = {{"variable_ids", json::array({"x"})}};
+    c.descriptor()["x-outcomes"] = {{"variable_ids", json::array({"x"})}};
     c.descriptor()["variables"][0]["name"] = "Renamed";
     EXPECT_EQ(digest_of(c), before);
 }
