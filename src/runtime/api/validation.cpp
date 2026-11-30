@@ -550,27 +550,21 @@ private:
                 reported_under(pointer + "/columns")) {
                 continue;
             }
-            // The status tells a missing file from one whose status cannot be read, such as a
-            // file in a directory that the process may not search (`ec` is set then). The data
-            // file of a descriptor is found by the source, from the descriptor's data.href.
+            // A file that the configuration names and that is missing, is no file or has a
+            // status that cannot be read is reported where the configuration names it. The data
+            // file that only a descriptor names (its data.href) is looked for by the source, which
+            // reports it where the descriptor names it.
             bool unavailable = false;
-            const std::string& input =
-                binding->second.input; // = name, which a lambda cannot capture
+            // The input's name, which a lambda cannot capture from the structured binding.
+            const std::string& input = binding->second.input;
             const auto check_file = [&](const fs::path& file, const char* member,
                                         const char* what) {
-                std::error_code ec;
-                const fs::file_status status = fs::status(file, ec);
-                if (fs::is_regular_file(status)) {
+                const std::optional<std::string> why = why_not_a_file(file);
+                if (!why) {
                     return;
                 }
-                std::string why = "is not a file";
-                if (status.type() == fs::file_type::not_found) {
-                    why = "does not exist";
-                } else if (ec) {
-                    why = "cannot be read: " + ec.message();
-                }
                 add(ErrorCode::TARGET_DATA_UNAVAILABLE, at(pointer + member),
-                    "input '" + input + "': the " + what + " '" + path_to_utf8(file) + "' " + why);
+                    "input '" + input + "': the " + what + " '" + path_to_utf8(file) + "' " + *why);
                 unavailable = true;
             };
             if (!binding->second.descriptor.empty()) {

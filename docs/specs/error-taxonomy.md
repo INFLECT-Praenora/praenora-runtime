@@ -124,8 +124,12 @@ Notes on the table:
   ([ADR-0031](../adr/ADR-0031-raise-the-reserved-error-codes.md)).
 - `TARGET_DATA_UNAVAILABLE` is raised by validation for a data file that cannot be read: one that
   does not exist, is not a file or whose status cannot be read (a directory on its path cannot be
-  searched, for example), located at `/inputs/<name>/path` of the configuration (or `/inputs/<name>/descriptor` for a
-  target descriptor), and one that cannot be opened or read, located at the file. What an observation CSV holds, and its size, are
+  searched, for example), located where the file is named: at `/inputs/<name>/path` of the
+  configuration for a data file that the configuration names, at `/inputs/<name>/descriptor` of
+  the configuration for a target descriptor, and at `/data/href` of the target descriptor for an
+  observation CSV that only the descriptor names (an input with `descriptor` and no `path`). A
+  file that cannot be opened or read is located at the file itself. What an observation CSV holds,
+  and its size, are
   `TARGET_DATA_INVALID`; a `json-document` that is not JSON or YAML, or is beyond 16 MiB, is
   `PARSE_ERROR`, and one that violates its message type is `INPUT_BINDING_INVALID`. Input data is
   read only during validation, never during a run.
@@ -247,7 +251,7 @@ error.
 | `PARAMETERS_INVALID` | The pointer `/steps/<step>/parameters/...` against the module's `parameters_schema` (`praenora modules inspect <name>@<version>`). |
 | `INPUT_BINDING_INVALID` | The configuration's `inputs`: every workflow input bound, a message type that cannot carry the source's data, a `json-document` that violates the input's message type. With a descriptor: a remote `data.href` without `path`, a `path` and an `href` that name two files, a `time_unit` other than the run's. |
 | `TARGET_DATA_INVALID` | The data file and line in the message: CSV structure, a missing column, numbers, the `missing` and `censoring` rules ([protocol.md](protocol.md#message-types)), or a CSV file beyond 256 MiB. With a target descriptor ([ADR-0048](../adr/ADR-0048-target-descriptor-intake.md)): a row whose variable or unit the descriptor does not list, a duplicate under its `duplicate_policy`, a `data.sha256` that is not the CSV's digest, duplicate variable ids and an inverted bound (located in the descriptor). |
-| `TARGET_DATA_UNAVAILABLE` | The input's `path` in the configuration (or `descriptor`) (relative to the configuration file's directory) and the file it names: it must exist, be a file and be readable by the process, and every directory on the path must be searchable. |
+| `TARGET_DATA_UNAVAILABLE` | The input's `path` or `descriptor` in the configuration (relative to the configuration file's directory) and the file it names: it must exist, be a file and be readable by the process, and every directory on the path must be searchable. For an input with a `descriptor` and no `path`, the same for the CSV that the descriptor's `data.href` names (relative to the descriptor's directory); the error is then located at `/data/href` of the descriptor. |
 | `MODULE_NOT_FOUND` | The searched paths and the other versions found, both listed in the message; `--module-path`, `modules.search_paths`, `PRAENORA_MODULE_PATH`; `praenora modules list`. |
 | `PLATFORM_MISMATCH` | The platforms named in the message: the module is not built or installed for this platform. |
 | `MANIFEST_INVALID` | The manifest file and pointer ([manifest.md](manifest.md)); `praenora modules check <manifest>`. Regenerate the manifest with `praenora_add_module()`. |

@@ -875,8 +875,52 @@ TEST(Validation, ADescriptorWhoseCsvIsMissingIsTargetDataUnavailable) {
     const auto result = validate_text(dir.path(), descriptor_config());
     EXPECT_FALSE(result.workflow.has_value());
     ASSERT_EQ(result.errors().size(), 1u) << result.report.to_text();
-    EXPECT_EQ(result.errors()[0].code, ErrorCode::TARGET_DATA_UNAVAILABLE);
-    EXPECT_EQ(result.errors()[0].location.file, path_to_utf8(dir.path() / "data" / "obs.csv"));
+    // Located where the file is named: at data.href of the descriptor (line 1: the descriptor is
+    // written on one line).
+    const Diagnostic error = result.errors()[0]; // a copy: errors() is a temporary
+    EXPECT_EQ(error.code, ErrorCode::TARGET_DATA_UNAVAILABLE);
+    EXPECT_EQ(error.location.file, path_to_utf8(dir.path() / "data" / "target.json"));
+    EXPECT_EQ(error.location.pointer, "/data/href");
+    EXPECT_EQ(error.location.line, 1);
+    EXPECT_GT(error.location.column, 1);
+    EXPECT_EQ(error.message, "input 'source': the target descriptor '" +
+                                 path_to_utf8(dir.path() / "data" / "target.json") +
+                                 "': data.href 'obs.csv' names the data file '" +
+                                 path_to_utf8(dir.path() / "data" / "obs.csv") +
+                                 "', which does not exist");
+}
+
+TEST(Validation, ADescriptorWhoseHrefNamesADirectoryIsTargetDataUnavailable) {
+    ScratchDir dir;
+    json descriptor = descriptor_document();
+    descriptor["data"]["href"] = "sub";
+    write_text_file(dir.path() / "data" / "target.json", descriptor.dump(2));
+    fs::create_directories(dir.path() / "data" / "sub");
+    const auto result = validate_text(dir.path(), descriptor_config());
+    EXPECT_FALSE(result.workflow.has_value());
+    ASSERT_EQ(result.errors().size(), 1u) << result.report.to_text();
+    const Diagnostic error = result.errors()[0];
+    EXPECT_EQ(error.code, ErrorCode::TARGET_DATA_UNAVAILABLE);
+    EXPECT_EQ(error.location.file, path_to_utf8(dir.path() / "data" / "target.json"));
+    EXPECT_EQ(error.location.pointer, "/data/href");
+    EXPECT_GT(error.location.line, 1);
+    EXPECT_TRUE(contains(error.message, "data.href 'sub' names the data file '")) << error.message;
+    EXPECT_TRUE(contains(error.message, "', which is not a file")) << error.message;
+}
+
+// With a path beside the descriptor, the configuration names the file: a missing one is reported
+// at the configuration's path, as for an input without a descriptor.
+TEST(Validation, AMissingCsvThatTheConfigurationNamesBesideADescriptorIsLocatedAtThePath) {
+    ScratchDir dir;
+    write_text_file(dir.path() / "data" / "target.json", descriptor_document().dump(2));
+    const auto result = validate_text(dir.path(), descriptor_config("    path: data/obs.csv\n"));
+    EXPECT_FALSE(result.workflow.has_value());
+    ASSERT_EQ(result.errors().size(), 1u) << result.report.to_text();
+    const Diagnostic error = result.errors()[0];
+    EXPECT_EQ(error.code, ErrorCode::TARGET_DATA_UNAVAILABLE);
+    EXPECT_EQ(error.location.pointer, "/inputs/source/path");
+    EXPECT_EQ(error.location.line, 9);
+    EXPECT_TRUE(contains(error.message, "' does not exist")) << error.message;
 }
 
 TEST(Validation, ADescriptorThatBreaksItsSchemaIsLocatedInTheDescriptor) {

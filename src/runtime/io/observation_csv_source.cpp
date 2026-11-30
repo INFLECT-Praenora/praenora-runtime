@@ -379,7 +379,10 @@ private:
 
     // The CSV that the descriptor and the configuration name. A remote href cannot be read, so
     // the configuration must give the path then, and it wins; otherwise a path given beside a
-    // descriptor must be the file the href names.
+    // descriptor must be the file the href names. A file that only the href names must be there:
+    // one that is missing, is no file or has a status that cannot be read is reported where it is
+    // named, at the descriptor's data.href (as validation reports a file that the configuration
+    // names at the configuration's key).
     static std::filesystem::path data_file(const TargetDescriptor& descriptor,
                                            const std::filesystem::path& configured) {
         if (descriptor.href_remote) {
@@ -392,6 +395,11 @@ private:
             return configured;
         }
         if (configured.empty()) {
+            if (const auto why = why_not_a_file(descriptor.data_path)) {
+                descriptor_error(descriptor, ErrorCode::TARGET_DATA_UNAVAILABLE, "/data/href",
+                                 "data.href '" + descriptor.href + "' names the data file '" +
+                                     path_to_utf8(descriptor.data_path) + "', which " + *why);
+            }
             return descriptor.data_path;
         }
         std::error_code ec;

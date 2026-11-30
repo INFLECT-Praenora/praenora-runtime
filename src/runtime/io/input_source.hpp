@@ -111,7 +111,11 @@ public:
 // - TARGET_DATA_INVALID, located at the file and line, for malformed CSV, a missing required
 //   column (line 1) and rows that break the rules, and located at the file for an observation
 //   CSV beyond the size limit;
-//   and, with a descriptor, a row of a variable it does not list or in another unit, a duplicate
+// - TARGET_DATA_UNAVAILABLE, located at /data/href of the descriptor, for a CSV that only the
+//   descriptor names (no binding.path) and that does not exist, is not a file or has a status
+//   that cannot be read;
+// - TARGET_DATA_INVALID, with a descriptor, for a row of a variable it does not list or in
+//   another unit, a duplicate
 //   its duplicate_policy refuses, a data.sha256 that is not the CSV's digest, duplicate variable
 //   ids and an inverted bound (located in the descriptor);
 // - PARSE_ERROR for a json-document that is not JSON or YAML;

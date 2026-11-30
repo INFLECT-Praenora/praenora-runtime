@@ -108,7 +108,27 @@ TEST(DescriptorSource, AMissingDataFileIsTargetDataUnavailable) {
     fs::remove(c.dir() / "obs.csv");
     const Error e = c.error();
     EXPECT_EQ(e.code(), ErrorCode::TARGET_DATA_UNAVAILABLE);
-    EXPECT_EQ(e.location().file, path_to_utf8(c.dir() / "obs.csv"));
+    // Only the descriptor names the file, so the error is located where it does.
+    EXPECT_EQ(e.location().file, path_to_utf8(c.file()));
+    EXPECT_EQ(e.location().pointer, "/data/href");
+}
+
+// With the configuration's path beside the descriptor, the source does not look for the file
+// first (validation does, at the configuration's key): reading it reports why, at the file.
+TEST(DescriptorSource, AMissingDataFileThatThePathNamesIsLocatedAtTheFile) {
+    Case c;
+    fs::remove(c.dir() / "obs.csv");
+    c.write_descriptor();
+    InputBinding binding = c.binding();
+    binding.path = c.dir() / "obs.csv";
+    try {
+        (void)make_input_source(binding, observation_batch(), days());
+        FAIL() << "accepted";
+    } catch (const Error& e) {
+        EXPECT_EQ(e.code(), ErrorCode::TARGET_DATA_UNAVAILABLE);
+        EXPECT_EQ(e.location().file, path_to_utf8(c.dir() / "obs.csv"));
+        EXPECT_TRUE(contains(e.what(), "cannot read the observation CSV")) << e.what();
+    }
 }
 
 TEST(DescriptorSource, ADescriptorErrorNamesTheInput) {
@@ -170,6 +190,23 @@ TEST(DescriptorSource, ANumberCellEqualToTheMissingTokenIsEmptyNotANumber) {
     const Error e = c.error();
     EXPECT_EQ(e.code(), ErrorCode::TARGET_DATA_INVALID);
     EXPECT_TRUE(contains(e.what(), "value is empty")) << e.what();
+}
+
+// The CSV that only the descriptor names is looked for before it is read, and a missing one is
+// reported where it is named.
+TEST(DescriptorSource, AMissingCsvIsLocatedAtTheHrefOfTheDescriptor) {
+    Case c;
+    c.descriptor()["data"]["href"] = "sub/none.csv";
+    const Error e = c.error();
+    EXPECT_EQ(e.code(), ErrorCode::TARGET_DATA_UNAVAILABLE);
+    EXPECT_EQ(e.location().file, path_to_utf8(c.file()));
+    EXPECT_EQ(e.location().pointer, "/data/href");
+    EXPECT_GT(e.location().line, 1);
+    EXPECT_TRUE(contains(e.what(), "data.href 'sub/none.csv' names the data file '" +
+                                       path_to_utf8(c.dir() / "sub" / "none.csv") +
+                                       "', which does not exist"))
+        << e.what();
+    EXPECT_TRUE(contains(e.what(), "input 'observations'")) << e.what();
 }
 
 TEST(DescriptorSource, TheColumnsOfTheDescriptorMapTheHeaders) {

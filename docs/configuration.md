@@ -199,7 +199,8 @@ inputs:
 ```
 
 - **The data file** is `data.href`, relative to the descriptor's directory (an absolute href as
-  written). A remote href (`https:`, `s3:`, `doi:`, `file:`) cannot be read: the input then needs
+  written). A file that does not exist, is not a file or cannot be looked for is
+  `TARGET_DATA_UNAVAILABLE`, located at `/data/href` of the descriptor. A remote href (`https:`, `s3:`, `doi:`, `file:`) cannot be read: the input then needs
   `path`, which wins. With both, `path` and a local `href` must name one file
   (`INPUT_BINDING_INVALID`). `data.sha256`, when present, must be the file's digest
   (`TARGET_DATA_INVALID`, located at `/data/sha256` of the descriptor).
