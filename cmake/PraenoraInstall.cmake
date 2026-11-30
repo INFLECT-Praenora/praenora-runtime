@@ -20,7 +20,9 @@
 #                                 PraenoraPythonModule.cmake
 #   ${CMAKE_INSTALL_DATADIR}/praenora/{schemas,catalog}/   the documents embedded in the runtime
 #   ${CMAKE_INSTALL_DATADIR}/praenora/licenses/   license files: praenora-runtime/LICENSE, this
-#                                 project's; <name>/ for each dependency built in this tree
+#                                 project's; ode-uq-spec/LICENSE, that of the ode-uq-spec schemas
+#                                 embedded in the runtime (spec/ode-uq/); <name>/ for each
+#                                 dependency built in this tree
 #                                 (PRAENORA_FETCHED_DEPENDENCIES), its license files under their
 #                                 paths in its sources; the contents of each directory of
 #                                 PRAENORA_THIRD_PARTY_LICENSE_DIRS; and, with the Python
@@ -80,6 +82,11 @@ endforeach()
 set(_praenora_licenses_dir "${CMAKE_INSTALL_DATADIR}/praenora/licenses")
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE"
     DESTINATION "${_praenora_licenses_dir}/praenora-runtime")
+# The schemas of the ode-uq-spec (spec/ode-uq/*.json) are embedded in the runtime library as
+# published, under that project's MIT license, which asks for its copyright and permission notice
+# with every copy: its LICENSE file, kept beside the schemas (spec/ode-uq/README.md).
+install(FILES "${PROJECT_SOURCE_DIR}/spec/ode-uq/LICENSE"
+    DESTINATION "${_praenora_licenses_dir}/ode-uq-spec")
 # A dependency built in this tree is linked statically into the runtime, or, header-only like
 # cpp-httplib, compiled into it, so the installation holds its license files: those at the top of
 # its sources whose names begin with LICENSE or COPYING, in any case, the NOTICE files beside them

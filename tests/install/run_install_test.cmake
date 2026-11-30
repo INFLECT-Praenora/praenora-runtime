@@ -41,8 +41,10 @@
 #      generated ones included; no template and no internal header), the package configuration,
 #      the schemas and the catalog. The license files, below
 #      <prefix>/<DATADIR>/praenora/licenses: this project's LICENSE at praenora-runtime/LICENSE,
-#      byte for byte; at least one file in <name>/ for each of LICENSE_DEPENDENCIES; and every file
-#      below each of LICENSE_DIRS at its path there, byte for byte. No file of the Python package
+#      byte for byte; the license of the embedded ode-uq-spec schemas (spec/ode-uq/LICENSE) at
+#      ode-uq-spec/LICENSE, byte for byte; at least one file in <name>/ for each of
+#      LICENSE_DEPENDENCIES; and every file below each of LICENSE_DIRS at its path there, byte for
+#      byte. No file of the Python package
 #      praenora.runtime is installed (the Python files of an installation with the environment are
 #      the environment's, praenora.sdk's beside the Python core and those of Python modules), and
 #      no example module unless INSTALL_EXAMPLES. With example modules built,
@@ -230,14 +232,18 @@ function(_expect_same_file step what installed source)
 endfunction()
 
 # Fails unless the installation in `root` holds the license files that step 1 lists: this
-# project's LICENSE, a file for each of LICENSE_DEPENDENCIES and the files of LICENSE_DIRS; `step`
-# names the check in messages.
+# project's LICENSE, that of the embedded ode-uq-spec schemas, a file for each of
+# LICENSE_DEPENDENCIES and the files of LICENSE_DIRS; `step` names the check in messages.
 function(_expect_licenses root step)
     set(licenses "${root}/${DATADIR}/praenora/licenses")
     _expect_same_file("${step}" "this project's license" "${licenses}/praenora-runtime/LICENSE"
         "${SOURCE_DIR}/LICENSE")
     message(STATUS "${step}: this project's license is installed at "
         "${licenses}/praenora-runtime/LICENSE")
+    _expect_same_file("${step}" "the license of the embedded ode-uq-spec schemas"
+        "${licenses}/ode-uq-spec/LICENSE" "${SOURCE_DIR}/spec/ode-uq/LICENSE")
+    message(STATUS "${step}: the license of the embedded ode-uq-spec schemas is installed at "
+        "${licenses}/ode-uq-spec/LICENSE")
     foreach(name IN LISTS LICENSE_DEPENDENCIES)
         _files_below("${licenses}/${name}" files)
         if(NOT files)

@@ -23,8 +23,9 @@
 #   4. Unpacked, the archive holds one directory, <name>, whose files are those of
 #      cmake --install <BUILD_DIR> --config <CONFIG> (into <WORK_DIR>/i) without the example
 #      modules (<LIBDIR>/praenora/modules/), byte for byte, among them this project's LICENSE at
-#      <DATADIR>/praenora/licenses/praenora-runtime/LICENSE; a symbolic link of the installation
-#      (the Python environment has some) is a link in the archive, to the same target.
+#      <DATADIR>/praenora/licenses/praenora-runtime/LICENSE and that of the embedded ode-uq-spec
+#      schemas at <DATADIR>/praenora/licenses/ode-uq-spec/LICENSE; a symbolic link of the
+#      installation (the Python environment has some) is a link in the archive, to the same target.
 # When every step passed, the installation (<WORK_DIR>/i), the unpacked archive (<WORK_DIR>/u) and
 # cpack's staging (<WORK_DIR>/_CPack_Packages, <WORK_DIR>/s), which with the Python environment
 # hold about a gigabyte each, are removed; the archive and its .sha256 file are kept. A failing run
@@ -171,18 +172,25 @@ foreach(file IN LISTS expected)
     endif()
 endforeach()
 set(license "${DATADIR}/praenora/licenses/praenora-runtime/LICENSE")
-file(SHA256 "${SOURCE_DIR}/LICENSE" source_hash)
-if(NOT EXISTS "${unpacked}/${name}/${license}")
-    message(FATAL_ERROR "step 4: the archive holds no ${license}")
-endif()
-file(SHA256 "${unpacked}/${name}/${license}" archived_hash)
-if(NOT archived_hash STREQUAL source_hash)
-    message(FATAL_ERROR "step 4: the archive's ${license} differs from ${SOURCE_DIR}/LICENSE")
-endif()
+set(spec_license "${DATADIR}/praenora/licenses/ode-uq-spec/LICENSE")
+foreach(pair IN ITEMS "${license}|LICENSE" "${spec_license}|spec/ode-uq/LICENSE")
+    string(REPLACE "|" ";" pair "${pair}")
+    list(GET pair 0 archived)
+    list(GET pair 1 source)
+    file(SHA256 "${SOURCE_DIR}/${source}" source_hash)
+    if(NOT EXISTS "${unpacked}/${name}/${archived}")
+        message(FATAL_ERROR "step 4: the archive holds no ${archived}")
+    endif()
+    file(SHA256 "${unpacked}/${name}/${archived}" archived_hash)
+    if(NOT archived_hash STREQUAL source_hash)
+        message(FATAL_ERROR
+            "step 4: the archive's ${archived} differs from ${SOURCE_DIR}/${source}")
+    endif()
+endforeach()
 list(LENGTH found file_count)
 message(STATUS "step 4: the archive holds ${name}/, with the ${file_count} files of the "
     "installation, without the example modules, byte for byte (${links} of them symbolic links), "
-    "${license} among them")
+    "${license} and ${spec_license} among them")
 foreach(scratch IN ITEMS i u _CPack_Packages s)
     file(REMOVE_RECURSE "${WORK_DIR}/${scratch}")
 endforeach()

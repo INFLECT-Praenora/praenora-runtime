@@ -464,6 +464,7 @@ its own license, so installations hold license files in `share/praenora/licenses
 | Path below `share/praenora/licenses/` | Content |
 |---|---|
 | `praenora-runtime/LICENSE` | This repository's license. |
+| `ode-uq-spec/LICENSE` | The MIT license of [ode-uq-spec](https://github.com/INFLECT-Praenora/ode-uq-spec) (copyright ODE-UQ Specification contributors), whose target descriptor schema is embedded in the runtime library as published: a copy of `spec/ode-uq/LICENSE` ([spec/ode-uq/README.md](../spec/ode-uq/README.md#license-and-attribution)). In every installation, whatever the build's options. |
 | `<name>/` | For each dependency built in the tree with FetchContent (`nlohmann_json`, `jsoncons`, `yaml-cpp`, `spdlog`, `httplib`, which is header-only and compiled into the runtime; never GoogleTest, which only the tests link), the files at the top of its sources whose names begin with `LICENSE`, `COPYING` or `NOTICE`, in any case, for jsoncons also the four headers that carry the license text of code they include (MIT: `a5hash.hpp`, `grisu3.hpp`; Apache 2.0: the BSON headers `bson_decimal128.hpp` and `bson_oid.hpp`), and, for spdlog, the license of the fmt library it bundles (a file whose name holds `license` in `include/spdlog/fmt/bundled/`), each under its path in the sources. A dependency built in the tree without a `LICENSE` or `COPYING` file stops the configuration. Checked with the sources of jsoncons 1.10.0, nlohmann/json 3.12.0 and cpp-httplib 0.67.0 (`httplib/LICENSE`); not yet verified with fetched yaml-cpp and spdlog sources, nor the name of spdlog 1.17.0's fmt license file (`fmt.license.rst` is expected: a file named otherwise is not installed, and nothing says so). |
 | the entries of each directory of `PRAENORA_THIRD_PARTY_LICENSE_DIRS` | Its contents, as they are. A dependency bundle's `licenses/` directory holds `<component>/` with the license files of each library in the bundle (libRoadRunner, LLVM, libroadrunner-deps' libraries, libAntimony, nlohmann/json, and the json-schema-validator the runtime no longer uses) and `praenora-runtime-deps/LICENSE`. An entry that is not the absolute path of a directory stops the configuration. |
 | `python-environment/` | With `PRAENORA_WITH_PYTHON_ENVIRONMENT`, a copy of the Python environment's `licenses/` directory: the licenses of CPython, of each package of the environment and of the environment's build, as the environment ships them (they are in `lib/praenora/python-environment/licenses/` too). |
@@ -480,7 +481,8 @@ example in the hidden `dev-local` preset of `CMakeUserPresets.json`:
 "PRAENORA_THIRD_PARTY_LICENSE_DIRS": "/path/to/bundle/licenses"
 ```
 
-A Python wheel build has no install rules: the wheel holds this repository's `LICENSE` only, which
+A Python wheel build has no install rules: the wheel holds this repository's `LICENSE` only (not
+that of ode-uq-spec either, whose schema the wheel's runtime library embeds), which
 scikit-build-core copies into its `.dist-info`, into `.dist-info/licenses/` with scikit-build-core
 1.1.2 (0.10 not yet verified) ([python.md](python.md#building-a-wheel)).
 

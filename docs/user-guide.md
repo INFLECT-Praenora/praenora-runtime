@@ -28,10 +28,11 @@ to create it, and [platforms.md](platforms.md) lists the dependencies of each pl
 
 An installation holds the tool, the runtime library, the headers, the CMake package, the schemas
 and catalog, and the license files in `share/praenora/licenses/`: this repository's MIT license
-(`praenora-runtime/LICENSE`), those of the dependencies built in the tree, and those of the
+(`praenora-runtime/LICENSE`), that of the `ode-uq-spec` schema the runtime embeds
+(`ode-uq-spec/LICENSE`), those of the dependencies built in the tree, and those of the
 directories that `PRAENORA_THIRD_PARTY_LICENSE_DIRS` names. A static or header-only library found
 installed brings its license files only through that variable, so the installation of a `dev`
-build holds `praenora-runtime/LICENSE` alone unless the variable is set
+build holds only `praenora-runtime/LICENSE` and `ode-uq-spec/LICENSE` unless the variable is set
 ([developer-guide.md](developer-guide.md#license-files)). The service providers built in the tree
 are installed too, and a build with the Python environment installs the environment with the
 provider `python`

@@ -344,7 +344,8 @@ built for one Python version. An installation holds the `praenora` tool, the run
 the headers, the CMake package (`lib/cmake/Praenora`: `find_package(Praenora COMPONENTS Runtime
 ModuleSDK)`; `ModuleSDK` alone needs no other package, and holds `praenora_add_python_module()`
 and `praenora_python_directory_digest()` too), the schemas and catalog (`share/praenora`), the
-license files (`share/praenora/licenses`: `praenora-runtime/LICENSE`, those of the dependencies
+license files (`share/praenora/licenses`: `praenora-runtime/LICENSE`, `ode-uq-spec/LICENSE` for
+the embedded `spec/ode-uq/` schemas, those of the dependencies
 built in the tree and the contents of the directories that `PRAENORA_THIRD_PARTY_LICENSE_DIRS`
 names) and, when built, the roadrunner provider (`lib/praenora/providers/roadrunner`) and the
 antimony provider (`lib/praenora/providers/antimony`); with `PRAENORA_WITH_PYTHON_ENVIRONMENT`
@@ -805,7 +806,11 @@ docs/                         index.md, the guides (architecture, user-guide, co
   installation (`share/praenora/licenses/`): one built in the tree through the rules of
   `cmake/PraenoraInstall.cmake`, one found installed through `PRAENORA_THIRD_PARTY_LICENSE_DIRS`.
   The Python environment, installed unchanged, brings its own license files, which the
-  installation copies to `share/praenora/licenses/python-environment/`.
+  installation copies to `share/praenora/licenses/python-environment/`. The schemas in
+  `spec/ode-uq/` are copies of files of ode-uq-spec, under that project's MIT license (copyright
+  ODE-UQ Specification contributors), not this repository's: its `LICENSE` is kept beside them
+  (`spec/ode-uq/LICENSE`, with the attribution in `spec/ode-uq/README.md`) and installed as
+  `share/praenora/licenses/ode-uq-spec/LICENSE`, since the schemas are embedded in the runtime.
 - **Agent standards.** Use `AGENTS.md` (this file) and the `agentskills.io` standard for agent skills.
   Use local symlinks as necessary for support in non-supporting agent tools.
 

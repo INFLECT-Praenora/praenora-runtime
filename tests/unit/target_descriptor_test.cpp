@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
@@ -16,6 +17,15 @@
 
 using namespace descriptor_fixtures;
 using praenora::detail::path_to_utf8;
+
+namespace {
+
+// spec/ode-uq/LICENSE of the source tree: the license of the ode-uq-spec schemas kept there.
+fs::path spec_license_file() {
+    return praenora::test::utf8_path(PRAENORA_TEST_SOURCE_DIR) / "spec" / "ode-uq" / "LICENSE";
+}
+
+} // namespace
 
 // ---- loading ----
 
@@ -719,6 +729,41 @@ TEST(TargetDescriptorSchema, IsTheOneThatOdeUqSpecPublishes) {
     // Checkouts with CRLF line endings are the same file.
     const json upstream = json::parse(text.str());
     EXPECT_EQ(praenora::detail::embedded_target_descriptor_schema(), upstream);
+
+    // The license beside the copy is the spec's, but for line endings.
+    const auto without_cr = [](std::string bytes) {
+        bytes.erase(std::remove(bytes.begin(), bytes.end(), '\r'), bytes.end());
+        return bytes;
+    };
+    const fs::path upstream_license = fs::path(dir) / "LICENSE";
+    ASSERT_TRUE(fs::is_regular_file(upstream_license)) << path_to_utf8(upstream_license);
+    EXPECT_EQ(without_cr(praenora::detail::read_file_bytes(spec_license_file())),
+              without_cr(praenora::detail::read_file_bytes(upstream_license)));
+}
+
+// The schema is another project's work under its own license, which asks for its notices with
+// every copy: the license file is beside the copy (the installation takes it from there), it is
+// the text the README was written for, and the README names the source and the license.
+TEST(TargetDescriptorSchema, TheLicenseBesideItIsTheSpecsLicense) {
+    std::string license = praenora::detail::read_file_bytes(spec_license_file());
+    license.erase(std::remove(license.begin(), license.end(), '\r'), license.end());
+    EXPECT_EQ(praenora::detail::sha256_hex(license),
+              "f3dd66f5fe28f3d65adfe583b35dc06be8efd5efeeb276884ff42ff5c494d3a6")
+        << "spec/ode-uq/LICENSE changed: it is a copy of the LICENSE of ode-uq-spec at the commit "
+           "that spec/ode-uq/README.md names; update the hash here with it";
+    EXPECT_TRUE(contains(license, "MIT License"));
+    EXPECT_TRUE(contains(license, "Copyright (c) 2026 ODE-UQ Specification contributors"));
+    EXPECT_TRUE(contains(license, "The above copyright notice and this permission notice shall "
+                                  "be included in all copies"));
+
+    const std::string readme =
+        praenora::detail::read_file_bytes(spec_license_file().parent_path() / "README.md");
+    for (const char* part :
+         {"https://github.com/INFLECT-Praenora/ode-uq-spec", "MIT license",
+          "Copyright (c) 2026 ODE-UQ Specification contributors", "[`LICENSE`](LICENSE)",
+          "share/praenora/licenses/ode-uq-spec/LICENSE"}) {
+        EXPECT_TRUE(contains(readme, part)) << "spec/ode-uq/README.md does not say: " << part;
+    }
 }
 
 TEST(TargetDescriptorDigest, ANumberIsOneValueHoweverItIsWritten) {
