@@ -197,8 +197,14 @@ private:
                 }
             }
             check_data_location(entry, pointer, binding);
+            // The columns beside an observation-csv input's descriptor are refused as a whole
+            // (check_data_location()), so their entries are not read. Those of any other input are
+            // checked as ever, whatever else is wrong with the input: a json-document input with
+            // a descriptor and columns has both diagnostics.
+            const bool refused_as_a_whole =
+                binding.source == "observation-csv" && entry.contains("descriptor");
             if (const json* columns = find_value(&entry, "columns");
-                columns != nullptr && !entry.contains("descriptor")) {
+                columns != nullptr && !refused_as_a_whole) {
                 read_columns(*columns, pointer + "/columns", binding);
             }
             config.inputs.emplace(name, std::move(binding));
@@ -206,7 +212,8 @@ private:
     }
 
     // A descriptor (the schema lets an input have a path, a descriptor or both) describes an
-    // observation CSV and takes over the column mapping, so `columns` is refused beside it.
+    // observation CSV and takes over the column mapping, so `columns` is refused beside it. On
+    // another input the descriptor itself is refused, and read_columns() reports its columns.
     void check_data_location(const json& entry, const std::string& pointer,
                              const InputBinding& binding) {
         const bool has_descriptor = entry.contains("descriptor");
