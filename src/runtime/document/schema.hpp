@@ -73,8 +73,9 @@ private:
 
 // The places in a draft-07 `schema` where keywords stand beside a "$ref": draft-07 ignores them (a
 // `default` there is never applied; 2020-12 applies them), so each is reported as
-// "<pointer> (<keywords>)". Annotations (description, title, $comment, examples) are not reported.
-// Empty for a schema that declares 2020-12.
+// "<pointer> (<keywords>)". Annotations (description, title, $comment, examples) are not reported,
+// and neither are `definitions` and `$defs`, which references still reach beside a "$ref" (the
+// schemas in them are looked at like any others). Empty for a schema that declares 2020-12.
 std::vector<std::string> ignored_ref_siblings(const nlohmann::json& schema);
 
 // For tests only: the byte budget of a validation that stays on the caller's thread, the percentage

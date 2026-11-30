@@ -808,3 +808,24 @@ TEST(ModuleCheck, DefaultBesideReferenceInDraft07IsNoted) {
         }
     }
 }
+
+// A draft-07 parameters_schema that is a "$ref" into its own `definitions` is a usual layout:
+// the definitions beside the "$ref" are not ignored keywords, so the check gives no warning.
+TEST(ModuleCheck, DefinitionsBesideARootReferenceAreNotNoted) {
+    const fs::path source = fixture_manifest("fx-echo");
+    ScratchDir dir;
+    json document = praenora::detail::load_document_file(source).json;
+    const fs::path library = praenora::detail::load_manifest(source).library_path;
+    fs::copy_file(library, dir.path() / library.filename(), fs::copy_options::overwrite_existing);
+    document["library"]["path"] = library.filename().u8string();
+    document["parameters_schema"] = json::parse(R"({
+      "$ref": "#/definitions/parameters",
+      "definitions": {"parameters": {"type": "object",
+                                     "properties": {"gain": {"type": "number"}}}}})");
+    write_text_file(dir.path() / "module.pmm.json", document.dump(2));
+    const Runtime runtime(check_options());
+    const ModuleCheckReport report = runtime.check_module(utf8(dir.path() / "module.pmm.json"));
+    const CheckResult& semantics = check_of(report, "manifest.semantics");
+    EXPECT_EQ(semantics.status, "pass") << shown(report);
+    EXPECT_FALSE(contains(semantics.message, "warning")) << semantics.message;
+}

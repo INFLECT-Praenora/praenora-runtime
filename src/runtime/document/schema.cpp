@@ -1373,6 +1373,11 @@ void reset_stack_tuning_for_testing() {
 
 namespace {
 
+// Whether `key` holds definitions: schemas that apply only where a reference names them. Beside
+// a draft-07 "$ref" they are not ignored keywords, since references still reach into them
+// ({"$ref": "#/definitions/p", "definitions": {...}} is a usual layout).
+bool is_definitions_key(const std::string& key) { return key == "definitions" || key == "$defs"; }
+
 // Walks the subschemas of `node` (a schema) and records those with keywords beside "$ref".
 void find_ref_siblings(const nlohmann::json& node, const std::string& pointer,
                        std::vector<std::string>& found, int depth) {
@@ -1385,14 +1390,26 @@ void find_ref_siblings(const nlohmann::json& node, const std::string& pointer,
         for (const auto& item : node.items()) {
             const std::string& key = item.key();
             if (key != "$ref" && key != "description" && key != "title" && key != "$comment" &&
-                key != "examples" && key != "$id" && key != "$schema") {
+                key != "examples" && key != "$id" && key != "$schema" && !is_definitions_key(key)) {
                 ignored += (ignored.empty() ? "" : ", ") + key;
             }
         }
         if (!ignored.empty()) {
             found.push_back((pointer.empty() ? "(root)" : pointer) + " (" + ignored + ")");
         }
-        return; // draft-07 reads nothing else here
+        // Draft-07 reads nothing else here, but the definitions beside the "$ref" are schemas
+        // that references use, so they are walked like any others.
+        for (const auto& item : node.items()) {
+            if (!is_definitions_key(item.key()) || !item.value().is_object()) {
+                continue;
+            }
+            const std::string definitions = child_pointer(pointer, item.key());
+            for (const auto& definition : item.value().items()) {
+                find_ref_siblings(definition.value(), child_pointer(definitions, definition.key()),
+                                  found, depth + 2);
+            }
+        }
+        return;
     }
     for (const Child& child : subschemas(node, pointer, Dialect::draft202012, true)) {
         try {

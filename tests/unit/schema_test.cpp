@@ -289,6 +289,22 @@ TEST(Schema, KeywordsBesideReferenceFollowTheDialect) {
                                     "properties": {"p": {"$ref": "#/$defs/n", "maximum": 1}},
                                     "$defs": {"n": {"type": "number"}}})"))
                     .empty());
+    // Definitions beside a $ref are not ignored keywords: references reach into them, and this
+    // is a usual draft-07 layout. The schemas in them are still looked at.
+    const json rooted = json::parse(R"({
+      "$ref": "#/definitions/p",
+      "definitions": {"p": {"type": "object", "properties": {"gain": {"type": "number"}}}}})");
+    EXPECT_TRUE(praenora::detail::ignored_ref_siblings(rooted).empty());
+    const CompiledSchema rooted_schema(rooted, "rooted");
+    EXPECT_TRUE(rooted_schema.validate(json::parse(R"({"gain": 1})")).empty());
+    EXPECT_FALSE(rooted_schema.validate(json::parse(R"({"gain": "x"})")).empty());
+    const auto inside = praenora::detail::ignored_ref_siblings(json::parse(R"({
+      "$ref": "#/definitions/p", "minProperties": 1,
+      "definitions": {"n": {"type": "number"},
+                      "p": {"properties": {"gain": {"$ref": "#/definitions/n", "default": 1}}}},
+      "$defs": {"q": {"$ref": "#/definitions/n", "maximum": 1}}})"));
+    EXPECT_EQ(inside, (std::vector<std::string>{"(root) (minProperties)", "/$defs/q (maximum)",
+                                                "/definitions/p/properties/gain (default)"}));
     // Annotations beside a $ref are not reported.
     EXPECT_TRUE(praenora::detail::ignored_ref_siblings(
                     json::parse(R"({"definitions": {"n": {"type": "number"}},
