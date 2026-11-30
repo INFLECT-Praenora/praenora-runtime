@@ -138,8 +138,8 @@ the runtime today.
   frames up to twice as large still fit. The unit tests run every keyword at 136 levels, every
   applicator chained to the limit, both meta-schemas, and schemas nested to the document limit
   with the stack of the started threads cut to half (a test hook), and the largest work that stays
-  inline on a caller with 256 KiB, in Debug and Release, in the CI of all three platforms; one
-  past each limit is refused cleanly.
+  inline on a caller with 256 KiB; one past each limit is refused cleanly. Where those tests have
+  passed is in [docs/platforms.md](../platforms.md#verification-status).
 - **Real messages stay inline.** The estimate over the valid fixture documents of the repository
   and observation batches of 10, 100 and 1,000 rows (40 cases): minimum 32 KiB, median 110 KiB,
   90th percentile 168 KiB, maximum 198 KiB; every message kind (envelope, invocation, result,

@@ -26,6 +26,30 @@ arm64); Python 3.10 and 3.11; and the multi-configuration generators Xcode and N
 (Visual Studio's is verified by CI on Windows, one configuration per tree). macOS x86-64 is not a
 target.
 
+The JSON Schema validator (jsoncons 1.10.0,
+[ADR-0047](adr/ADR-0047-json-schema-dialects-and-validator.md)) is verified on Windows x86-64 with
+MSVC 19.44, in the `windows-x64-release` preset with warnings as errors and every dependency
+downloaded in fetch mode, jsoncons among them: configure, build without warnings, and the tests
+(1218: 8 skip, which Windows cannot run, and `python.module_template_check` failed only because
+that tree's paths passed 260 characters). Among them are the tests of the validator's stack use
+(`Schema.*` in `praenora_unit_tests`): every recursing keyword at the instance limit, every
+applicator chained to the limit, both meta-schemas and schemas nested to the document limit, on
+threads with half the computed stack, and the largest work that stays on the caller's thread on
+a caller with 256 KiB. The workflow of [releasing.md](releasing.md#the-workflow), run by hand on
+the change's branch in a fork of this repository, built and tested it on every platform key
+(`linux-x64-release`, `macos-arm64-release`, `windows-x64-release` and `windows-x64-debug`), with
+jsoncons fetched: every job passed. On Linux x86-64 with GCC 13.3, in fetch mode and without
+warnings as errors: in the `linux-x64-asan` preset (Debug, AddressSanitizer and
+UndefinedBehaviorSanitizer) every test passes (1412), the caller of the stack tests having 512 KiB
+there, because the JSON values that those tests build on it need more than 256 KiB under
+AddressSanitizer; in the `linux-x64-tsan` preset (Debug, ThreadSanitizer, run with address space
+layout randomization off, which that ThreadSanitizer needs on a current kernel) the tests of the
+validator pass, and the 116 tests that fail are the ones that fail without this validator, each on
+the report "unlock of an unlocked mutex" that GCC 13's ThreadSanitizer makes for a
+`std::timed_mutex` locked with a timeout. Not yet verified with this validator: the sanitizer
+builds and the Debug configuration on macOS, a run of the workflow in this repository, and an
+installed jsoncons instead of a fetched one.
+
 ## Common to every platform
 
 - **Compilers.** C++17 without extensions and C99. Configuration stops below GCC 9, Clang 10,
