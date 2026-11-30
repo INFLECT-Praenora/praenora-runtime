@@ -55,11 +55,22 @@ target.
 
 Every platform needs jsoncons 1.10.0, exactly, the library that validates JSON Schema (draft-07 and
 2020-12). It is header-only, so nothing is built and a sanitizer build instruments it with the rest
-of the runtime. Homebrew and conda-forge do not package it; vcpkg's port (1.9.0 when this was
-checked) and the Debian and Ubuntu packages (1.3.2 in Debian 13, 1.5.0 in Ubuntu 26.04) are not
-1.10.0, the only version the runtime was tested with: the validator's messages and reporter
-changed between releases, and the adapter reads message texts (`find_package` asks for exactly
-1.10.0, and a test pins the texts). Two ways to get it:
+of the runtime. 1.10.0 is the only version the runtime was tested with: the validator's messages
+and reporter changed between releases, and the adapter reads message texts (`find_package` asks
+for exactly 1.10.0, and a test pins the texts). A package manager may have no jsoncons package or
+may ship another version, which `find_package` then does not accept. When this was checked, on
+2026-11-30, none had 1.10.0:
+
+| Package manager | jsoncons |
+|---|---|
+| Homebrew (homebrew-core) | no formula |
+| conda-forge | no package |
+| Fedora | no package |
+| Debian (`libjsoncons-dev`) | 1.3.2 in Debian 13, 1.5.0 in testing and unstable |
+| Ubuntu (`libjsoncons-dev`) | none in 24.04, 1.3.2 in 25.10, 1.5.0 in 26.04 |
+| vcpkg | 1.9.0 |
+
+Two ways to get it:
 
 - Configure with `-DPRAENORA_FETCH_DEPENDENCIES=ON`. `find_package(jsoncons CONFIG)` is tried first;
   otherwise CMake downloads the sources at the commit that
@@ -353,7 +364,7 @@ were built for a newer macOS; CI builds those from their pinned sources.
 ## macOS
 
 **Dependencies.** Not yet verified: this command downloads packages, which the environment where
-this guide was checked does not allow. Homebrew provides everything except jsoncons, which
+this guide was checked does not allow. Homebrew provides everything except jsoncons 1.10.0, which
 configuring with `PRAENORA_FETCH_DEPENDENCIES=ON` downloads ([jsoncons](#jsoncons)), and
 cpp-httplib, installed header-only ([cpp-httplib](#cpp-httplib)).
 

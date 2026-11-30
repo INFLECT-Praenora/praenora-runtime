@@ -202,11 +202,12 @@ with headers.
 - Fedora (not yet verified): `sudo dnf install cmake ninja-build gcc-c++ json-devel yaml-cpp-devel
   spdlog-devel gtest-devel swig python3-devel`
 - Windows (not yet verified): Visual Studio 2022 with the libraries from vcpkg or conda-forge.
-- jsoncons (the JSON Schema validator, header-only) is needed on every platform and is not
-  packaged by Homebrew or conda-forge, and the versions of apt and dnf are older than the 1.7 it
-  needs ([docs/platforms.md](docs/platforms.md#jsoncons)): configure with
-  `-DPRAENORA_FETCH_DEPENDENCIES=ON`, or install it into a prefix of your own and list that prefix
-  in `CMAKE_PREFIX_PATH`.
+- jsoncons (the JSON Schema validator, header-only) is needed on every platform at exactly 1.10.0
+  (`find_package(jsoncons 1.10.0 EXACT CONFIG)`). A package manager may have no jsoncons package
+  or may ship another version than that one; what each had when it was last checked is in
+  [docs/platforms.md](docs/platforms.md#jsoncons). So configure with
+  `-DPRAENORA_FETCH_DEPENDENCIES=ON`, or install 1.10.0 into a prefix of your own and list that
+  prefix in `CMAKE_PREFIX_PATH`.
 - cpp-httplib 0.67 is needed on every platform, header-only, for the runtime's OTLP export, the
   control API and the listener tests. Install it into a local prefix with the commands in
   [docs/platforms.md](docs/platforms.md#cpp-httplib), which clone it outside the checkout, then

@@ -39,7 +39,8 @@ include_guard(GLOBAL)
 
 # Minimum versions accepted from find_package(). yaml-cpp 0.8 is the tested minimum; 0.7 is
 # accepted too, because it exports only the unnamespaced yaml-cpp target, which the shim below
-# turns into yaml-cpp::yaml-cpp.
+# turns into yaml-cpp::yaml-cpp. jsoncons is not a minimum: find_package() asks for exactly this
+# version (EXACT), the only one the validator's adapter was tested with.
 set(PRAENORA_NLOHMANN_JSON_MIN_VERSION 3.11)
 set(PRAENORA_JSONCONS_MIN_VERSION 1.10.0)
 set(PRAENORA_YAML_CPP_MIN_VERSION 0.7)

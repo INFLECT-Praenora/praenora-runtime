@@ -25,7 +25,7 @@ The default build must work offline and must work with system package managers. 
 | spdlog | https://github.com/gabime/spdlog.git | v1.17.0 | `79524ddd08a4ec981b7fea76afd08ee05f83755d` |
 | GoogleTest | https://github.com/google/googletest.git | v1.18.0 | `063de7e9578f82b369302001269680b4b1553359` |
 
-- Package managers (Homebrew, apt/dnf, conda-forge, vcpkg) feed `find_package` where they package a dependency; the developer guide gives commands per platform. jsoncons is in vcpkg and the distributions only at versions older than its floor (1.9.0 and 1.3.2 to 1.5.0 when this was checked), so it comes with `PRAENORA_FETCH_DEPENDENCIES=ON` or from an installation of the developer's own.
+- Package managers (Homebrew, apt/dnf, conda-forge, vcpkg) feed `find_package` where they package a dependency; the developer guide gives commands per platform. jsoncons is required at exactly 1.10.0, which a package manager may not ship (when this was checked, vcpkg had 1.9.0, Debian and Ubuntu 1.3.2 to 1.5.0, and Homebrew, conda-forge and Fedora no package; [platforms.md](../platforms.md#jsoncons)), so it comes with `PRAENORA_FETCH_DEPENDENCIES=ON` or from an installation of the developer's own.
 - `BUILD_SHARED_LIBS` is never read: the runtime is always `SHARED` and modules are always `MODULE`.
 
 ### Builder notes (Proposed)

@@ -30,9 +30,9 @@ with `find_package` in CONFIG mode:
 
 The third-party libraries link privately into the runtime, so neither the installed headers nor the
 installed CMake package mention them. The commands that install them on each platform are in
-[platforms.md](platforms.md); jsoncons, which Homebrew and conda-forge do not package and whose apt
-and dnf versions are not 1.10.0, comes with `PRAENORA_FETCH_DEPENDENCIES=ON` or from an
-installation of your own ([platforms.md](platforms.md#jsoncons)), and cpp-httplib is installed
+[platforms.md](platforms.md); jsoncons, which a package manager may not package or may ship at
+another version than the exact 1.10.0 the build requires, comes with
+`PRAENORA_FETCH_DEPENDENCIES=ON` or from an installation of your own ([platforms.md](platforms.md#jsoncons)), and cpp-httplib is installed
 header-only into a local prefix as [platforms.md](platforms.md#cpp-httplib) shows (a package whose
 header is compiled into a library is refused).
 
