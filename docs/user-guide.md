@@ -116,7 +116,7 @@ published on 2026-11-22.
 | `praenora modules check <manifest>` | The contract checks of a module ([module-developer-guide.md](module-developer-guide.md#contract-checks)), with the services its manifest declares served by their providers. `--vectors F` uses other test vectors. |
 | `praenora providers list` | Every service provider manifest on the provider search paths: the services each offers and whether the runtime can use it ([Finding service providers](#finding-service-providers)). |
 | `praenora graph <config>` or `--workflow <name>@<version>` | A workflow definition's schedule and connections: `--format text` (default), `json`, `dot` or `asyncapi`. |
-| `praenora run <config>` | Validates and runs a workflow. Options: `--ticks N`, `--seed S`, `--output-dir D`, `--overwrite`, `--trace`, `--trace-timings` ([Profiling a slow run](#profiling-a-slow-run)), `--status-file F`, `--isolation in-process\|process`; `--listen ADDR` serves the run through the control API while it runs ([Watching and running over HTTP](#watching-and-running-over-http)). Warnings that validation found (for example data rows before the run's start) go to standard error, and with `--json` into `result.diagnostics`; they do not stop the run. |
+| `praenora run <config>` | Validates and runs a workflow. Options: `--ticks N`, `--seed S`, `--output-dir D`, `--overwrite`, `--trace`, `--trace-timings` ([Profiling a slow run](#profiling-a-slow-run)), `--status-file F`, `--isolation in-process\|process`; `--listen ADDR` serves the run through the control API while it runs ([Watching and running over HTTP](#watching-and-running-over-http)). Warnings that validation found (for example data rows before the run's start) go to standard error when the run is opened, and with `--json` into `result.diagnostics`, or, when the run then fails or is stopped, into the `diagnostics` of the error document, beside its `error`; they do not stop the run. |
 | `praenora serve --listen ADDR --config-root D --output-root D` | A long-running server of the control API that opens runs on request ([Watching and running over HTTP](#watching-and-running-over-http)). |
 | `praenora status <file>` | Prints the status file a run keeps. |
 | `praenora status --server ADDR` | The runs of a server of the control API, or with `--run ID` one run's status. |
@@ -723,6 +723,8 @@ The command exits with 3. With `--json`, standard output holds
 diagnostics, each with its code, name, location (file, line, column, JSON pointer) and, when set,
 step, module and `details` (for example the service, the search paths and the providers a
 `SERVICE_UNAVAILABLE` considered). `run` and `graph` report an invalid configuration the same way.
+A run that was opened and then fails or is stopped has in that list the warnings that validation
+left when it opened the run (none for most runs), which it printed to standard error then.
 
 | Symptom | Likely cause and fix |
 |---|---|

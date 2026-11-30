@@ -196,7 +196,13 @@ Notes on the table:
   severity `error` fail a validation; warnings and notes do not.
 - **CLI.** Human-readable messages go to standard error. With `--json`, standard output holds
   exactly one document: `{"ok": true, "result": ...}` or
-  `{"ok": false, "error": <Error::to_json()>, "diagnostics": [...]}`.
+  `{"ok": false, "error": <Error::to_json()>, "diagnostics": [...]}`. The `diagnostics` of the
+  error document are those of the validation report that the error carries (a configuration
+  that did not validate: its errors, with its warnings and notes) and otherwise empty, but for
+  `praenora run`: a run that was opened and then failed or was stopped has there the warnings
+  and notes of the validation that opened it (`Workflow::diagnostics()`), which a run that
+  completes has in `result.diagnostics` (left out when there are none). People get them on
+  standard error once, when the run is opened.
 - **Run failures.** The error of a failed run is also in the run summary, the run record's
   `execution.error` and the status snapshot's `last_error`, each an error record with the error's
   code, message, `location` and `details` ([observability.md](observability.md#status-snapshot)),

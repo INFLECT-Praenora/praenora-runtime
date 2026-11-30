@@ -40,8 +40,9 @@ function(praenora_add_cli_test name)
     set(commands CMD SETUP_CMD AFTER_CMD)
     set(lists EXPECT_JSON_PATH EXPECT_JSON_VALUE EXPECT_FILE_JSON_PATH EXPECT_FILE_JSON_VALUE
         COPY_FILES)
-    set(values EXPECT_EXIT EXPECT_STDOUT_REGEX EXPECT_STDERR_REGEX EXPECT_STDOUT_FILE
-        EXPECT_JSON_LENGTH EXPECT_FILE CLEAN_DIR AFTER_EXPECT_EXIT INTERRUPT READY_FILE)
+    set(values EXPECT_EXIT EXPECT_STDOUT_REGEX EXPECT_STDERR_REGEX EXPECT_STDERR_NOT_REGEX
+        EXPECT_STDOUT_FILE EXPECT_JSON_LENGTH EXPECT_FILE CLEAN_DIR AFTER_EXPECT_EXIT INTERRUPT
+        READY_FILE)
     cmake_parse_arguments(PARSE_ARGV 1 arg "" "${values}" "${commands};${lists};ENVIRONMENT")
     if(arg_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR
@@ -404,6 +405,46 @@ praenora_add_cli_test(cli.run.rows_before_start
         execution.inputs.source.rows_before_start
     EXPECT_FILE_JSON_VALUE 4 2
     AFTER_CMD validate --document "${_praenora_early_rows_out}/run-record.json")
+# A run that fails or is stopped after it was opened keeps the warning: standard error has it
+# once, from when the run opened, before the error, and with --json the error document holds it
+# in "diagnostics", beside the error.
+set(_praenora_early_rows_twice
+    "warning\\[TARGET_DATA_INVALID\\].*warning\\[TARGET_DATA_INVALID\\]")
+set(_praenora_early_rows_failure "${_praenora_cli_configs}/early-rows-failure/workflow.yaml")
+praenora_add_cli_test(cli.run.rows_before_start_failed
+    CMD run "${_praenora_early_rows_failure}" ${_praenora_fixture_paths}
+    EXPECT_EXIT 1
+    EXPECT_STDOUT_REGEX "state +failed"
+    EXPECT_STDERR_REGEX "obs\\.csv:3: warning\\[TARGET_DATA_INVALID\\].*error\\[STEP_FAILED\\]"
+    EXPECT_STDERR_NOT_REGEX "${_praenora_early_rows_twice}")
+praenora_add_cli_test(cli.run.rows_before_start_failed_json
+    CMD run "${_praenora_early_rows_failure}" ${_praenora_fixture_paths} --json
+    EXPECT_EXIT 1
+    EXPECT_JSON_PATH diagnostics ok error.name diagnostics.0.severity diagnostics.0.name
+        diagnostics.0.location.line
+    EXPECT_JSON_VALUE * false STEP_FAILED warning TARGET_DATA_INVALID 3
+    EXPECT_JSON_LENGTH 1
+    EXPECT_STDERR_REGEX "obs\\.csv:3: warning\\[TARGET_DATA_INVALID\\].*error\\[STEP_FAILED\\]"
+    EXPECT_STDERR_NOT_REGEX "${_praenora_early_rows_twice}")
+if(NOT WIN32)
+    # SIGINT stops the run (as in cli.run.interrupted): the error RUN_STOPPED has the run's
+    # summary in its details, and the document the warning.
+    set(_praenora_early_rows_stopped_out "${_praenora_cli_out}/early-rows-interrupted")
+    praenora_add_cli_test(cli.run.rows_before_start_stopped_json
+        CLEAN_DIR "${_praenora_early_rows_stopped_out}"
+        CMD run "${_praenora_cli_configs}/early-rows-interrupted/workflow.yaml"
+            ${_praenora_fixture_paths} --json
+            --status-file "${_praenora_early_rows_stopped_out}/status.json"
+        INTERRUPT 1
+        READY_FILE "${_praenora_early_rows_stopped_out}/status.json"
+        EXPECT_EXIT 130
+        EXPECT_JSON_PATH diagnostics ok error.name error.details.state diagnostics.0.severity
+            diagnostics.0.name diagnostics.0.location.line
+        EXPECT_JSON_VALUE * false RUN_STOPPED stopped warning TARGET_DATA_INVALID 2
+        EXPECT_JSON_LENGTH 1
+        EXPECT_STDERR_REGEX "obs\\.csv:2: warning\\[TARGET_DATA_INVALID\\].*error\\[RUN_STOPPED\\]"
+        EXPECT_STDERR_NOT_REGEX "${_praenora_early_rows_twice}")
+endif()
 
 # Service providers. fx-service requires test.echo@0, which the fixture provider test-echo serves
 # (configuration service/workflow.yaml). providers/old-runtime.provider.json is the manifest of a

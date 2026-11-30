@@ -48,7 +48,9 @@ const std::string kUsage =
     "a second one ends the process at once; one that the tool started with ignored, as for a\n"
     "command run in the background by a shell, stays ignored). Prints the run fingerprint, the\n"
     "ticks completed and the output directory. Warnings that validation found (the configuration\n"
-    "is still valid, as for data rows before the run's start) go to standard error.\n"
+    "is still valid, as for data rows before the run's start) go to standard error when the run\n"
+    "is opened, and with --json into the document's diagnostics, whether the run completes\n"
+    "(result.diagnostics), fails or is stopped (diagnostics, beside the error).\n"
     "With --listen, the control API serves the run, as run 1, from before it starts until it is\n"
     "over: its status, metrics, run record and outputs, and POST /v0/runs/1/stop.\n"
     "Exit codes: 0 completed, 130 stopped, otherwise the failure's (for example 1 for a step that\n"
@@ -85,7 +87,7 @@ std::vector<Flag> flags() {
     return result;
 }
 
-// The run's summary lines, and the same as JSON.
+// The run's summary lines, and the same as JSON (also the details of a stopped run's error).
 std::string summary_text(const Workflow& workflow, const RunSummary& summary) {
     const std::string& dir = workflow.output_dir();
     return "fingerprint       " + summary.fingerprint + "\n" + "ticks             " +
@@ -98,7 +100,14 @@ json summary_json(const Workflow& workflow, const RunSummary& summary) {
     const std::string& dir = workflow.output_dir();
     json result = frontend::run_summary_json(summary);
     result["output_dir"] = dir.empty() ? json(nullptr) : json(dir);
-    // The warnings and notes of the validation that opened the run, as validate gives them.
+    return result;
+}
+
+// The result of a completed run: its summary and, when there are any, the warnings and notes of
+// the validation that opened it, as validate gives them. (A run that fails or is stopped has
+// them in its error document's "diagnostics", Output::run_failure().)
+json result_json(const Workflow& workflow, const RunSummary& summary) {
+    json result = summary_json(workflow, summary);
     if (!workflow.diagnostics().diagnostics.empty()) {
         result["diagnostics"] = frontend::workflow_diagnostics_json(workflow).at("diagnostics");
     }
@@ -183,7 +192,7 @@ int command_run(const std::vector<std::string>& args) {
             RunSummary summary;
             try {
                 summary = workflow->run();
-            } catch (const Error&) {
+            } catch (const Error& error) {
                 if (serving) {
                     serving->stop();
                 }
@@ -194,7 +203,8 @@ int command_run(const std::vector<std::string>& args) {
                     failed_run.ticks_completed = workflow->status().ticks_completed;
                     std::cout << summary_text(*workflow, failed_run);
                 }
-                throw;
+                // The error document keeps the warnings of the validation that opened the run.
+                return output.run_failure(error, exit_code_of(error), workflow->diagnostics());
             }
             if (serving) {
                 serving->stop();
@@ -207,10 +217,9 @@ int command_run(const std::vector<std::string>& args) {
                                     "the run was stopped after " +
                                         std::to_string(summary.ticks_completed) + " tick(s)",
                                     {}, dump(summary_json(*workflow, summary)));
-                return output.failure(stopped, kExitStopped);
+                return output.run_failure(stopped, kExitStopped, workflow->diagnostics());
             }
-            return output.result(summary_json(*workflow, summary),
-                                 summary_text(*workflow, summary));
+            return output.result(result_json(*workflow, summary), summary_text(*workflow, summary));
         });
 }
 
