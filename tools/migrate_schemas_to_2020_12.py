@@ -21,7 +21,8 @@ of ``const``, ``enum``, ``default`` and ``examples``. It applies these rules:
   ``#/properties/p/definitions/a`` become ``#/$defs/a`` and ``#/properties/p/$defs/a``; a pointer
   into tuple ``items``, ``additionalItems`` or ``dependencies`` follows the renamed keyword too.
 - ``items`` that is an array becomes ``prefixItems``, and ``additionalItems`` becomes ``items``
-  (``additionalItems`` beside an ``items`` that is not an array did nothing and is dropped).
+  (``additionalItems`` beside an ``items`` that is not an array did nothing and is dropped; a
+  ``$ref`` that points into such an ``additionalItems`` would be left dangling and stops the script).
 - ``dependencies`` is split: array values go to ``dependentRequired``, schema values to
   ``dependentSchemas``; a schema that already has one of those two keywords stops the script.
 - ``$id`` loses an empty fragment (``...#``), which 2020-12 does not allow.
@@ -31,6 +32,10 @@ therefore only accepted when all of them are ``title``, ``description``, ``$comm
 (the annotations that the runtime's AsyncAPI export and its check for ignored siblings also let
 through); anything else stops the script with exit status 2 and the migration of that file is not
 written, because the meaning would change. So does a ``$ref`` that cannot be resolved.
+
+A local ``$ref`` (``#/...``) is followed from the root of the file. Below a subschema that has an
+``$id`` of its own that is wrong, because the reference resolves against that ``$id``: the script
+does not model embedded resources, so a local ``$ref`` in or below such a subschema stops it too.
 
 Keys keep their position, files keep their formatting (two-space indent, UTF-8, ``\n`` line ends,
 a final newline), and a file that is already 2020-12 is left as it is, so the script can be run
@@ -105,7 +110,10 @@ def rewrite_pointer(root, pointer, where):
             elif segment == "items" and isinstance(value, list):
                 out.append("prefixItems")
                 context = "array"
-            elif segment == "additionalItems" and isinstance(node.get("items"), list):
+            elif segment == "additionalItems":
+                if not isinstance(node.get("items"), list):
+                    raise Unsafe(f"{where}: the reference points into an additionalItems that is dropped "
+                                 "(draft-07 ignores it beside an items that is not an array)")
                 out.append("items")
                 context = "schema"
             elif segment in MAP_KEYWORDS and isinstance(value, dict):
@@ -164,10 +172,17 @@ def fix_ref(ref, root, where):
     return "#" + rewrite_pointer(root, ref[1:], where)
 
 
-def migrate_schema(node, where, stats, root):
-    """Rewrites one schema (a mapping or a boolean) and returns the new one."""
+def migrate_schema(node, where, stats, root, under_id=False):
+    """Rewrites one schema (a mapping or a boolean) and returns the new one.
+
+    `under_id` says that a subschema between the root and `node` has an `$id` of its own.
+    """
     if not isinstance(node, dict):
         return node
+    under_id = under_id or (node is not root and isinstance(node.get("$id"), str))
+
+    def migrate(sub, sub_where):
+        return migrate_schema(sub, sub_where, stats, root, under_id)
 
     if "$ref" in node:
         extra = set(node) - {"$ref"} - ANNOTATIONS
@@ -185,6 +200,9 @@ def migrate_schema(node, where, stats, root):
             stats["$id"] += 1
             out[key] = value[:-1]
         elif key == "$ref" and isinstance(value, str):
+            if under_id and value.startswith("#"):
+                raise Unsafe(f"{here}: a local reference below a nested $id resolves against that $id, "
+                             "not against the root of the file; the script cannot follow it")
             new = fix_ref(value, root, here)
             stats["$ref"] += new != value
             out[key] = new
@@ -192,16 +210,16 @@ def migrate_schema(node, where, stats, root):
             if "$defs" in node:
                 raise Unsafe(f"{where}: both definitions and $defs")
             stats["definitions"] += 1
-            out["$defs"] = {name: migrate_schema(sub, f"{here}/{name}", stats, root) for name, sub in value.items()}
+            out["$defs"] = {name: migrate(sub, f"{here}/{name}") for name, sub in value.items()}
         elif key == "items" and isinstance(value, list):
             if "prefixItems" in node:
                 raise Unsafe(f"{where}: both tuple items and prefixItems")
             stats["items"] += 1
-            out["prefixItems"] = [migrate_schema(sub, f"{here}/{i}", stats, root) for i, sub in enumerate(value)]
+            out["prefixItems"] = [migrate(sub, f"{here}/{i}") for i, sub in enumerate(value)]
         elif key == "additionalItems":
             if isinstance(node.get("items"), list):
                 stats["additionalItems"] += 1
-                out["items"] = migrate_schema(value, here, stats, root)
+                out["items"] = migrate(value, here)
             else:
                 stats["additionalItems dropped"] += 1  # ignored by draft-07 without a tuple
         elif key == "dependencies" and isinstance(value, dict):
@@ -216,15 +234,15 @@ def migrate_schema(node, where, stats, root):
                 if new_key == "dependentRequired":
                     out[new_key] = part
                 else:
-                    out[new_key] = {k: migrate_schema(v, f"{here}/{k}", stats, root) for k, v in part.items()}
+                    out[new_key] = {k: migrate(v, f"{here}/{k}") for k, v in part.items()}
         elif key == "items":
-            out[key] = migrate_schema(value, here, stats, root)
+            out[key] = migrate(value, here)
         elif key in SCHEMA_KEYWORDS:
-            out[key] = migrate_schema(value, here, stats, root)
+            out[key] = migrate(value, here)
         elif key in MAP_KEYWORDS and isinstance(value, dict):
-            out[key] = {name: migrate_schema(sub, f"{here}/{name}", stats, root) for name, sub in value.items()}
+            out[key] = {name: migrate(sub, f"{here}/{name}") for name, sub in value.items()}
         elif key in ARRAY_KEYWORDS and isinstance(value, list):
-            out[key] = [migrate_schema(sub, f"{here}/{i}", stats, root) for i, sub in enumerate(value)]
+            out[key] = [migrate(sub, f"{here}/{i}") for i, sub in enumerate(value)]
         else:
             out[key] = value
     return out

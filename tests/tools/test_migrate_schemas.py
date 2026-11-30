@@ -191,6 +191,69 @@ class UnsafeTest(unittest.TestCase):
         self.refused({"$schema": D07, "properties": {"p": {"$ref": "#/definitions/missing"}}},
                      "does not resolve")
 
+    def test_a_ref_into_a_dropped_additional_items_is_refused(self):
+        # additionalItems beside an items that is not an array (or beside none) is dropped, so a
+        # reference into it would be left dangling.
+        for items in ({"items": {"type": "string"}}, {}):
+            for pointer in ("#/additionalItems", "#/additionalItems/properties/x",
+                            "#/properties/q/additionalItems"):
+                with self.subTest(items=items, pointer=pointer):
+                    array = {**items, "additionalItems": {"properties": {"x": {"type": "number"}}}}
+                    self.refused({"$schema": D07, **array,
+                                  "properties": {"p": {"$ref": pointer}, "q": array}},
+                                 "additionalItems that is dropped")
+
+    def test_a_ref_into_the_additional_items_of_a_tuple_follows_it(self):
+        path = self.dir / "x.0.1.schema.json"
+        path.write_bytes(dump({"$schema": D07, "items": [{"type": "string"}],
+                               "additionalItems": {"properties": {"x": {"type": "number"}}},
+                               "properties": {"p": {"$ref": "#/additionalItems/properties/x"},
+                                              "q": {"$ref": "#/items/0"}}}).encode("utf-8"))
+        result = run_script(str(path))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
+                         {"$schema": D2020, "prefixItems": [{"type": "string"}],
+                          "items": {"properties": {"x": {"type": "number"}}},
+                          "properties": {"p": {"$ref": "#/items/properties/x"},
+                                         "q": {"$ref": "#/prefixItems/0"}}})
+
+    def test_a_local_ref_below_a_nested_id_is_refused(self):
+        # The reference resolves against the nested $id (here to the string), not against the root
+        # of the file (the number), which is where the script would follow it.
+        inner = {"definitions": {"n": {"type": "string"}}}
+        for where in ({"properties": {"q": {"$ref": "#/definitions/n"}}},
+                      {"items": {"anyOf": [{"$ref": "#/definitions/n"}]}},
+                      {"allOf": [{"$ref": "#"}]}):
+            with self.subTest(where):
+                self.refused({"$schema": D07, "$id": "https://example.org/root.json",
+                              "definitions": {"n": {"type": "number"}},
+                              "properties": {"p": {"$id": "https://example.org/p.json", **inner,
+                                                   **where}}},
+                             "below a nested $id")
+
+    def test_a_nested_id_without_local_refs_and_a_root_id_are_migrated(self):
+        path = self.dir / "x.0.1.schema.json"
+        path.write_bytes(dump({
+            "$schema": D07, "$id": "https://example.org/root.json#",
+            "definitions": {"n": {"type": "number"}},
+            "properties": {"p": {"$id": "https://example.org/p.json",
+                                 "definitions": {"m": {"type": "string"}},
+                                 "properties": {"q": {"$ref": "https://example.org/root.json"},
+                                                "r": {"$ref": "other.json#/definitions/x"}}},
+                           "s": {"$ref": "#/definitions/n"},
+                           "t": {"$ref": "#/properties/p/definitions/m"}}}).encode("utf-8"))
+        result = run_script(str(path))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {
+            "$schema": D2020, "$id": "https://example.org/root.json",
+            "$defs": {"n": {"type": "number"}},
+            "properties": {"p": {"$id": "https://example.org/p.json",
+                                 "$defs": {"m": {"type": "string"}},
+                                 "properties": {"q": {"$ref": "https://example.org/root.json"},
+                                                "r": {"$ref": "other.json#/definitions/x"}}},
+                           "s": {"$ref": "#/$defs/n"},
+                           "t": {"$ref": "#/properties/p/$defs/m"}}})
+
     def test_dependencies_beside_a_dependent_keyword_are_refused(self):
         for existing in ("dependentRequired", "dependentSchemas"):
             with self.subTest(existing):
