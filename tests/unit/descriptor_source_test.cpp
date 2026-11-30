@@ -463,8 +463,44 @@ TEST(DescriptorSource, ARowOfAVariableOfAnotherRoleBeforeTheStartIsNotCountedTwi
     EXPECT_EQ(source->counts()->rows_before_start, 1u);
     EXPECT_EQ(source->counts()->rows_not_delivered_by_role, 1u);
     EXPECT_EQ(source->notes().size(), 2u); // the roles, and the early row of x
-    (void)warning_with(*source, "1 of 3 rows have a time before run.time.start");
+    // Two rows are left to deliver, and one of them is early: both numbers count those rows.
+    (void)warning_with(*source,
+                       "1 of the 2 rows of response variables have a time before run.time.start");
     (void)warning_with(*source, "1 of 3 rows belong to variables whose role is not response");
+}
+
+TEST(DescriptorSource, TheEarlyRowsAreCountedAmongAllRows_WhenNoRoleRemovesAny) {
+    Case c("series_id,variable_id,time,value\n"
+           "S1,x,-1.0,1\n"
+           "S1,x,0.5,2\n"
+           "S1,x,1.0,3\n");
+    const auto source = c.source(days(0.0));
+    EXPECT_EQ(source->counts()->rows_total, 3u);
+    EXPECT_EQ(source->counts()->rows_before_start, 1u);
+    EXPECT_EQ(source->counts()->rows_not_delivered_by_role, 0u);
+    ASSERT_EQ(source->notes().size(), 1u);
+    EXPECT_TRUE(
+        contains(source->notes().front().message, "1 of 3 rows have a time before run.time.start"))
+        << source->notes().front().message;
+}
+
+TEST(DescriptorSource, EveryRowLeftByTheRolesMayBeEarly) {
+    Case c("series_id,variable_id,time,value\n"
+           "S1,x,-2.0,1\n"
+           "S1,age,5.0,60\n"
+           "S1,age,6.0,61\n"
+           "S1,x,-1.0,2\n");
+    c.descriptor()["variables"].push_back(variable("age", "covariate"));
+    const auto source = c.source(days(0.0));
+    EXPECT_EQ(source->counts()->rows_total, 4u);
+    EXPECT_EQ(source->counts()->rows_before_start, 2u);
+    EXPECT_EQ(source->counts()->rows_not_delivered_by_role, 2u);
+    const auto* note = warning_with(*source, "have a time before run.time.start");
+    ASSERT_NE(note, nullptr);
+    EXPECT_TRUE(contains(note->message, "input 'observations': 2 of the 2 rows of response "
+                                        "variables have a time before run.time.start (0.0 d)"))
+        << note->message;
+    EXPECT_EQ(note->location.line, 2);
 }
 
 TEST(DescriptorSource, ManyRowsOfOtherRolesGiveOneWarning) {

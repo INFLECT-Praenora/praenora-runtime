@@ -616,6 +616,9 @@ private:
     // (batch() delivers from the first window's start on), and notes the latter as one warning
     // that gives their number and the first of them in the file. `rows_total` counts the rows of
     // the file, among them the `not_delivered` ones that a descriptor's roles removed from rows_.
+    // The warning counts among the rows that are left, the only ones a window could hold: when
+    // the roles removed some, it says so ("of the K rows of response variables"), since K is then
+    // not the number of rows of the file.
     void count_rows(const std::string& input, const std::string& origin, double start,
                     std::size_t rows_total, std::optional<std::uint64_t> not_delivered) {
         SourceCounts counts;
@@ -639,9 +642,11 @@ private:
         note.code = ErrorCode::TARGET_DATA_INVALID;
         note.location.file = origin;
         note.location.line = first->line;
+        const bool some_removed = not_delivered.value_or(0) != 0;
         note.message = "input '" + input + "': " + std::to_string(counts.rows_before_start) +
-                       " of " + std::to_string(counts.rows_total) +
-                       " rows have a time before run.time.start (" + json(start).dump() + " " +
+                       (some_removed ? " of the " : " of ") + std::to_string(rows_.size()) +
+                       (some_removed ? " rows of response variables" : " rows") +
+                       " have a time before run.time.start (" + json(start).dump() + " " +
                        time_unit_ + ") and are never delivered; the first is at CSV line " +
                        std::to_string(first->line) + " (time " + json(first->time).dump() + ")";
         notes_.push_back(std::move(note));

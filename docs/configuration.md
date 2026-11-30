@@ -221,7 +221,9 @@ inputs:
   delivered; a covariate reaches a module through a `json-document` input. The `x-` keys of the
   descriptor (outcome lists, for example) are not read.
 - **Warnings** are `TARGET_DATA_INVALID` with severity warning, one per kind with the count and the
-  first case; the configuration stays valid. The run record's `execution.inputs.<input>` holds
+  first case; the configuration stays valid. The warning about rows before `run.time.start` counts
+  among the rows left once the roles have removed theirs ("1 of the 2 rows of response variables
+  have a time before run.time.start"). The run record's `execution.inputs.<input>` holds
   `rows_total`, `rows_before_start` (of the rows delivered by role), `rows_not_delivered_by_role`
   and `descriptor_id`.
 - **Fingerprint.** The descriptor adds `descriptor: {digest, schema_version}` to the input's entry.
