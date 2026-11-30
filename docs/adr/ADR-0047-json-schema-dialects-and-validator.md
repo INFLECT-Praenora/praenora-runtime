@@ -41,14 +41,17 @@ the runtime today.
   reads draft-07 JSON Schema, and the export inlines a message type's schema into the document. A
   message type whose schema declares 2020-12 is refused (`SCHEMA_VIOLATION` at `/schema`) when it
   uses `prefixItems`, `unevaluatedItems`, `unevaluatedProperties`, `dependentRequired`,
-  `dependentSchemas`, `$dynamicRef`, `$dynamicAnchor`, `$anchor`, `minContains` or `maxContains`; an
-  `$id` other than the root's; nesting deeper than 256 levels (reported, not skipped); or a keyword
-  other than `title`, `description`, `$comment` or `examples` beside a `$ref` (the export drops the
-  others, whether the `$ref` is a string or not). Entries of the root `$defs` that no reference
-  reaches are not looked at, because the export inlines references and erases `$defs`, so they
-  never appear in a document; a referenced entry is checked, however it is reached. A test holds
-  the envelope, which the export embeds likewise, to the same rule. The export erases `$defs` as
-  well as `definitions`; its output did not change.
+  `dependentSchemas`, `$dynamicRef`, `$dynamicAnchor`, `$anchor`, `minContains` or `maxContains`,
+  which draft-07 lacks; `dependencies`, `additionalItems` or an `items` that is an array, which
+  2020-12 lacks, so the runtime ignores them while a reader of the exported document applies them
+  (with `"dependencies": {"a": ["b"]}` the runtime accepts `{"a": 1}` and the exported payload
+  refuses it); an `$id` other than the root's; nesting deeper than 256 levels (reported, not
+  skipped); or a keyword other than `title`, `description`, `$comment` or `examples` beside a
+  `$ref` (the export drops the others, whether the `$ref` is a string or not). Entries of the root
+  `$defs` that no reference reaches are not looked at, because the export inlines references and
+  erases `$defs`, so they never appear in a document; a referenced entry is checked, however it is
+  reached. A test holds the envelope, which the export embeds likewise, to the same rule. The
+  export erases `$defs` as well as `definitions`; its output did not change.
 - **The validator is jsoncons** (the `jsonschema` extension; Boost Software License 1.0; header-only;
   C++11), required exactly, `find_package(jsoncons 1.10.0 EXACT CONFIG)` and the pin (the reporter's signature changed in 1.7, and the adapter reads three message texts, which a test pins), commit
   `9e57e421285422d7aeeb5aa7dc839f6a19121ee6`. It is found with `find_package(jsoncons CONFIG)` and,

@@ -233,7 +233,9 @@ schema of its kind:
   or the catalog does not load (`SCHEMA_VIOLATION`). A 2020-12 schema MUST also stay within what the
   AsyncAPI export expresses (AsyncAPI 3.0.0 reads draft-07): no `prefixItems`, `unevaluatedItems`,
   `unevaluatedProperties`, `dependentRequired`, `dependentSchemas`, `$dynamicRef`, `$dynamicAnchor`,
-  `$anchor`, `minContains` or `maxContains`, no `$id` but the root's, no nesting deeper than 256
+  `$anchor`, `minContains` or `maxContains` (draft-07 lacks them), no `dependencies`,
+  `additionalItems` or `items` that is an array (2020-12 lacks them, so the runtime would ignore
+  what a reader of the export applies), no `$id` but the root's, no nesting deeper than 256
   levels, and no keyword but `title`, `description`, `$comment` or `examples` beside a `$ref`
   (entries of the root `$defs` that no reference reaches are not looked at); otherwise the catalog
   does not load (`SCHEMA_VIOLATION`, at `/schema`).

@@ -1503,14 +1503,29 @@ void find_beyond_asyncapi(const nlohmann::json& node, const std::string& pointer
                         " levels)");
         return;
     }
-    static const char* const kUnsupported[] = {
+    // The keywords that 2020-12 has and draft-07 lacks: the runtime applies them, a reader of the
+    // exported document does not.
+    static const char* const kOnly202012[] = {
         "prefixItems",      "unevaluatedItems", "unevaluatedProperties", "dependentRequired",
         "dependentSchemas", "$dynamicRef",      "$dynamicAnchor",        "$anchor",
         "minContains",      "maxContains"};
-    for (const char* keyword : kUnsupported) {
+    for (const char* keyword : kOnly202012) {
         if (node.contains(keyword)) {
             found.push_back(where + " (" + keyword + ")");
         }
+    }
+    // The other way round, the keywords that draft-07 has and 2020-12 lacks: the runtime ignores
+    // them, a reader of the exported document applies them. An `items` that is an array is
+    // draft-07's tuple, which 2020-12 spells prefixItems.
+    static const char* const kOnlyDraft07[] = {"dependencies", "additionalItems"};
+    for (const char* keyword : kOnlyDraft07) {
+        if (node.contains(keyword)) {
+            found.push_back(where + " (" + keyword + ", a draft-07 keyword)");
+        }
+    }
+    const auto items = node.find("items");
+    if (items != node.end() && items->is_array()) {
+        found.push_back(where + " (items as an array, the draft-07 tuple)");
     }
     // The export inlines a schema into a document that has other schemas: an identifier other
     // than the root's would change what its references resolve against.

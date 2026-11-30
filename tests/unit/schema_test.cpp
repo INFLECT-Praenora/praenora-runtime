@@ -313,8 +313,9 @@ TEST(Schema, KeywordsBesideReferenceFollowTheDialect) {
                     .empty());
 }
 
-// What the AsyncAPI export cannot express, in a 2020-12 schema: the keywords draft-07 lacks, found
-// at any depth, and keywords beside a $ref (the export drops them). Draft-07 schemas have none.
+// What the AsyncAPI export cannot express, in a 2020-12 schema: the keywords draft-07 lacks and
+// those only draft-07 has, found at any depth, and keywords beside a $ref (the export drops them).
+// Draft-07 schemas have none.
 TEST(Schema, KeywordsBeyondTheAsyncApiSubset) {
     const std::string head = R"({"$schema": "https://json-schema.org/draft/2020-12/schema",)";
     const auto beyond = [&](const std::string& body) {
@@ -336,6 +337,36 @@ TEST(Schema, KeywordsBeyondTheAsyncApiSubset) {
         ASSERT_EQ(found.size(), 1u);
         EXPECT_NE(found[0].find("/properties/deep/items ("), std::string::npos) << found[0];
     }
+    // The keywords draft-07 has and 2020-12 lacks: the runtime ignores them (the instance below is
+    // valid), and a reader of the exported document, which is draft-07, would apply them.
+    const auto valid = [&](const std::string& body, const char* instance) {
+        return CompiledSchema(json::parse(head + body), "s")
+            .validate(json::parse(instance))
+            .empty();
+    };
+    EXPECT_TRUE(valid(R"("dependencies": {"a": ["b"]}})", R"({"a": 1})"));
+    EXPECT_TRUE(valid(R"("additionalItems": false})", R"([1])"));
+    for (const char* keyword :
+         {R"("dependencies": {"a": ["b"]})", R"("dependencies": {"a": {"required": ["b"]}})",
+          R"("additionalItems": false)", R"("additionalItems": {"type": "string"})",
+          R"("items": [{"type": "string"}])"}) {
+        SCOPED_TRACE(keyword);
+        const auto found =
+            beyond(std::string(R"("properties": {"deep": {"items": {)") + keyword + "}}}}");
+        ASSERT_EQ(found.size(), 1u);
+        EXPECT_NE(found[0].find("/properties/deep/items ("), std::string::npos) << found[0];
+        EXPECT_NE(found[0].find("draft-07"), std::string::npos) << found[0];
+    }
+    EXPECT_EQ(beyond(R"("dependencies": {"a": ["b"]}})"),
+              std::vector<std::string>{"(root) (dependencies, a draft-07 keyword)"});
+    EXPECT_EQ(beyond(R"("additionalItems": false})"),
+              std::vector<std::string>{"(root) (additionalItems, a draft-07 keyword)"});
+    EXPECT_EQ(beyond(R"("items": [true]})"),
+              std::vector<std::string>{"(root) (items as an array, the draft-07 tuple)"});
+    // What stands inside them is looked at too.
+    EXPECT_EQ(beyond(R"("dependencies": {"a": {"minContains": 1}}})"),
+              (std::vector<std::string>{"(root) (dependencies, a draft-07 keyword)",
+                                        "/dependencies/a (minContains)"}));
     const auto beside = beyond(R"("properties": {"p": {"$ref": "#/$defs/n", "maximum": 1}},
                                  "$defs": {"n": {"type": "number"}}})");
     ASSERT_EQ(beside.size(), 1u);
