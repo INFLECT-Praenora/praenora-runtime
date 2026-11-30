@@ -300,6 +300,7 @@ ctest --preset dev -L perf -V                  # the performance probe's JSON re
 ctest --preset dev -L isolation                # process isolation: module hosts, white-box
 ctest --preset dev -L docs -V                  # the documentation checked against the tree
 ctest --preset dev -L ci                       # the CI tooling: fetch script, workflow checks
+ctest --preset dev -L tools -V                 # the developer scripts: the schema migration
 ctest --preset dev -L 'server|python'          # listener tests: they skip where none is allowed
 PRAENORA_TESTS_REQUIRE_LISTENERS=1 ctest --preset dev -L 'server|python'  # outside any sandbox
 ./build/dev/bin/praenora providers list --provider-path build/dev/test-providers/test-simulation
@@ -384,7 +385,7 @@ there instead of skipping it. The build jobs of `.github/workflows/build.yml` ru
 verified each on its runner, with yaml-cpp, spdlog, GoogleTest and cpp-httplib downloaded, the
 control API and the OTLP export included (run 45165537866). Labels: `unit`,
 `protocol`, `contract`, `negative`, `lifecycle`, `isolation`, `integration`, `cli`, `python`,
-`server`, `install`, `perf`, `docs`, `ci`. Every test runs with `OTEL_SDK_DISABLED=true` (the test
+`server`, `install`, `perf`, `docs`, `ci`, `tools`. Every test runs with `OTEL_SDK_DISABLED=true` (the test
 presets, `praenora_add_gtest()`, the CLI, install and perf tests and `python.unittest` set it), so
 none exports telemetry to a collector that the caller's environment names; the tests of the OTLP
 export set the variables they read themselves. The
@@ -517,7 +518,14 @@ keys are the platforms of `PRAENORA_RUNTIME_DEPS_PLATFORMS` and of
 `ci-<key>` in `CMakePresets.json`; each key's runner is the label of its operating system
 (`ubuntu-24.04`, `macos-26`, `windows-2022`) and each `runs-on` one of these or the matrix's
 runner, never a `-latest` label; and each `uses:` names a commit of 40 hexadecimal digits followed
-by `# v<version>`.
+by `# v<version>`. The `tools` label holds `tools.unittest`, the `unittest` suite of `tests/tools`
+(standard library only) for the developer scripts in `tools/`: it runs
+`tools/migrate_schemas_to_2020_12.py --check`, which fails when a committed runtime-owned schema
+(`spec/schemas`, the data schemas in `spec/catalog/messages`) is not what the script writes, so a
+draft-07 spelling or a hand edit there fails, and it checks each rewrite rule and each refusal of
+the script on small schemas. It is registered only when the configure step finds a Python 3.10
+interpreter (`Python3_EXECUTABLE` names one), and says so when it does not
+([docs/testing.md](docs/testing.md#labels)).
 The Python environment's tests ([docs/testing.md](docs/testing.md#the-python-environment)): every
 tree has those that need no Python, `PythonAbi.*` and `PythonModuleAdapter.*` (in
 `praenora_unit_tests`), `python.digest_cmake`, `python.module_template_check` and
