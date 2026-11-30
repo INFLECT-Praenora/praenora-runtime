@@ -185,7 +185,9 @@ columns directly.
 
 An `observation-csv` input may name an `ode-uq-spec` target descriptor with `descriptor`
 ([ADR-0048](adr/ADR-0048-target-descriptor-intake.md)). It is optional: an input without one is read
-as described above and its fingerprint does not change. The descriptor (JSON, whatever the file is called: YAML is `UNSUPPORTED`; schema version
+as described above and its fingerprint does not change. The descriptor (JSON, whatever the file is called: YAML or other text that is not JSON is
+`UNSUPPORTED`, and JSON with an error, such as a trailing comma, a duplicate key, nesting deeper
+than 128 or a file beyond 16 MiB, is `PARSE_ERROR`; schema version
 `0.0.0`, validated against `target.schema.json` as `ode-uq-spec` publishes it) gives the CSV's
 dialect, the mapping of its columns, and its variables:
 

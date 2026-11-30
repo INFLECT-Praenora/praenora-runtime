@@ -118,8 +118,9 @@ public:
 // - INPUT_BINDING_INVALID for a remote data.href without binding.path, a binding.path and a
 //   data.href that name two files, and a descriptor time_unit other than the run's;
 // - SCHEMA_VIOLATION, FORMAT_VERSION_UNSUPPORTED, PARSE_ERROR and UNSUPPORTED for a descriptor
-//   that breaks its schema, has another schema_version, is not JSON, or asks for what the
-//   runtime does not do (load_target_descriptor());
+//   that breaks its schema, has another schema_version, is JSON with an error (its syntax, a
+//   duplicate key, its nesting or its size), or is no JSON at all (YAML, for example) or asks
+//   for what the runtime does not do (load_target_descriptor());
 // - INPUT_BINDING_INVALID for an unknown source kind, two columns read from one header, an
 //   observation batch that `port_type` does not accept, and a json-document that violates
 //   `port_type` (located at the problem in the document).

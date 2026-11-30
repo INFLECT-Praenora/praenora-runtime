@@ -58,7 +58,8 @@ TEST(TargetDescriptor, AJsonDescriptorWithByteOrderMarkAndCrlfLoads) {
 }
 
 // ode-uq-spec descriptors are JSON, and the content decides: YAML is refused whatever the file is
-// called (a .json name does not make it JSON), JSON is read whatever its name.
+// called (a .json name does not make it JSON), JSON is read whatever its name. A text that is not
+// JSON at all is UNSUPPORTED; JSON with an error is PARSE_ERROR (below).
 TEST(TargetDescriptor, YamlIsRefusedWhateverTheFileIsCalled) {
     const std::string yaml = "schema_version: \"0.0.0\"\nid: d1\nname: Test\n";
     for (const char* name : {"d.json", "d.yaml", "d.yml", "d.txt", "d"}) {
@@ -71,8 +72,154 @@ TEST(TargetDescriptor, YamlIsRefusedWhateverTheFileIsCalled) {
         } catch (const Error& e) {
             EXPECT_EQ(e.code(), ErrorCode::UNSUPPORTED) << e.what();
             EXPECT_TRUE(contains(e.what(), "must be JSON")) << e.what();
+            EXPECT_TRUE(contains(e.what(), "YAML is not read")) << e.what();
             EXPECT_EQ(e.location().file, path_to_utf8(dir.path() / name));
         }
+    }
+}
+
+namespace {
+
+// The error of loading a descriptor file that holds `text`, called `name`.
+Error load_error_of(const std::string& text, const char* name = "d.json") {
+    ScratchDir dir;
+    write_text_file(dir.path() / name, text);
+    try {
+        (void)load_target_descriptor(dir.path() / name);
+    } catch (const Error& e) {
+        EXPECT_EQ(e.location().file, path_to_utf8(dir.path() / name)) << e.what();
+        return e;
+    }
+    ADD_FAILURE() << "no error for the descriptor text: " << text.substr(0, 80);
+    return Error(ErrorCode::OK, "no error");
+}
+
+} // namespace
+
+// A text that does not begin as a JSON object or array and is not JSON: another format, which the
+// runtime does not read as a descriptor.
+TEST(TargetDescriptor, TextThatIsNotJsonAtAllIsUnsupported) {
+    for (const char* text : {
+             "id: d1\n",                        // YAML, a block mapping
+             "name: Test\n",                    // begins like the JSON literal null
+             "time_unit: d\n",                  // begins like the JSON literal true
+             "- id: x\n- id: y\n",              // YAML, a sequence (begins like a number)
+             "---\nid: d1\n",                   // YAML, a document start
+             "# a comment\n{\"id\": \"d1\"}\n", // JSON does not have comments
+             "\"id\": d1\n",                    // YAML with a quoted key
+             "\xEF\xBB\xBF  \n id: d1\n",       // a byte order mark and white space first
+             "<target id=\"d1\"/>\n",           // XML
+         }) {
+        SCOPED_TRACE(text);
+        const Error e = load_error_of(text);
+        EXPECT_EQ(e.code(), ErrorCode::UNSUPPORTED) << e.what();
+        EXPECT_TRUE(contains(e.what(), "the target descriptor must be JSON")) << e.what();
+        EXPECT_TRUE(contains(e.what(), "YAML is not read")) << e.what();
+    }
+}
+
+// A text that opens a JSON object or array is JSON: what is wrong with it is a parse error, as in
+// any other document, whatever the file is called.
+TEST(TargetDescriptor, AJsonSyntaxErrorIsAParseError) {
+    std::string trailing_comma = base_descriptor().dump(2);
+    trailing_comma.insert(trailing_comma.rfind('}'), ",");
+    const std::string truncated = base_descriptor().dump(2).substr(0, 60);
+    for (const std::string& text : {
+             trailing_comma,
+             truncated,
+             std::string("{ \"id\": "),
+             std::string("{ id: d1 }"),                  // YAML flow style: it opens an object
+             std::string("{ \"id\": \"d1\" } trailing"), // text after the document
+             std::string("{ \"id\": NaN }"),
+             std::string("[ { \"id\": \"d1\" }, ]"),
+             std::string("\xEF\xBB\xBF \r\n\t{ \"id\": \"d1\", }"),
+         }) {
+        for (const char* name : {"d.json", "d.yaml", "d"}) {
+            SCOPED_TRACE(text);
+            SCOPED_TRACE(name);
+            const Error e = load_error_of(text, name);
+            EXPECT_EQ(e.code(), ErrorCode::PARSE_ERROR) << e.what();
+            EXPECT_TRUE(contains(e.what(), "the target descriptor '")) << e.what();
+            EXPECT_TRUE(contains(e.what(), "invalid JSON")) << e.what();
+            EXPECT_FALSE(contains(e.what(), "must be JSON")) << e.what();
+            EXPECT_GT(e.location().line, 0) << e.what();
+        }
+    }
+}
+
+TEST(TargetDescriptor, ATrailingCommaIsLocatedWhereItIs) {
+    const Error e = load_error_of("{\n  \"schema_version\": \"0.0.0\",\n  \"id\": \"d1\",\n}\n");
+    EXPECT_EQ(e.code(), ErrorCode::PARSE_ERROR) << e.what();
+    EXPECT_EQ(e.location().line, 4);
+    EXPECT_EQ(e.location().column, 1);
+}
+
+TEST(TargetDescriptor, ADuplicateKeyIsAParseError) {
+    std::string text = base_descriptor().dump(2);
+    // A second "id" as the last member, on a line of its own.
+    text.insert(text.rfind('}'), ",\n  \"id\": \"d2\"\n");
+    const Error e = load_error_of(text);
+    EXPECT_EQ(e.code(), ErrorCode::PARSE_ERROR) << e.what();
+    EXPECT_TRUE(contains(e.what(), "the target descriptor '")) << e.what();
+    EXPECT_TRUE(contains(e.what(), "duplicate key")) << e.what();
+    EXPECT_TRUE(contains(e.what(), "id")) << e.what();
+    EXPECT_GT(e.location().line, 1);
+}
+
+TEST(TargetDescriptor, NestingDeeperThan128LevelsIsAParseError) {
+    const auto nested = [](int depth) {
+        json descriptor = base_descriptor();
+        json value = 1;
+        for (int i = 0; i < depth - 2; ++i) { // the descriptor and its "x-deep" member: 2 levels
+            value = json::array({std::move(value)});
+        }
+        descriptor["x-deep"] = json::object({{"x-nested", std::move(value)}});
+        return descriptor.dump();
+    };
+    // 128 levels are read: the x- key is allowed and not looked into.
+    {
+        ScratchDir dir;
+        write_text_file(dir.path() / "d.json", nested(128));
+        EXPECT_EQ(load_target_descriptor(dir.path() / "d.json").id, "d1");
+    }
+    const Error e = load_error_of(nested(129));
+    EXPECT_EQ(e.code(), ErrorCode::PARSE_ERROR) << e.what();
+    EXPECT_TRUE(contains(e.what(), "the target descriptor '")) << e.what();
+    EXPECT_TRUE(contains(e.what(), "nesting too deep: more than 128 levels")) << e.what();
+    EXPECT_GT(e.location().column, 0);
+}
+
+TEST(TargetDescriptor, AFileBeyondTheSizeLimitIsAParseError) {
+    // A valid descriptor followed by white space up to one byte over 16 MiB: it is refused for
+    // its size, before it is read.
+    std::string text = base_descriptor().dump();
+    text.resize(praenora::detail::kMaxDocumentBytes + 1, ' ');
+    const Error e = load_error_of(text);
+    EXPECT_EQ(e.code(), ErrorCode::PARSE_ERROR) << e.what();
+    EXPECT_TRUE(contains(e.what(), "document too large")) << e.what();
+    EXPECT_TRUE(contains(e.what(), "16 MiB")) << e.what();
+    // At the limit it is read.
+    ScratchDir dir;
+    text.resize(praenora::detail::kMaxDocumentBytes);
+    write_text_file(dir.path() / "d.json", text);
+    EXPECT_EQ(load_target_descriptor(dir.path() / "d.json").id, "d1");
+}
+
+TEST(TargetDescriptor, AnEmptyFileIsAParseError) {
+    for (const char* text : {"", " \n\t\r\n", "\xEF\xBB\xBF", "\xEF\xBB\xBF\n"}) {
+        SCOPED_TRACE(std::string(text).size());
+        const Error e = load_error_of(text);
+        EXPECT_EQ(e.code(), ErrorCode::PARSE_ERROR) << e.what();
+        EXPECT_FALSE(contains(e.what(), "must be JSON")) << e.what();
+    }
+}
+
+// A JSON scalar is JSON: it is the schema that refuses it, since a descriptor is an object.
+TEST(TargetDescriptor, AJsonValueThatIsNoObjectFailsTheSchema) {
+    for (const char* text : {"42", "\"text\"", "null", "true", "[]", "[1, 2]"}) {
+        SCOPED_TRACE(text);
+        const Error e = load_error_of(text);
+        EXPECT_EQ(e.code(), ErrorCode::SCHEMA_VIOLATION) << e.what();
     }
 }
 
@@ -108,18 +255,6 @@ TEST(TargetDescriptor, AMissingFileIsTargetDataUnavailable) {
     } catch (const Error& e) {
         EXPECT_EQ(e.code(), ErrorCode::TARGET_DATA_UNAVAILABLE);
         EXPECT_EQ(e.location().file, path_to_utf8(dir.path() / "none.json"));
-    }
-}
-
-TEST(TargetDescriptor, MalformedJsonIsRefusedWithTheParsersWords) {
-    ScratchDir dir;
-    write_text_file(dir.path() / "d.json", "{ \"id\": ");
-    try {
-        (void)load_target_descriptor(dir.path() / "d.json");
-        FAIL();
-    } catch (const Error& e) {
-        EXPECT_EQ(e.code(), ErrorCode::UNSUPPORTED);
-        EXPECT_TRUE(contains(e.what(), "must be JSON")) << e.what();
     }
 }
 

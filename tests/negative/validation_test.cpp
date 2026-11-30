@@ -895,6 +895,34 @@ TEST(Validation, ADescriptorThatBreaksItsSchemaIsLocatedInTheDescriptor) {
     EXPECT_TRUE(contains(error.message, "input 'source'")) << error.message;
 }
 
+// JSON with an error is a parse error located in the descriptor; text that is not JSON at all is
+// another format, which is unsupported.
+TEST(Validation, ADescriptorWithAJsonErrorIsAParseErrorAndOneThatIsNotJsonIsUnsupported) {
+    ScratchDir dir;
+    write_descriptor_data(dir.path(), descriptor_document());
+    std::string text = descriptor_document().dump(2);
+    text.insert(text.rfind('}'), ",");
+    write_text_file(dir.path() / "data" / "target.json", text);
+    const auto broken = validate_text(dir.path(), descriptor_config());
+    EXPECT_FALSE(broken.workflow.has_value());
+    ASSERT_EQ(broken.errors().size(), 1u) << broken.report.to_text();
+    const Diagnostic parse = broken.errors()[0]; // a copy: errors() is a temporary
+    EXPECT_EQ(parse.code, ErrorCode::PARSE_ERROR) << parse.message;
+    EXPECT_EQ(parse.location.file, path_to_utf8(dir.path() / "data" / "target.json"));
+    EXPECT_GT(parse.location.line, 1);
+    EXPECT_TRUE(contains(parse.message, "input 'source'")) << parse.message;
+    EXPECT_TRUE(contains(parse.message, "invalid JSON")) << parse.message;
+
+    write_text_file(dir.path() / "data" / "target.json", "schema_version: \"0.0.0\"\nid: d1\n");
+    const auto yaml = validate_text(dir.path(), descriptor_config());
+    EXPECT_FALSE(yaml.workflow.has_value());
+    ASSERT_EQ(yaml.errors().size(), 1u) << yaml.report.to_text();
+    const Diagnostic unsupported = yaml.errors()[0];
+    EXPECT_EQ(unsupported.code, ErrorCode::UNSUPPORTED) << unsupported.message;
+    EXPECT_EQ(unsupported.location.file, path_to_utf8(dir.path() / "data" / "target.json"));
+    EXPECT_TRUE(contains(unsupported.message, "must be JSON")) << unsupported.message;
+}
+
 TEST(Validation, ARemoteHrefNeedsThePathOfTheConfiguration) {
     ScratchDir dir;
     json descriptor = descriptor_document();

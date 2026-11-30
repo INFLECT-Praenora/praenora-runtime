@@ -30,10 +30,36 @@ std::string single_quoted(const std::string& text) { return "'" + text + "'"; }
                 locate(document, pointer));
 }
 
+// How a text begins: with nothing but white space, with the '{' or '[' that opens a JSON object or
+// array, or with anything else. A byte order mark and JSON white space (space, tab, line feed,
+// carriage return) before the first character do not count.
+enum class TextStart { nothing, json_structure, other };
+
+TextStart text_start(std::string_view text) {
+    constexpr std::string_view kBom = "\xEF\xBB\xBF";
+    if (text.compare(0, kBom.size(), kBom) == 0) {
+        text.remove_prefix(kBom.size());
+    }
+    const std::size_t first = text.find_first_not_of(" \t\r\n");
+    if (first == std::string_view::npos) {
+        return TextStart::nothing;
+    }
+    return text[first] == '{' || text[first] == '[' ? TextStart::json_structure : TextStart::other;
+}
+
 // ode-uq-spec descriptors are JSON (docs/conventions.md: "JSON uses no comments, duplicate keys,
 // NaN, or infinity"). The content decides, not the file name: the bytes are parsed as strict JSON
 // (the document loader does that for an origin ending in .json, which the parse is given whatever
-// the file is called), and anything else, YAML included, is UNSUPPORTED.
+// the file is called). A text that the parser refuses is one of two things, told apart by how it
+// begins (text_start()):
+// - It opens a JSON object or array, or holds nothing: it is JSON that is wrong, and the error
+//   stays the parser's PARSE_ERROR (a syntax error such as a trailing comma or an end too early,
+//   a duplicate key, nesting beyond the limit). So does a file beyond the size limit, which is
+//   refused before it is read.
+// - It begins with anything else: it is not JSON at all but another format, YAML most likely,
+//   which the runtime does not read as a descriptor: UNSUPPORTED, with the parser's words.
+// A text that begins with anything else and that the parser accepts is a JSON scalar; the schema
+// refuses it (the descriptor is an object).
 LoadedDocument read_document(const std::filesystem::path& file) {
     const std::string origin = path_to_utf8(file);
     std::string bytes;
@@ -60,6 +86,11 @@ LoadedDocument read_document(const std::filesystem::path& file) {
         }
         SourceLocation location = e.location();
         location.file = origin;
+        if (text_start(bytes) != TextStart::other) {
+            throw Error(ErrorCode::PARSE_ERROR,
+                        "the target descriptor " + single_quoted(origin) + ": " + e.what(),
+                        std::move(location), e.details_json());
+        }
         throw Error(ErrorCode::UNSUPPORTED,
                     "the target descriptor must be JSON, as ode-uq-spec writes it (YAML is not "
                     "read): " +

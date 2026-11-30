@@ -50,7 +50,10 @@ struct TargetDescriptor {
 
 // Reads the descriptor in `file` and checks everything that does not need the CSV, in this order:
 // the file is read (TARGET_DATA_UNAVAILABLE) and parsed as strict JSON, whatever its name
-// (UNSUPPORTED for anything else, YAML included: descriptors are JSON); schema_version is "0.0.0"
+// (PARSE_ERROR for JSON that is wrong: a text that opens an object or array, or an empty one, with
+// a syntax error, a duplicate key or nesting beyond 128 levels, and a file beyond 16 MiB;
+// UNSUPPORTED for a text that begins otherwise and is not JSON, such as YAML: descriptors are
+// JSON); schema_version is "0.0.0"
 // (FORMAT_VERSION_UNSUPPORTED naming it); the document satisfies the embedded ode-uq-spec schema,
 // as published (SCHEMA_VIOLATION at the first problem, naming how many more); the dialect's
 // delimiter and quote are each one byte of ASCII (UNSUPPORTED otherwise), not a line break and
