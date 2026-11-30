@@ -188,6 +188,34 @@ Debug build (1446), its ThreadSanitizer build (1444) and a build with both provi
 bundle built locally, on which its linker printed notes. Not yet verified: Linux and Windows (CI),
 and the Python environment's AddressSanitizer build.
 
+Target descriptor intake ([ADR-0048](docs/adr/ADR-0048-target-descriptor-intake.md), Proposed): an
+`observation-csv` input may name an `ode-uq-spec` target descriptor with `descriptor`, beside
+`path` or instead of it ([docs/configuration.md](docs/configuration.md#target-descriptor)). It is
+optional and explicit: an input without one is read and fingerprinted as before, and no
+descriptor is ever discovered. The descriptor is strict JSON whatever its file is called (JSON
+with an error is `PARSE_ERROR`, text that is not JSON, such as YAML, `UNSUPPORTED`), has
+`schema_version` `0.0.0` and is validated against the schema as ode-uq-spec publishes it
+(`spec/ode-uq/target.0.0.schema.json`, JSON Schema 2020-12, embedded under `ode-uq/`; not a
+Praenora document format, so not in `spec/schemas/` or the schema registry; under that project's
+MIT license, whose file is beside it and in every installation). With it the runtime reads the
+CSV that `data.href` names (checking `data.sha256`) in the descriptor's dialect and column
+mapping, refuses rows of variables or in units that the descriptor does not declare and
+duplicates under its `duplicate_policy`, and delivers only the rows of variables whose role is
+`response`; rows of other roles, values outside a variable's bounds, columns the descriptor does
+not list and a missing `time_unit` are warnings (`TARGET_DATA_INVALID` with severity warning),
+one per kind. The input's fingerprint entry gains `descriptor: {digest, schema_version}`, the
+digest covering what decides what the runtime does with the data, and the run record's
+`execution.inputs.<input>` gains `rows_not_delivered_by_role` and `descriptor_id` (run-record 0.2
+and workflow-config 0.1, changed in place). Not built: the aggregating duplicate policies
+(`UNSUPPORTED`), remote `data.href` files (the configuration's `path` must name the file), and
+routing covariates and time-varying inputs to modules, which is a separate piece of work that is
+still undecided; the message types and capabilities of OQ-15 stay open. Verified on Windows
+x86-64 with MSVC 19.44: the `windows-x64-release` preset with its dependencies downloaded in
+fetch mode and warnings as errors, without the Python bindings, every test (1336) but
+`python.module_template_check`, whose nested build went past the 260 characters of a Windows path
+in the checkout used. Not yet verified: macOS and Linux, the Debug and sanitizer builds, the
+Python bindings' tests of it (`tests/python/test_workflow.py`), and CI.
+
 ## Setup and commands
 
 **Dependencies.** CMake 3.24+; Ninja (Linux, macOS) or Visual Studio 2022 (Windows); GCC 9+,
@@ -612,7 +640,9 @@ src/runtime/                  runtime internals, one directory per component (ap
                               compat/, config/, core/, discovery/, document/, engine/, graph/,
                               instance/ (module instances; service_timing: the forwarding
                               tables that time the public services' calls), io/ (the files of a
-                              run; timing_writer: the timing profile's writer), isolation/
+                              run; timing_writer: the timing profile's writer; the input
+                              sources, and target_descriptor: the ode-uq-spec target descriptor
+                              of an observation-csv input), isolation/
                               (process isolation: the channel to a module host, the runtime's
                               side of one, child processes, the module host's own server, a
                               call's timing report, the store of shared compiled models, and
@@ -660,7 +690,11 @@ python/praenora/sdk/          pure-Python package praenora.sdk: Module and what 
 spec/                         schemas/, catalog/, asyncapi/ (generated AsyncAPI documents,
                               committed; refreshed with PRAENORA_UPDATE_GOLDEN=1), openapi/ (the
                               control API's generated OpenAPI document, committed; refreshed the
-                              same way)
+                              same way), ode-uq/ (schemas of the ode-uq-spec that the runtime
+                              reads, kept as published and embedded under ode-uq/: the target
+                              descriptor's, target.0.0.schema.json; that project's LICENSE; and
+                              README.md, which names their source, commit, sha256 and license
+                              and says how to update them)
 examples/                     modules/estimator/, modules/predictor/ (the example modules),
                               modules/predictor-python/ (the predictor as a Python module, with
                               PRAENORA_WITH_PYTHON_ENVIRONMENT) and workflows/estimate-predict/
