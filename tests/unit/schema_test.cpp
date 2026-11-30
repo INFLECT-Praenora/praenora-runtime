@@ -420,6 +420,11 @@ TEST(Schema, KeywordsBeyondTheAsyncApiSubset) {
                                 tuple + "}}");
     ASSERT_EQ(reached.size(), 1u);
     EXPECT_EQ(reached[0], "/$defs/b/properties/x (prefixItems)");
+    // A $ref of the root itself reaches its entry like any other.
+    const auto from_root = beyond(R"("$ref": "#/$defs/a", "$defs": {"a": )" + tuple +
+                                  R"(, "unused": )" + tuple + "}}");
+    EXPECT_EQ(from_root,
+              (std::vector<std::string>{"(root) ($defs beside $ref)", "/$defs/a (prefixItems)"}));
     // Draft-07 (declared, or by default) has no such keywords, and ignores the siblings of $ref.
     EXPECT_TRUE(praenora::detail::beyond_asyncapi_subset(
                     json::parse(R"({"properties": {"p": {"$ref": "#/definitions/n", "maximum": 1}},

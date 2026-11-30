@@ -1450,17 +1450,21 @@ void collect_refs(const nlohmann::json& node, std::vector<std::string>& refs) {
 }
 
 // The pointers of the entries of the root `$defs` of `schema` that a reference reaches, from
-// outside `$defs` or from an entry that is reached ("#/$defs/<name>", also into the entry). The
-// export inlines what is referenced and erases `$defs`, so the rest never appears in a document.
+// outside `$defs` (the root's own "$ref" included) or from an entry that is reached
+// ("#/$defs/<name>", also into the entry). The export inlines what is referenced and erases
+// `$defs`, so the rest never appears in a document.
 std::set<std::string> reachable_defs(const nlohmann::json& schema) {
     std::set<std::string> reached;
     const auto defs = schema.find("$defs");
     if (defs == schema.end() || !defs->is_object()) {
         return reached;
     }
+    // collect_refs() finds the references inside a value, so the root's own is added here.
     std::vector<std::string> pending;
     for (const auto& item : schema.items()) {
-        if (item.key() != "$defs") {
+        if (item.key() == "$ref" && item.value().is_string()) {
+            pending.push_back(item.value().get<std::string>());
+        } else if (item.key() != "$defs") {
             collect_refs(item.value(), pending);
         }
     }
