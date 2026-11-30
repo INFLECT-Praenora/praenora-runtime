@@ -125,10 +125,12 @@ A module that uses runtime services of service providers declares them in `requi
   any other `$schema` is refused, a schema that refers to itself without looking at the instance
   (`{"$ref": "#"}`) is refused, and `format` is asserted for the formats the validator knows. Draft-07
   ignores the keywords beside a `$ref`, a `default` among them; 2020-12 applies them (`praenora
-  check module` notes the draft-07 case). The runtime validates a step's `parameters` against it
-  (`PARAMETERS_INVALID`, located at `/steps/<step>/parameters<pointer>` in the configuration) and
-  fills in its `default` values before `create`. The resulting parameters are what `create` receives
-  and what the run record holds.
+  check module` notes the draft-07 case). A property that is only a `$ref` gets the `default` of
+  the schema it points at, so a draft-07 property `{"$ref": X, "default": D}` gets the default of
+  X, or none when X has none, and a 2020-12 one gets D. The runtime validates a step's
+  `parameters` against it (`PARAMETERS_INVALID`, located at `/steps/<step>/parameters<pointer>` in
+  the configuration) and fills in its `default` values before `create`. The resulting parameters
+  are what `create` receives and what the run record holds.
 - **Features.** `concurrency: "module"` (the default) declares that no two instances of the library
   may be called concurrently; `"instance"` that its instances are independent
   ([threading-and-ownership.md](threading-and-ownership.md#concurrency-across-instances)).

@@ -323,6 +323,40 @@ TEST(Schema, DefaultsBehindReferencesAreApplied) {
     EXPECT_EQ(nested.apply_defaults(json::parse(R"({"a": {}})"), issues).at("a").at("r"), json(3));
 }
 
+// A property {"$ref": X, "default": D}: draft-07 ignores D like every keyword beside a $ref, so
+// the absent property gets the default of X (and none when X has none); 2020-12 applies D.
+TEST(Schema, DefaultBesideAReferenceFollowsTheDialect) {
+    std::vector<SchemaIssue> issues;
+    const CompiledSchema draft07(json::parse(R"({
+      "definitions": {"fraction": {"type": "number", "default": 0.5},
+                      "plain": {"type": "number"},
+                      "alias": {"$ref": "#/definitions/fraction", "default": 0.75}},
+      "properties": {"gain": {"$ref": "#/definitions/fraction", "default": 0.25},
+                     "bias": {"$ref": "#/definitions/plain", "default": 0.25},
+                     "rate": {"$ref": "#/definitions/alias", "default": 0.25}}})"),
+                                 "d7");
+    const json filled = draft07.apply_defaults(json::object(), issues);
+    EXPECT_TRUE(issues.empty());
+    // "alias" is itself a draft-07 $ref with a default beside it, which is ignored as well.
+    EXPECT_EQ(filled, json::parse(R"({"gain": 0.5, "rate": 0.5})")) << filled.dump();
+    // A value that is given stays, and is still validated by the schema as written.
+    EXPECT_EQ(draft07.apply_defaults(json::parse(R"({"gain": 0.1})"), issues).at("gain"),
+              json(0.1));
+    EXPECT_FALSE(draft07.validate(json::parse(R"({"gain": "x"})")).empty());
+
+    const CompiledSchema modern(json::parse(R"({
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$defs": {"fraction": {"type": "number", "default": 0.5}, "plain": {"type": "number"},
+                "alias": {"$ref": "#/$defs/fraction", "default": 0.75}},
+      "properties": {"gain": {"$ref": "#/$defs/fraction", "default": 0.25},
+                     "bias": {"$ref": "#/$defs/plain", "default": 0.25},
+                     "rate": {"$ref": "#/$defs/alias"}}})"),
+                                "modern");
+    EXPECT_EQ(modern.apply_defaults(json::object(), issues),
+              json::parse(R"({"gain": 0.25, "bias": 0.25, "rate": 0.75})"));
+    EXPECT_TRUE(issues.empty());
+}
+
 // `integer` accepts a number with a zero fraction in both dialects, as the specification reads it.
 TEST(Schema, IntegerAcceptsWholeDoubles) {
     for (const char* dialect : {"http://json-schema.org/draft-07/schema#",

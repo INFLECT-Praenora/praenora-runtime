@@ -499,6 +499,20 @@ TEST(Manifest, ParametersSchemaMayBe2020OrDraft07) {
     EXPECT_FALSE(plain.parameters->validate(nlohmann::json::parse(R"({"gain": 2})")).empty());
 }
 
+// A draft-07 parameter {"$ref": X, "default": D} gets the default of X, since draft-07 ignores D:
+// the module still receives the parameter, and the parameters hash has it.
+TEST(Manifest, Draft07ParameterWithADefaultBesideItsReferenceGetsTheReferencedDefault) {
+    const praenora::test::ScratchDir scratch;
+    const ModuleManifest manifest = manifest_with_parameters(scratch, nlohmann::json::parse(R"({
+      "type": "object",
+      "definitions": {"fraction": {"type": "number", "maximum": 1, "default": 0.25}},
+      "properties": {"gain": {"$ref": "#/definitions/fraction", "default": 0.75}}})"));
+    std::vector<praenora::detail::SchemaIssue> issues;
+    EXPECT_EQ(manifest.parameters->apply_defaults(nlohmann::json::object(), issues),
+              nlohmann::json::parse(R"({"gain": 0.25})"));
+    EXPECT_TRUE(issues.empty());
+}
+
 TEST(Manifest, ParametersSchemaOfAnotherDialectOrWithACycleIsRefused) {
     for (const char* text : {
              R"({"$schema": "https://json-schema.org/draft/2019-09/schema", "type": "object"})",

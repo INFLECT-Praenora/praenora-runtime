@@ -527,6 +527,8 @@ public:
     // The `default` that the property schema at `from` (a `$ref`) inherits from the schema it
     // points at, following references, or nullopt. The previous validator applied such a default
     // to an absent property; jsoncons does not, so a second compilation moves it to the property.
+    // A draft-07 schema on the way that has a `$ref` is only that reference: its own `default`
+    // is ignored like every keyword beside a draft-07 `$ref`, and the walk goes on through it.
     std::optional<nlohmann::json> default_through(const Node& from, const std::string& ref) {
         std::string current = ref;
         Node here = from;
@@ -544,11 +546,16 @@ public:
             if (schema == nullptr || !schema->is_object()) {
                 return std::nullopt;
             }
-            if (const auto found = schema->find("default"); found != schema->end()) {
-                return *found;
-            }
             const auto onward = schema->find("$ref");
-            if (onward == schema->end() || !onward->is_string()) {
+            const bool refers = onward != schema->end() && onward->is_string();
+            const bool only_reference =
+                refers && documents_.at(next->document).dialect == Dialect::draft07;
+            if (!only_reference) {
+                if (const auto found = schema->find("default"); found != schema->end()) {
+                    return *found;
+                }
+            }
+            if (!refers) {
                 return std::nullopt;
             }
             here = *next;
@@ -905,8 +912,10 @@ void add_uuid_patterns(nlohmann::json& schema, Dialect dialect) {
 // a `default` in the property's own schema, so a copy of the schema moves the default there,
 // {"$ref": X} becoming {"allOf": [{"$ref": X}], "default": D}, and is used to compute defaults
 // only; the schema that validates is the original, so messages and their order do not change.
-// Draft-07 ignores the other keywords beside a "$ref", so they are dropped; 2020-12 applies
-// them, so they stay. Returns whether anything moved.
+// Draft-07 ignores the other keywords beside a "$ref", so they are dropped, a `default` among
+// them: {"$ref": X, "default": D} gets the default of X, never D, and none when X has none.
+// 2020-12 applies them, so they stay, and a `default` beside the "$ref" is the property's own.
+// Returns whether anything moved.
 bool move_reference_defaults(nlohmann::json& schema, Dialect dialect) {
     const nlohmann::json original = schema;
     SchemaGraph graph(original, dialect);
@@ -918,7 +927,11 @@ bool move_reference_defaults(nlohmann::json& schema, Dialect dialect) {
         }
         for (auto& entry : properties->items()) {
             nlohmann::json& property = entry.value();
-            if (!property.is_object() || property.find("default") != property.end()) {
+            if (!property.is_object()) {
+                continue;
+            }
+            // In 2020-12 the property's own `default` applies, and the library applies it.
+            if (dialect == Dialect::draft202012 && property.find("default") != property.end()) {
                 continue;
             }
             const auto ref = property.find("$ref");

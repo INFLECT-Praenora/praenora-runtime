@@ -160,9 +160,10 @@ the runtime today.
     Parameters are hashed after defaults are filled in, so such a `default` matters. `praenora check
     module` reports it in the result of `manifest.semantics`.
   - A `default` in the schema that a property's `$ref` points at is applied to the absent property,
-    as the previous validator did (jsoncons does not). A second compiled copy of the schema, with the
-    default moved to the property, computes the defaults; what validates, and so the issues, is the
-    schema as written. Defaults keep their JSON type (`1.0`, `1e300`, `-0.0`, integers up to 2^64-1).
+    as the previous validator did (jsoncons does not). So a property `{"$ref": X, "default": D}`
+    gets the default of X in draft-07 (none when X has none) and D in 2020-12. A second compiled
+    copy of the schema, with the default moved to the property, computes the defaults; what
+    validates, and so the issues, is the schema as written. Defaults keep their JSON type (`1.0`, `1e300`, `-0.0`, integers up to 2^64-1).
   - `integer` accepts `1.0` in both dialects (the specification's reading; the previous validator
     refused it). Numbers keep their JSON type in the fingerprint (OQ-20), so `1.0` and `1` still
     hash differently.
