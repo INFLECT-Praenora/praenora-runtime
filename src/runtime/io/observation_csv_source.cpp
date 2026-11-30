@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -69,7 +70,8 @@ public:
     }
 
     // The optional observation columns that the table has under their own names and that the
-    // layout does not read (exhaustive layouts only), in column order.
+    // layout does not read (exhaustive layouts only), in column order. A header that the layout
+    // reads as another column is read, so it is not one of them.
     const std::vector<std::string>& ignored_columns() const { return ignored_; }
 
     std::vector<Row> rows() const {
@@ -102,11 +104,15 @@ private:
                             "'" + entry.first + "' is not an observation column");
             }
         }
+        std::set<std::string> claimed; // the headers that the layout reads
+        for (const auto& entry : layout_.columns) {
+            claimed.insert(entry.second);
+        }
         std::map<std::string, std::string> reader_of; // header -> the column reading it
         for (const auto& column : known) {
             const auto remapped = layout_.columns.find(column);
             if (layout_.exhaustive && remapped == layout_.columns.end()) {
-                if (by_header.count(column) != 0) {
+                if (by_header.count(column) != 0 && claimed.count(column) == 0) {
                     ignored_.push_back(column);
                 }
                 continue;

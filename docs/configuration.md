@@ -203,7 +203,8 @@ inputs:
   (`TARGET_DATA_INVALID`, located at `/data/sha256` of the descriptor).
 - **`columns`** of the configuration is refused beside a descriptor (`CONFIG_INVALID`); the
   descriptor's `columns` is the whole mapping. A header named like an optional observation column
-  that the descriptor does not list is not read, and one warning names such headers.
+  that the descriptor does not list is not read, and one warning names such headers (but not a
+  header that the descriptor reads as another column: that one is read).
 - **`dialect`**: `delimiter` and `quotechar` are one ASCII character each (not a line break, not the
   same, else `SCHEMA_VIOLATION`; a character beyond ASCII is `UNSUPPORTED`); a cell equal to `missing_token` is absent in the `value`, `unit`, `missing`, `censoring`, `lower_limit`, `upper_limit` and `weight` columns (never in an identifier or the time).
 - **Variables.** Every row's `variable_id` must be one of the descriptor's `variables`, and a unit

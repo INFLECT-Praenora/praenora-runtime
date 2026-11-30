@@ -216,6 +216,34 @@ TEST(DescriptorSource, ColumnsThatTheDescriptorDoesNotListAreIgnoredWithOneWarni
     EXPECT_EQ(note.severity, Severity::warning);
 }
 
+TEST(DescriptorSource, AHeaderThatTheDescriptorReadsAsAnotherColumnIsNotReportedAsIgnored) {
+    // The header 'unit' holds the group: it is read, as group_id, so it is not a column that the
+    // descriptor leaves out, although the descriptor does not list the observation column 'unit'.
+    Case c("series_id,variable_id,time,value,unit,weight\n"
+           "S1,x,0.5,1,G1,0\n");
+    c.descriptor()["columns"]["group_id"] = "unit";
+    const auto source = c.source();
+    const json row = source->batch(0, 0.0, 1.0).at("observations").at(0);
+    EXPECT_EQ(row.at("group_id"), "G1");
+    EXPECT_FALSE(row.contains("unit"));
+    // The weight is still one that the descriptor does not list.
+    ASSERT_EQ(source->notes().size(), 1u);
+    const std::string& message = source->notes().front().message;
+    EXPECT_TRUE(contains(message, "the CSV has the column 'weight', which the descriptor does "
+                                  "not list in columns; it is ignored"))
+        << message;
+    EXPECT_FALSE(contains(message, "'unit'")) << message;
+}
+
+TEST(DescriptorSource, AHeaderReadAsAnotherColumnGivesNoWarning_WhenNoOtherColumnIsLeftOut) {
+    Case c("series_id,variable_id,time,value,unit\n"
+           "S1,x,0.5,1,G1\n");
+    c.descriptor()["columns"]["group_id"] = "unit";
+    const auto source = c.source();
+    EXPECT_EQ(source->batch(0, 0.0, 1.0).at("observations").at(0).at("group_id"), "G1");
+    EXPECT_TRUE(source->notes().empty());
+}
+
 TEST(DescriptorSource, AColumnsMappingOfTheDescriptorSkipsTheHeaderOfTheSameNameWithoutAWarning) {
     // value is read from 'val'; a column 'value' of the table is not the observation column
     // 'value' then, and is not an unlisted optional one either.
