@@ -37,6 +37,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -85,20 +86,22 @@ bool has_event(const CapturedLogs& logs, const std::string& event) {
     return false;
 }
 
+// The largest padding these tests give a call's document: a call's frame is limited to 4 MiB, and
+// the document holds more than its padding.
+constexpr std::size_t kMaxPad = std::size_t{3} << 20;
+
 // The padding, in bytes, of a call's document that this host's channel cannot take whole (1 MiB on
 // a stock Linux or macOS host, where the buffers are some hundreds of KiB), or 0 when no document
-// that a call may carry is that large: a call's frame is limited to 4 MiB, and a host tuned for
-// throughput (Rivanna's net.core.wmem_default is 16 MiB) takes such a document in its buffers, so
-// the write never blocks. The tests that need a write that stalls skip then.
+// that a call may carry is that large: a host tuned for throughput (Rivanna's
+// net.core.wmem_default is 16 MiB) takes such a document in its buffers, so the write never
+// blocks. The tests that need a write that stalls skip then.
 std::size_t stalling_pad() {
-    const std::size_t pad = praenora::test::beyond_the_channel_buffers(std::size_t{1} << 20);
-    return pad <= (std::size_t{3} << 20) ? pad : 0;
+    return praenora::test::beyond_the_channel_buffers(std::size_t{1} << 20, kMaxPad).value_or(0);
 }
 
 std::string no_stalling_write() {
-    return "the channel's buffers (" + std::to_string(praenora::test::channel_buffer_bytes()) +
-           " bytes) take any document a call may carry, so a write to a module host that "
-           "does not read never blocks here";
+    return praenora::test::no_stalling_write("the padding of any document a call may carry",
+                                             kMaxPad);
 }
 
 // fx-echo's create document with a parameter of stalling_pad() bytes: more than the channel's
@@ -171,8 +174,13 @@ TEST(Isolation, AStopReachesACallTheModuleHostDoesNotTake) {
 // more where the channel's buffers are larger, which it does not take) ends within the wait given:
 // with the answer's own wait longer than it, the module host is killed when the wait passes; with
 // it shorter, the answer's timeout already ends the module host, although it was being ended, and a
-// warning says why (module_host.terminated, with the problem).
+// warning says why (module_host.terminated, with the problem). Where the channel's buffers take
+// any entry the store keeps, no answer stalls, and the test skips.
 TEST(Isolation, EndingAModuleHostThatDoesNotTakeAStoreAnswerEnds) {
+    const std::optional<std::size_t> entry_bytes = praenora::test::stalling_store_entry_bytes();
+    if (!entry_bytes) {
+        GTEST_SKIP() << praenora::test::no_stalling_store_answer();
+    }
     struct Case {
         const char* name;
         std::chrono::milliseconds reply_wait, end_wait, bound;
@@ -198,7 +206,7 @@ TEST(Isolation, EndingAModuleHostThatDoesNotTakeAStoreAnswerEnds) {
         provider.services = {praenora::detail::ServiceVersion{"test.echo", 0, 0}};
         praenora::detail::compiled_model_store().save(
             {provider.manifest->name, provider.library_sha256}, "deaf",
-            std::string(praenora::test::beyond_the_channel_buffers(std::size_t{8} << 20), 'd'));
+            std::string(*entry_bytes, 'd'));
         ChildSettings settings = praenora::test::child_settings(logs);
         settings.providers = {provider};
         settings.share_compiled_models = true;

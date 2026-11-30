@@ -8,6 +8,7 @@
 #include "discovery/manifest.hpp"
 #include "isolation/channel.hpp"
 #include "isolation/child_module.hpp"
+#include "isolation/compiled_model_store.hpp"
 #include "loader/loaded_module.hpp"
 
 #include "instance_fixtures.hpp"
@@ -124,12 +125,44 @@ inline std::size_t channel_buffer_bytes() {
     return total;
 }
 
-// A size for a payload that the channel's buffers cannot take whole: `at_least`, or more when this
-// host's buffers need more (twice what channel_buffer_bytes() counts, and a little over), so a
-// write of it blocks until the peer reads.
-inline std::size_t beyond_the_channel_buffers(std::size_t at_least) {
+// A size for a payload that the channel's buffers cannot take whole, so that a write of it blocks
+// until the peer reads: `at_least`, or more when this host's buffers need more (twice what
+// channel_buffer_bytes() counts, and a little over). nullopt when that is more than `at_most`, the
+// largest payload the test may write (the limit of a call's frame, or of a store entry): such a
+// host's buffers take whatever the test may write, so no write of it stalls, and a larger payload
+// would be refused for its size, which is not what the test is about. A test that needs the
+// stalled write skips then, saying no_stalling_write().
+inline std::optional<std::size_t> beyond_the_channel_buffers(std::size_t at_least,
+                                                             std::size_t at_most) {
     const std::size_t buffers = channel_buffer_bytes();
-    return at_least > 2 * buffers ? at_least : 2 * buffers + (std::size_t{1} << 16);
+    const std::size_t size =
+        at_least > 2 * buffers ? at_least : 2 * buffers + (std::size_t{1} << 16);
+    if (size > at_most) {
+        return std::nullopt;
+    }
+    return size;
+}
+
+// Why a test that needs a stalled write skips on this host: the channel's buffers take `what`
+// (for example "any document a call may carry"), which is at most `at_most` bytes.
+inline std::string no_stalling_write(std::string_view what, std::size_t at_most) {
+    return "the channel's buffers (" + std::to_string(channel_buffer_bytes()) + " bytes) take " +
+           std::string(what) + " (at most " + std::to_string(at_most) +
+           " bytes), so a write to a module host that does not read never blocks here";
+}
+
+// The size of an entry of the shared compiled models that the channel's buffers cannot take whole
+// (8 MiB on a stock Linux or macOS host, more where the buffers are larger), for the tests of a
+// module host that does not take the store's answer; nullopt where the buffers take any entry the
+// store keeps (kMaxCompiledModelBytes, 128 MiB: buffers of some 32 MiB each), and those tests
+// skip, saying no_stalling_store_answer().
+inline std::optional<std::size_t> stalling_store_entry_bytes() {
+    return beyond_the_channel_buffers(std::size_t{8} << 20, detail::kMaxCompiledModelBytes);
+}
+
+inline std::string no_stalling_store_answer() {
+    return no_stalling_write("any entry of the shared compiled models",
+                             detail::kMaxCompiledModelBytes);
 }
 
 // Waits up to `limit` until process_gone(pid).

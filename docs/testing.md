@@ -208,8 +208,11 @@ that none is left running.
   stop reading their channel, one of them after it has answered a create and an initialize, for
   the tests that no write of the runtime waits for good on such a module host
   (`tests/isolation/deaf_module_host_test.cpp`: a call larger than the channel's buffers, a stop
-  during it, in a run too, and the end of a module host that does not take a store answer); and
-  modes that answer the load and every call as a module host does, but for each call's timing
+  during it, in a run too, and the end of a module host that does not take a store answer; each
+  sizes its payload above the buffers of this host's socket pairs, and those that need the write
+  to stall skip where the buffers take the largest payload they may write, a call's frame of
+  4 MiB or a store entry of 128 MiB, as on a host whose socket buffers are set to tens of MiB);
+  and modes that answer the load and every call as a module host does, but for each call's timing
   report, which they leave out, send twice, after the result or for no call, or make malformed,
   for the tests that such a report is dropped and the call goes on, its module time unknown
   (`Isolation.MalformedTimingFrameIsDropped`, `Isolation.TimingFrameMissingIsTolerated`). The
