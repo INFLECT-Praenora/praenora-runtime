@@ -46,10 +46,10 @@ the runtime today.
   documents `pmp_version`), one schema file per (kind, major.minor); schemas and catalog entries
   are embedded in the runtime and installed to `share/praenora/`; each schema has the `$id`
   `urn:praenora:schema:<kind>:<major>.<minor>`; the runtime does not validate `ode-uq-spec`
-  artifacts unless a feature says so (the P6 descriptor, a later change); the 19 document schemas
-  and the catalog's message-type schemas stay draft-07 in this change; the builder notes on
-  embedding, the registry, self-contained schemas, durations, run record shapes and `if`/`then`/`else`
-  stand.
+  artifacts unless a feature says so (reading the `ode-uq-spec` target data descriptor, a later
+  change, is the first); the 19 document schemas and the catalog's message-type schemas stay
+  draft-07 in this change; the builder notes on embedding, the registry, self-contained schemas,
+  durations, run record shapes and `if`/`then`/`else` stand.
 - **References.** External `$ref`s may name an embedded Praenora schema by URN or the meta-schema of
   a dialect; anything else is refused, so compiling never reads files or the network. A schema is
   checked against the meta-schema of its dialect before it is compiled. The error is reported at the
@@ -196,9 +196,9 @@ the runtime today.
 - **valijson.** No 2019-09 or 2020-12 support, and none planned.
 - **Two libraries** (pboettch for runtime schemas, another for spec schemas). Two sets of semantics
   and two dependencies for the module authors and the build to carry.
-- **Migrating the runtime-owned schemas to 2020-12 in the same change.** Decided as the end state
-  (the owner chose it), delivered as a second change after this one, so that the library swap is
-  checked on its own with every schema still draft-07.
+- **Migrating the runtime-owned schemas to 2020-12 in the same change.** Proposed as the end state,
+  delivered as a second change after this one, so that the library swap is checked on its own
+  with every schema still draft-07.
 - **2020-12 as the default for a schema without `$schema`.** Shorter long term, but changes what
   existing manifests mean (`definitions` references, `dependencies`).
 
