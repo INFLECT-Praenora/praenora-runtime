@@ -209,12 +209,13 @@ digest covering what decides what the runtime does with the data, and the run re
 and workflow-config 0.1, changed in place). Not built: the aggregating duplicate policies
 (`UNSUPPORTED`), remote `data.href` files (the configuration's `path` must name the file), and
 routing covariates and time-varying inputs to modules, which is a separate piece of work that is
-still undecided; the message types and capabilities of OQ-15 stay open. Verified on Windows
-x86-64 with MSVC 19.44: the `windows-x64-release` preset with its dependencies downloaded in
-fetch mode and warnings as errors, without the Python bindings, every test (1336) but
-`python.module_template_check`, whose nested build went past the 260 characters of a Windows path
-in the checkout used. Not yet verified: macOS and Linux, the Debug and sanitizer builds, the
-Python bindings' tests of it (`tests/python/test_workflow.py`), and CI.
+still undecided; the message types and capabilities of OQ-15 stay open. Verified by the workflow
+of [docs/releasing.md](docs/releasing.md), run by hand on the change's branch in a fork of this
+repository: on every platform key (`linux-x64-release`, `macos-arm64-release`,
+`windows-x64-release` and `windows-x64-debug`) it configured, built and passed every test, the
+Python bindings' tests of the descriptor among them (`tests/python/test_workflow.py`, in
+`python.unittest`). Not yet verified: the sanitizer builds, and a run of the workflow in this
+repository.
 
 ## Setup and commands
 

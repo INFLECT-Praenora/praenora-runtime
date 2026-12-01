@@ -44,7 +44,7 @@ The descriptor schema (`schemas/target.schema.json`) declares JSON Schema 2020-1
 - Data that passes today's `ode-uq-spec` validator can be refused by the runtime for duplicate variable ids, an inverted bound or an aggregate duplicate policy, until the validator checks the same.
 - Memory is unchanged: the file is parsed once, and a descriptor adds a pass over the rows. A dense file (hundreds of thousands of rows) costs about 1.2 KB per row resident; thinning the export is the cheaper fix, a compact row store is a separate change.
 - Covariates and time-varying inputs are not routed to modules by this decision: routing them is a separate piece of work, and how to do it is still undecided.
-- OQ-15: the descriptor part is answered; the message types and capabilities stay open.
+- OQ-15: the descriptor part has a provisional answer while this ADR is Proposed; the message types and capabilities stay open. OQ-2: the target descriptor is the first `ode-uq-spec` artifact that the runtime validates; the question stays open too.
 
 ## References
 
