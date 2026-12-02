@@ -27,7 +27,7 @@ struct MessageTypeDef {
     std::string id;
     SemVer version;
     std::string status, summary;
-    nlohmann::json schema;                          // the draft-07 schema of the data
+    nlohmann::json schema;                          // the JSON Schema of the data
     std::shared_ptr<const CompiledSchema> compiled; // `schema`, compiled
     std::string digest;                             // sha256_hex(canonical_json(entry))
 };
@@ -97,6 +97,8 @@ public:
     // - SCHEMA_VIOLATION when an entry does not match the schema of its kind, or a message type's
     //   schema does not compile (the location names the entry: "catalog/<path>" for embedded
     //   entries, the file path otherwise);
+    // - RESOURCE_EXHAUSTED when the thread that compiles a deep schema cannot be started, which
+    //   says nothing about the entry;
     // - FORMAT_VERSION_UNSUPPORTED for an unknown format_version;
     // - CATALOG_ENTRY_DUPLICATE when an id@version appears twice within one kind (the message
     //   names both origins).

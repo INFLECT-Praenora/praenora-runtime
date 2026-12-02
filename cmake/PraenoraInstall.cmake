@@ -20,7 +20,9 @@
 #                                 PraenoraPythonModule.cmake
 #   ${CMAKE_INSTALL_DATADIR}/praenora/{schemas,catalog}/   the documents embedded in the runtime
 #   ${CMAKE_INSTALL_DATADIR}/praenora/licenses/   license files: praenora-runtime/LICENSE, this
-#                                 project's; <name>/ for each dependency built in this tree
+#                                 project's; ode-uq-spec/LICENSE, that of the ode-uq-spec schemas
+#                                 embedded in the runtime (spec/ode-uq/); <name>/ for each
+#                                 dependency built in this tree
 #                                 (PRAENORA_FETCHED_DEPENDENCIES), its license files under their
 #                                 paths in its sources; the contents of each directory of
 #                                 PRAENORA_THIRD_PARTY_LICENSE_DIRS; and, with the Python
@@ -80,6 +82,11 @@ endforeach()
 set(_praenora_licenses_dir "${CMAKE_INSTALL_DATADIR}/praenora/licenses")
 install(FILES "${PROJECT_SOURCE_DIR}/LICENSE"
     DESTINATION "${_praenora_licenses_dir}/praenora-runtime")
+# The schemas of the ode-uq-spec (spec/ode-uq/*.json) are embedded in the runtime library as
+# published, under that project's MIT license, which asks for its copyright and permission notice
+# with every copy: its LICENSE file, kept beside the schemas (spec/ode-uq/README.md).
+install(FILES "${PROJECT_SOURCE_DIR}/spec/ode-uq/LICENSE"
+    DESTINATION "${_praenora_licenses_dir}/ode-uq-spec")
 # A dependency built in this tree is linked statically into the runtime, or, header-only like
 # cpp-httplib, compiled into it, so the installation holds its license files: those at the top of
 # its sources whose names begin with LICENSE or COPYING, in any case, the NOTICE files beside them
@@ -100,6 +107,16 @@ foreach(_praenora_dependency IN LISTS PRAENORA_FETCHED_DEPENDENCIES)
     set(_praenora_notice_files ${_praenora_top_files})
     list(FILTER _praenora_notice_files INCLUDE REGEX "^[Nn][Oo][Tt][Ii][Cc][Ee]")
     list(APPEND _praenora_license_files ${_praenora_notice_files})
+    if(_praenora_dependency STREQUAL "jsoncons")
+        # Headers that carry the license text of code they include (MIT: a5hash by Aleksey Vaneev,
+        # Grisu3 by Florian Loitsch; Apache 2.0: MongoDB's BSON headers, which the JSON Schema
+        # code does not include). jsoncons' LICENSE covers its own code only.
+        list(APPEND _praenora_license_files
+            include/jsoncons/nonstd/a5hash.hpp
+            include/jsoncons/utility/detail/grisu3.hpp
+            include/jsoncons_ext/bson/bson_decimal128.hpp
+            include/jsoncons_ext/bson/bson_oid.hpp)
+    endif()
     if(_praenora_dependency STREQUAL "spdlog")
         file(GLOB _praenora_fmt_license LIST_DIRECTORIES false RELATIVE "${_praenora_source}"
             "${_praenora_source}/include/spdlog/fmt/bundled/*")

@@ -16,8 +16,11 @@ the rules of workflow graphs in [workflow-definitions.md](workflow-definitions.m
 
 ## Documents and schemas
 
-Every Praenora document is a JSON object validated against a JSON Schema (draft-07) before it is
-used ([ADR-0008](../adr/ADR-0008-json-schema-draft-07-embedded-schemas.md)):
+Every Praenora document is a JSON object validated against a JSON Schema before it is used. The
+schemas of the runtime ([`spec/schemas/`](../../spec/schemas/) and the data schemas of the catalog's
+message types) are JSON Schema 2020-12; a module's `parameters_schema` and a message type from an
+extra catalog directory may also be draft-07 ([manifest.md](manifest.md)) ([ADR-0047](../adr/ADR-0047-json-schema-dialects-and-validator.md),
+which replaces [ADR-0008](../adr/ADR-0008-json-schema-draft-07-embedded-schemas.md)):
 
 - A document that has a `kind` carries it with a constant value per schema, together with
   `format_version`, a semantic version. The module-ABI documents (`pmp-*`) have no `kind`; the
@@ -225,8 +228,19 @@ schema of its kind:
   Entries of different kinds MAY share an `id@version`. A second entry of one kind with the same
   `id@version` is `CATALOG_ENTRY_DUPLICATE`, also when it comes from an extra directory: an entry is
   never replaced.
-- A message type's `schema` is the draft-07 schema of its `data`; it MUST compile, or the catalog
-  does not load (`SCHEMA_VIOLATION`).
+- A message type's `schema` is the JSON Schema (2020-12 for the embedded entries; draft-07, or
+  2020-12 if it declares it, for an entry from an extra directory) of its `data`; it MUST compile,
+  or the catalog does not load (`SCHEMA_VIOLATION`). A 2020-12 schema MUST also stay within what the
+  AsyncAPI export expresses (AsyncAPI 3.0.0 reads draft-07): no `prefixItems`, `unevaluatedItems`,
+  `unevaluatedProperties`, `dependentRequired`, `dependentSchemas`, `$dynamicRef`, `$dynamicAnchor`,
+  `$anchor`, `minContains` or `maxContains` (draft-07 lacks them), no `dependencies`,
+  `additionalItems` or `items` that is an array (2020-12 lacks them, so the runtime would ignore
+  what a reader of the export applies), no `$id` but the root's, no nesting deeper than 256
+  levels, and no keyword but `title`, `description`, `$comment` or `examples` beside a `$ref`. At
+  the root of the schema, `$schema`, `$id`, `$defs` and `definitions` MAY stand beside a `$ref` as
+  well; below the root they are refused there like any other keyword. Entries of the root `$defs`
+  that no reference reaches (the root's own `$ref` counts) are not looked at. Otherwise the catalog
+  does not load (`SCHEMA_VIOLATION`, at `/schema`).
 - `status` is `draft`, `stable` or `deprecated`. It informs users; the runtime treats every status
   alike.
 - An entry's digest is the SHA-256 of its canonical JSON. The digests of the entries a run uses are
@@ -401,7 +415,7 @@ with it ([testing.md](../testing.md#the-official-asyncapi-parser)).
 ## References
 
 - [ADR-0007](../adr/ADR-0007-json-messages-for-v0.md): JSON messages for v0.
-- [ADR-0008](../adr/ADR-0008-json-schema-draft-07-embedded-schemas.md): draft-07 schemas, embedded.
+- [ADR-0047](../adr/ADR-0047-json-schema-dialects-and-validator.md): the schema dialects and the validator; [ADR-0008](../adr/ADR-0008-json-schema-draft-07-embedded-schemas.md): draft-07 schemas, embedded (superseded).
 - [ADR-0010](../adr/ADR-0010-workflow-definitions-as-catalog-data.md): the catalog and the configuration.
 - [ADR-0011](../adr/ADR-0011-tick-based-synchronous-execution.md): tick-based execution.
 - [ADR-0020](../adr/ADR-0020-message-envelope-and-asyncapi.md): envelope, CloudEvents and AsyncAPI.
