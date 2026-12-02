@@ -188,6 +188,35 @@ Debug build (1446), its ThreadSanitizer build (1444) and a build with both provi
 bundle built locally, on which its linker printed notes. Not yet verified: Linux and Windows (CI),
 and the Python environment's AddressSanitizer build.
 
+Target descriptor intake ([ADR-0048](docs/adr/ADR-0048-target-descriptor-intake.md), Proposed): an
+`observation-csv` input may name an `ode-uq-spec` target descriptor with `descriptor`, beside
+`path` or instead of it ([docs/configuration.md](docs/configuration.md#target-descriptor)). It is
+optional and explicit: an input without one is read and fingerprinted as before, and no
+descriptor is ever discovered. The descriptor is strict JSON whatever its file is called (JSON
+with an error is `PARSE_ERROR`, text that is not JSON, such as YAML, `UNSUPPORTED`), has
+`schema_version` `0.0.0` and is validated against the schema as ode-uq-spec publishes it
+(`spec/ode-uq/target.0.0.schema.json`, JSON Schema 2020-12, embedded under `ode-uq/`; not a
+Praenora document format, so not in `spec/schemas/` or the schema registry; under that project's
+MIT license, whose file is beside it and in every installation). With it the runtime reads the
+CSV that `data.href` names (checking `data.sha256`) in the descriptor's dialect and column
+mapping, refuses rows of variables or in units that the descriptor does not declare and
+duplicates under its `duplicate_policy`, and delivers only the rows of variables whose role is
+`response`; rows of other roles, values outside a variable's bounds, columns the descriptor does
+not list and a missing `time_unit` are warnings (`TARGET_DATA_INVALID` with severity warning),
+one per kind. The input's fingerprint entry gains `descriptor: {digest, schema_version}`, the
+digest covering what decides what the runtime does with the data, and the run record's
+`execution.inputs.<input>` gains `rows_not_delivered_by_role` and `descriptor_id` (run-record 0.2
+and workflow-config 0.1, changed in place). Not built: the aggregating duplicate policies
+(`UNSUPPORTED`), remote `data.href` files (the configuration's `path` must name the file), and
+routing covariates and time-varying inputs to modules, which is a separate piece of work that is
+still undecided; the message types and capabilities of OQ-15 stay open. Verified by the workflow
+of [docs/releasing.md](docs/releasing.md), run by hand on the change's branch in a fork of this
+repository: on every platform key (`linux-x64-release`, `macos-arm64-release`,
+`windows-x64-release` and `windows-x64-debug`) it configured, built and passed every test, the
+Python bindings' tests of the descriptor among them (`tests/python/test_workflow.py`, in
+`python.unittest`). Not yet verified: the sanitizer builds, and a run of the workflow in this
+repository.
+
 ## Setup and commands
 
 **Dependencies.** CMake 3.24+; Ninja (Linux, macOS) or Visual Studio 2022 (Windows); GCC 9+,
@@ -300,6 +329,7 @@ ctest --preset dev -L perf -V                  # the performance probe's JSON re
 ctest --preset dev -L isolation                # process isolation: module hosts, white-box
 ctest --preset dev -L docs -V                  # the documentation checked against the tree
 ctest --preset dev -L ci                       # the CI tooling: fetch script, workflow checks
+ctest --preset dev -L tools -V                 # the developer scripts: the schema migration
 ctest --preset dev -L 'server|python'          # listener tests: they skip where none is allowed
 PRAENORA_TESTS_REQUIRE_LISTENERS=1 ctest --preset dev -L 'server|python'  # outside any sandbox
 ./build/dev/bin/praenora providers list --provider-path build/dev/test-providers/test-simulation
@@ -343,7 +373,8 @@ built for one Python version. An installation holds the `praenora` tool, the run
 the headers, the CMake package (`lib/cmake/Praenora`: `find_package(Praenora COMPONENTS Runtime
 ModuleSDK)`; `ModuleSDK` alone needs no other package, and holds `praenora_add_python_module()`
 and `praenora_python_directory_digest()` too), the schemas and catalog (`share/praenora`), the
-license files (`share/praenora/licenses`: `praenora-runtime/LICENSE`, those of the dependencies
+license files (`share/praenora/licenses`: `praenora-runtime/LICENSE`, `ode-uq-spec/LICENSE` for
+the embedded `spec/ode-uq/` schemas, those of the dependencies
 built in the tree and the contents of the directories that `PRAENORA_THIRD_PARTY_LICENSE_DIRS`
 names) and, when built, the roadrunner provider (`lib/praenora/providers/roadrunner`) and the
 antimony provider (`lib/praenora/providers/antimony`); with `PRAENORA_WITH_PYTHON_ENVIRONMENT`
@@ -384,7 +415,7 @@ there instead of skipping it. The build jobs of `.github/workflows/build.yml` ru
 verified each on its runner, with yaml-cpp, spdlog, GoogleTest and cpp-httplib downloaded, the
 control API and the OTLP export included (run 45165537866). Labels: `unit`,
 `protocol`, `contract`, `negative`, `lifecycle`, `isolation`, `integration`, `cli`, `python`,
-`server`, `install`, `perf`, `docs`, `ci`. Every test runs with `OTEL_SDK_DISABLED=true` (the test
+`server`, `install`, `perf`, `docs`, `ci`, `tools`. Every test runs with `OTEL_SDK_DISABLED=true` (the test
 presets, `praenora_add_gtest()`, the CLI, install and perf tests and `python.unittest` set it), so
 none exports telemetry to a collector that the caller's environment names; the tests of the OTLP
 export set the variables they read themselves. The
@@ -517,7 +548,14 @@ keys are the platforms of `PRAENORA_RUNTIME_DEPS_PLATFORMS` and of
 `ci-<key>` in `CMakePresets.json`; each key's runner is the label of its operating system
 (`ubuntu-24.04`, `macos-26`, `windows-2022`) and each `runs-on` one of these or the matrix's
 runner, never a `-latest` label; and each `uses:` names a commit of 40 hexadecimal digits followed
-by `# v<version>`.
+by `# v<version>`. The `tools` label holds `tools.unittest`, the `unittest` suite of `tests/tools`
+(standard library only) for the developer scripts in `tools/`: it runs
+`tools/migrate_schemas_to_2020_12.py --check`, which fails when a committed runtime-owned schema
+(`spec/schemas`, the data schemas in `spec/catalog/messages`) is not what the script writes, so a
+draft-07 spelling or a hand edit there fails, and it checks each rewrite rule and each refusal of
+the script on small schemas. It is registered only when the configure step finds a Python 3.10
+interpreter (`Python3_EXECUTABLE` names one), and says so when it does not
+([docs/testing.md](docs/testing.md#labels)).
 The Python environment's tests ([docs/testing.md](docs/testing.md#the-python-environment)): every
 tree has those that need no Python, `PythonAbi.*` and `PythonModuleAdapter.*` (in
 `praenora_unit_tests`), `python.digest_cmake`, `python.module_template_check` and
@@ -603,7 +641,9 @@ src/runtime/                  runtime internals, one directory per component (ap
                               compat/, config/, core/, discovery/, document/, engine/, graph/,
                               instance/ (module instances; service_timing: the forwarding
                               tables that time the public services' calls), io/ (the files of a
-                              run; timing_writer: the timing profile's writer), isolation/
+                              run; timing_writer: the timing profile's writer; the input
+                              sources, and target_descriptor: the ode-uq-spec target descriptor
+                              of an observation-csv input), isolation/
                               (process isolation: the channel to a module host, the runtime's
                               side of one, child processes, the module host's own server, a
                               call's timing report, the store of shared compiled models, and
@@ -651,7 +691,11 @@ python/praenora/sdk/          pure-Python package praenora.sdk: Module and what 
 spec/                         schemas/, catalog/, asyncapi/ (generated AsyncAPI documents,
                               committed; refreshed with PRAENORA_UPDATE_GOLDEN=1), openapi/ (the
                               control API's generated OpenAPI document, committed; refreshed the
-                              same way)
+                              same way), ode-uq/ (schemas of the ode-uq-spec that the runtime
+                              reads, kept as published and embedded under ode-uq/: the target
+                              descriptor's, target.0.0.schema.json; that project's LICENSE; and
+                              README.md, which names their source, commit, sha256 and license
+                              and says how to update them)
 examples/                     modules/estimator/, modules/predictor/ (the example modules),
                               modules/predictor-python/ (the predictor as a Python module, with
                               PRAENORA_WITH_PYTHON_ENVIRONMENT) and workflows/estimate-predict/
@@ -680,7 +724,8 @@ tests/                        unit/, protocol/, negative/ (with, for the Python 
                               check_exports.cmake, run_twice.cmake, check_run_twice.cmake (its
                               check), praenora_simulation_print, praenora_conversion_print and
                               praenora_python_print),
-                              docs/ (documentation test check_docs.cmake), ci/ (tests of the
+                              docs/ (documentation test check_docs.cmake), tools/ (unittest suite
+                              of the scripts in tools/), ci/ (tests of the
                               bundle fetch scripts, check_fetch_runtime_deps.cmake and
                               check_fetch_runtime_pyenv.cmake, and of the workflow,
                               check_workflow_consistency.cmake), support/ (test
@@ -699,11 +744,13 @@ tests/                        unit/, protocol/, negative/ (with, for the Python 
                               test-decay/ models of the simulation service, test-decay-text/
                               sources of the model conversion service, antimony/ Antimony models
                               and the antimony provider's expected outputs), documents/,
-                              catalog/, catalog-bad/, catalog-shared-id/, manifests/ (bad module
-                              and provider manifests, search-path layouts), configs/ (good, bad,
+                              catalog/, catalog-2020/, catalog-bad/, catalog-shared-id/,
+                              manifests/ (bad module and provider manifests, search-path
+                              layouts), configs/ (good, bad,
                               CLI and python/ configurations), data/ (target data), golden/
                               (golden outputs)
-tools/                        developer scripts (generate_example_data.py)
+tools/                        developer scripts (generate_example_data.py,
+                              migrate_schemas_to_2020_12.py)
 docs/                         index.md, the guides (architecture, user-guide, configuration,
                               developer-guide, module-developer-guide, testing, python,
                               platforms, releasing), specs/ (normative specifications),
@@ -741,8 +788,8 @@ docs/                         index.md, the guides (architecture, user-guide, co
   a `praenora.sdk.Module` class and a generated module library that calls it through that service.
 - A YAML workflow configuration pins a versioned workflow definition from the protocol catalog and
   binds its steps to modules; connections come from the definition, never from the YAML. Every
-  document is validated against an embedded JSON Schema (draft-07, or 2020-12 where a schema
-  declares it) before anything runs.
+  document is validated against an embedded JSON Schema (2020-12 for every schema the runtime
+  ships; a module's `parameters_schema` may be draft-07 or 2020-12) before anything runs.
 - Execution is a sequence of synchronous ticks in deterministic order; feedback uses connections
   with `delay: 1`. Each run has a fingerprint and a run record; status, metrics and logs are
   available from C++, the CLI and Python, from another process over the control API, and to an
@@ -794,7 +841,11 @@ docs/                         index.md, the guides (architecture, user-guide, co
   installation (`share/praenora/licenses/`): one built in the tree through the rules of
   `cmake/PraenoraInstall.cmake`, one found installed through `PRAENORA_THIRD_PARTY_LICENSE_DIRS`.
   The Python environment, installed unchanged, brings its own license files, which the
-  installation copies to `share/praenora/licenses/python-environment/`.
+  installation copies to `share/praenora/licenses/python-environment/`. The schemas in
+  `spec/ode-uq/` are copies of files of ode-uq-spec, under that project's MIT license (copyright
+  ODE-UQ Specification contributors), not this repository's: its `LICENSE` is kept beside them
+  (`spec/ode-uq/LICENSE`, with the attribution in `spec/ode-uq/README.md`) and installed as
+  `share/praenora/licenses/ode-uq-spec/LICENSE`, since the schemas are embedded in the runtime.
 - **Agent standards.** Use `AGENTS.md` (this file) and the `agentskills.io` standard for agent skills.
   Use local symlinks as necessary for support in non-supporting agent tools.
 

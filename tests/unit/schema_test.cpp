@@ -313,6 +313,144 @@ TEST(Schema, KeywordsBesideReferenceFollowTheDialect) {
                     .empty());
 }
 
+// What the AsyncAPI export cannot express, in a 2020-12 schema: the keywords draft-07 lacks and
+// those only draft-07 has, found at any depth, and keywords beside a $ref (the export drops them).
+// Draft-07 schemas have none.
+TEST(Schema, KeywordsBeyondTheAsyncApiSubset) {
+    const std::string head = R"({"$schema": "https://json-schema.org/draft/2020-12/schema",)";
+    const auto beyond = [&](const std::string& body) {
+        return praenora::detail::beyond_asyncapi_subset(json::parse(head + body));
+    };
+    EXPECT_TRUE(beyond(R"("type": "object", "properties": {"a": {"type": "array",
+                          "items": {"$ref": "#/$defs/n", "description": "d"}}},
+                          "$defs": {"n": {"type": "number"}}})")
+                    .empty());
+    for (const char* keyword :
+         {R"("prefixItems": [{"type": "string"}])", R"("unevaluatedProperties": false)",
+          R"("unevaluatedItems": false)", R"("dependentRequired": {"a": ["b"]})",
+          R"("dependentSchemas": {"a": {"required": ["b"]}})", R"("$dynamicRef": "#x")",
+          R"("$dynamicAnchor": "x")", R"("$anchor": "x")", R"("minContains": 1)",
+          R"("maxContains": 1)"}) {
+        SCOPED_TRACE(keyword);
+        const auto found =
+            beyond(std::string(R"("properties": {"deep": {"items": {)") + keyword + "}}}}");
+        ASSERT_EQ(found.size(), 1u);
+        EXPECT_NE(found[0].find("/properties/deep/items ("), std::string::npos) << found[0];
+    }
+    // The keywords draft-07 has and 2020-12 lacks: the runtime ignores them (the instance below is
+    // valid), and a reader of the exported document, which is draft-07, would apply them.
+    const auto valid = [&](const std::string& body, const char* instance) {
+        return CompiledSchema(json::parse(head + body), "s")
+            .validate(json::parse(instance))
+            .empty();
+    };
+    EXPECT_TRUE(valid(R"("dependencies": {"a": ["b"]}})", R"({"a": 1})"));
+    EXPECT_TRUE(valid(R"("additionalItems": false})", R"([1])"));
+    for (const char* keyword :
+         {R"("dependencies": {"a": ["b"]})", R"("dependencies": {"a": {"required": ["b"]}})",
+          R"("additionalItems": false)", R"("additionalItems": {"type": "string"})",
+          R"("items": [{"type": "string"}])"}) {
+        SCOPED_TRACE(keyword);
+        const auto found =
+            beyond(std::string(R"("properties": {"deep": {"items": {)") + keyword + "}}}}");
+        ASSERT_EQ(found.size(), 1u);
+        EXPECT_NE(found[0].find("/properties/deep/items ("), std::string::npos) << found[0];
+        EXPECT_NE(found[0].find("draft-07"), std::string::npos) << found[0];
+    }
+    EXPECT_EQ(beyond(R"("dependencies": {"a": ["b"]}})"),
+              std::vector<std::string>{"(root) (dependencies, a draft-07 keyword)"});
+    EXPECT_EQ(beyond(R"("additionalItems": false})"),
+              std::vector<std::string>{"(root) (additionalItems, a draft-07 keyword)"});
+    EXPECT_EQ(beyond(R"("items": [true]})"),
+              std::vector<std::string>{"(root) (items as an array, the draft-07 tuple)"});
+    // What stands inside them is looked at too.
+    EXPECT_EQ(beyond(R"("dependencies": {"a": {"minContains": 1}}})"),
+              (std::vector<std::string>{"(root) (dependencies, a draft-07 keyword)",
+                                        "/dependencies/a (minContains)"}));
+    const auto beside = beyond(R"("properties": {"p": {"$ref": "#/$defs/n", "maximum": 1}},
+                                 "$defs": {"n": {"type": "number"}}})");
+    ASSERT_EQ(beside.size(), 1u);
+    EXPECT_EQ(beside[0], "/properties/p (maximum beside $ref)");
+    // A name that is not a keyword, and the values of const, enum and default, are not looked at.
+    EXPECT_TRUE(beyond(R"("properties": {"prefixItems": {"type": "string"}},
+                          "default": {"$anchor": 1}, "const": {"dependentRequired": 1}})")
+                    .empty());
+    // Only the annotations title, description, $comment and examples may stand beside a $ref, also
+    // when the reference is not a string.
+    for (const char* keyword :
+         {R"("deprecated": true)", R"("readOnly": true)", R"("default": 1)"}) {
+        SCOPED_TRACE(keyword);
+        const auto found = beyond(std::string(R"("properties": {"p": {"$ref": "#/$defs/n", )") +
+                                  keyword + R"(}}, "$defs": {"n": {"type": "number"}}})");
+        ASSERT_EQ(found.size(), 1u);
+        EXPECT_NE(found[0].find("beside $ref"), std::string::npos) << found[0];
+    }
+    EXPECT_EQ(beyond(R"("properties": {"p": {"$ref": 5, "maximum": 1}}})"),
+              std::vector<std::string>{"/properties/p (maximum beside $ref)"});
+    EXPECT_TRUE(
+        beyond(R"("properties": {"p": {"$ref": "#/$defs/n", "title": "t", "description": "d",
+                          "$comment": "c", "examples": [1]}}, "$defs": {"n": {"type": "number"}}})")
+            .empty());
+    // At the root, the keywords that describe the schema document may stand beside a $ref too: the
+    // export puts the target in the place of the root. ($schema is in `head`.)
+    EXPECT_TRUE(beyond(R"("$id": "urn:x:root", "$ref": "#/$defs/n", "title": "t",
+                          "$defs": {"n": {"type": "number"}}, "definitions": {"m": {}}})")
+                    .empty());
+    EXPECT_EQ(beyond(R"("$ref": "#/$defs/n", "type": "number", "$defs": {"n": {}}})"),
+              std::vector<std::string>{"(root) (type beside $ref)"});
+    // Below the root they are keywords beside a $ref like any other; an $id is reported once.
+    for (const char* keyword : {R"("$schema": "https://json-schema.org/draft/2020-12/schema")",
+                                R"("$defs": {})", R"("definitions": {})"}) {
+        SCOPED_TRACE(keyword);
+        const auto found = beyond(std::string(R"("properties": {"p": {"$ref": "#/$defs/n", )") +
+                                  keyword + R"(}}, "$defs": {"n": {"type": "number"}}})");
+        ASSERT_EQ(found.size(), 1u);
+        EXPECT_EQ(found[0].rfind("/properties/p (", 0), 0u) << found[0];
+        EXPECT_NE(found[0].find(" beside $ref)"), std::string::npos) << found[0];
+    }
+    EXPECT_EQ(beyond(R"("properties": {"p": {"$ref": "#/$defs/n", "$id": "urn:x:p"}},
+                        "$defs": {"n": {"type": "number"}}})"),
+              std::vector<std::string>{"/properties/p ($id)"});
+    // An $id other than the root's.
+    const auto ids = beyond(R"("$id": "urn:x:root", "properties": {"p": {"$id": "urn:x:inner"}}})");
+    ASSERT_EQ(ids.size(), 1u);
+    EXPECT_EQ(ids[0], "/properties/p ($id)");
+    // Nesting beyond the walk's limit is a violation, not a silent stop.
+    std::string deep = R"({"type": "string"})";
+    for (int i = 0; i < 300; ++i) {
+        deep = R"({"properties": {"p": )" + deep + "}}";
+    }
+    const auto too_deep = praenora::detail::beyond_asyncapi_subset(json::parse(
+        R"({"$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"p": )" +
+        deep + "}}"));
+    ASSERT_EQ(too_deep.size(), 1u);
+    EXPECT_NE(too_deep[0].find("nested deeper than 256 levels"), std::string::npos) << too_deep[0];
+    // Entries of the root $defs that no reference reaches never appear in an export: they are not
+    // looked at. Reached ones are, through other entries too.
+    const std::string tuple = R"({"prefixItems": [{"type": "string"}]})";
+    EXPECT_TRUE(beyond(R"("$defs": {"unused": )" + tuple +
+                       R"(, "alsoUnused": {"$ref": "#/$defs/unused"}}})")
+                    .empty());
+    const auto reached = beyond(R"("properties": {"p": {"$ref": "#/$defs/a"}},
+                                  "$defs": {"a": {"properties": {
+                                                      "q": {"$ref": "#/$defs/b/properties/x"}}},
+                                            "b": {"properties": {"x": )" +
+                                tuple + R"(}},
+                                            "unused": )" +
+                                tuple + "}}");
+    ASSERT_EQ(reached.size(), 1u);
+    EXPECT_EQ(reached[0], "/$defs/b/properties/x (prefixItems)");
+    // A $ref of the root itself reaches its entry like any other.
+    const auto from_root = beyond(R"("$ref": "#/$defs/a", "$defs": {"a": )" + tuple +
+                                  R"(, "unused": )" + tuple + "}}");
+    EXPECT_EQ(from_root, std::vector<std::string>{"/$defs/a (prefixItems)"});
+    // Draft-07 (declared, or by default) has no such keywords, and ignores the siblings of $ref.
+    EXPECT_TRUE(praenora::detail::beyond_asyncapi_subset(
+                    json::parse(R"({"properties": {"p": {"$ref": "#/definitions/n", "maximum": 1}},
+                                    "definitions": {"n": {"type": "number"}}})"))
+                    .empty());
+}
+
 // A default in the schema a property points at is applied to the absent property, in both dialects.
 TEST(Schema, DefaultsBehindReferencesAreApplied) {
     const CompiledSchema draft07(json::parse(R"({
@@ -590,7 +728,8 @@ TEST(Resources, EmbeddedIndexListsPrefix) {
 TEST(Resources, RuntimeIndexIsConsistent) {
     for (const auto& path : praenora::detail::list_embedded_resources("")) {
         SCOPED_TRACE(path);
-        EXPECT_TRUE(path.rfind("schemas/", 0) == 0 || path.rfind("catalog/", 0) == 0);
+        EXPECT_TRUE(path.rfind("schemas/", 0) == 0 || path.rfind("catalog/", 0) == 0 ||
+                    path.rfind("ode-uq/", 0) == 0);
         const auto bytes = praenora::detail::find_embedded_resource(path);
         ASSERT_TRUE(bytes.has_value());
         EXPECT_FALSE(bytes->empty());

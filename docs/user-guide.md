@@ -28,10 +28,11 @@ to create it, and [platforms.md](platforms.md) lists the dependencies of each pl
 
 An installation holds the tool, the runtime library, the headers, the CMake package, the schemas
 and catalog, and the license files in `share/praenora/licenses/`: this repository's MIT license
-(`praenora-runtime/LICENSE`), those of the dependencies built in the tree, and those of the
+(`praenora-runtime/LICENSE`), that of the `ode-uq-spec` schema the runtime embeds
+(`ode-uq-spec/LICENSE`), those of the dependencies built in the tree, and those of the
 directories that `PRAENORA_THIRD_PARTY_LICENSE_DIRS` names. A static or header-only library found
 installed brings its license files only through that variable, so the installation of a `dev`
-build holds `praenora-runtime/LICENSE` alone unless the variable is set
+build holds only `praenora-runtime/LICENSE` and `ode-uq-spec/LICENSE` unless the variable is set
 ([developer-guide.md](developer-guide.md#license-files)). The service providers built in the tree
 are installed too, and a build with the Python environment installs the environment with the
 provider `python`
@@ -736,8 +737,8 @@ left when it opened the run (none for most runs), which it printed to standard e
 | `SERVICE_UNAVAILABLE`, exit 3 | No usable provider offers a service that a module requires, at the major and at least the minor it asks for. The diagnostic's details list the provider search paths and each provider that offers the service's name but cannot serve it, with the reason; add `--provider-path` or set `PRAENORA_PROVIDER_PATH`, and check with `praenora providers list`. |
 | `PARAMETERS_INVALID` | A step's parameter breaks the module's parameter schema; `praenora modules inspect <name>@<version>` shows the module, and its manifest holds the schema. |
 | `SCHEMA_VIOLATION` | A misspelled key or a value of the wrong type, at the JSON pointer given. |
-| `TARGET_DATA_INVALID` | The input data: the message names the file and line ([configuration.md](configuration.md#observation-csv)). |
-| `TARGET_DATA_UNAVAILABLE` | The input's `path`: the data file does not exist, is not a file or cannot be read. |
+| `TARGET_DATA_INVALID` | The input data: the message names the file and line ([configuration.md](configuration.md#observation-csv)); with a target descriptor, also a row that the descriptor contradicts or a descriptor that is itself wrong ([configuration.md](configuration.md#target-descriptor)). With severity warning it is a finding about data that is still used, for example rows that are never delivered. |
+| `TARGET_DATA_UNAVAILABLE` | The input's `path` or `descriptor`, or the `data.href` of its descriptor: the file does not exist, is not a file or cannot be read. |
 | `IO_ERROR`, exit 74 | A missing or unreadable file or directory (the configuration, a manifest, a catalog directory), a file that cannot be written, or an output directory with an earlier run (add `--overwrite`). A missing data file is `TARGET_DATA_UNAVAILABLE` instead (exit 3). |
 | `LIBRARY_LOAD_FAILED`, exit 4 | The operating system could not load the module library, for example because a library it needs is missing; the message holds the system's text. For a service provider, located in its manifest, `details.reason` names the check that failed: `start` (the provider's own error in `details.cause`), `identity` (a stale provider manifest), `service`, `conflict` or `library`. |
 | `STEP_FAILED`, exit 1 | A module returned an error. Its own code and message are in the error's `cause`; its log records are on the logger `module.<step>`. |

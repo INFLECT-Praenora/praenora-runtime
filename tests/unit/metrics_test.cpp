@@ -865,7 +865,7 @@ TEST(StatusJson, CallOutcomeNamesAreTheSchemasOutcomes) {
     const json schema = json::parse(praenora::detail::SchemaRegistry::builtin().text_for_kind(
         "status-snapshot", praenora::detail::parse_semver("0.1.0")));
     const json& names =
-        schema.at("definitions").at("call_timings").at("properties").at("outcome").at("enum");
+        schema.at("$defs").at("call_timings").at("properties").at("outcome").at("enum");
     std::vector<std::string> outcomes;
     for (const CallOutcome outcome :
          {CallOutcome::succeeded, CallOutcome::failed, CallOutcome::timed_out,

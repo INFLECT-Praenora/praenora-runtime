@@ -90,6 +90,21 @@ void set_stack_percent_for_testing(int percent);
 // For tests only: the byte budget of a validation that stays on the caller's thread.
 std::size_t stack_inline_budget_for_testing();
 
+// What a 2020-12 `schema` uses that AsyncAPI 3.0.0 (draft-07 JSON Schema) cannot express, as
+// "<pointer> (<keywords>)": prefixItems, unevaluatedItems, unevaluatedProperties,
+// dependentRequired, dependentSchemas, $dynamicRef, $dynamicAnchor, $anchor, minContains,
+// maxContains (2020-12 has them, draft-07 does not), dependencies, additionalItems and an `items`
+// that is an array (draft-07 has them and 2020-12 does not, so the runtime ignores what a reader
+// of the export applies), an `$id` other than the root's, nesting deeper than 256 levels, and
+// keywords beside a "$ref", which the export drops: all but title, description, $comment and
+// examples, and at the root of the schema all but those four, $schema, $id, $defs and definitions
+// (they describe the schema document, not the data). Entries of the root `$defs` that no
+// reference reaches, the root's own "$ref" included, are not looked at: the export inlines
+// references and erases `$defs`, so they never appear in a document. The schemas of message
+// types and the envelope are embedded in AsyncAPI documents, so the catalog refuses a message
+// type whose schema is in this list. Empty for a schema that is not 2020-12.
+std::vector<std::string> beyond_asyncapi_subset(const nlohmann::json& schema);
+
 } // namespace praenora::detail
 
 #endif // PRAENORA_RUNTIME_DOCUMENT_SCHEMA_HPP
