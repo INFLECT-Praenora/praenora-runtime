@@ -8,7 +8,8 @@
   [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
 The control API lets another process watch and stop a run over HTTP: its status snapshot, its
-metrics, its run record and its latest outputs; in serve mode it also opens runs on request, only
+metrics, its run record, its latest outputs and the warnings of the validation that opened it; in
+serve mode it also opens runs on request, only
 from configurations an operator placed under a configuration directory, with run directories it
 chooses itself. It is a front end over the public C++ API, beside the `praenora` tool and the
 Python package: the runtime library holds no server, and an application that embeds it opens no
@@ -120,6 +121,8 @@ A web page that a browser shows MUST NOT be able to call a control route:
 
 - Status snapshots name the run's directories by placeholders (`PathForm::placeholders`, as the
   status file does; [observability.md](observability.md#known-directories-in-the-files-of-a-run)).
+- The diagnostics of a run ([below](#the-diagnostics-of-a-run)) name them by the same
+  placeholders: a data file beside the configuration is `<configuration>/obs.csv`.
 - Run entries name configurations and output directories relative to their roots, never by
   absolute paths, and so do the server's own error messages. Where the server's error carries the
   error that `Runtime::open()` threw (`details.cause` of the `IO_ERROR` that says it cannot tell
@@ -230,7 +233,10 @@ run starts, and closes when the run is over, its requests in flight answered; th
 its summary and exits as it does without a listener (with `--json`, the one document of the run).
 SIGINT or SIGTERM stops the run, as without a listener. The one run of the process is served, as
 id `1`; `POST /v0/runs` and `DELETE /v0/runs/{id}` answer 404. Its entry's `configuration` is the
-configuration file's name, and its `output` is null.
+configuration file's name, and its `output` is null. The warnings of the validation that opened
+the run go to standard error when it is opened, as without a listener
+([error-taxonomy.md](error-taxonomy.md#how-errors-are-reported)), and `GET /v0/runs/1/diagnostics` answers
+them.
 
 ### Serve mode
 
@@ -257,6 +263,15 @@ configuration file's name, and its `output` is null.
   When where such an error lies cannot be told (a path that cannot be resolved), the answer is an
   `IO_ERROR` of its own (500), its details `{"output", "cause"}`.
 - **`created_at`** is the wall-clock time the server opened the run.
+- **Warnings.** When the validation that opened run `k` left warnings or notes (the configuration
+  is valid, as with data rows before the run's start), the tool prints them to standard error
+  once the run is started and before the `POST` is answered: the line
+  `praenora: run <k> (<configuration>) was opened with <n> warning(s) or note(s) of its
+  validation:`, then one line per diagnostic in the compiler-style format, with absolute paths,
+  as `praenora run` prints its own (the lines of one run together, also when several runs are
+  opened at once). A run without any prints nothing. `GET /v0/runs/<k>/diagnostics` answers the
+  same diagnostics for as long as the server holds the run; the run's log file does not hold
+  them.
 - **`--max-runs N`** (default 16, at least 1): the runs held at once, running and finished, opens
   in progress included; a `POST` beyond it answers 503 `RESOURCE_EXHAUSTED`. `DELETE` frees a
   place.
@@ -317,6 +332,7 @@ path.
 | `GET /v0/runs/{id}/metrics` | read | 200 `Workflow::metrics_json()` |
 | `GET /v0/runs/{id}/record` | read | 200 `Workflow::run_record_json()`, compact; 409 `INVALID_STATE` before it exists |
 | `GET /v0/runs/{id}/outputs` | read | 200 `Workflow::latest_outputs_json()` |
+| `GET /v0/runs/{id}/diagnostics` | read | 200 the warnings and notes of the validation that opened the run, a validation report, `PathForm::placeholders` (`Workflow::diagnostics_json(PathForm::placeholders)`; [below](#the-diagnostics-of-a-run)) |
 | `POST /v0/runs/{id}/stop` | control | 202 the entry, after `Workflow::request_stop()` (idempotent: `stop` twice is 202 twice) |
 | `DELETE /v0/runs/{id}` | control | serve mode: 204 for a finished run; 409 `INVALID_STATE` while it runs; run mode: 404 |
 | `GET /metrics` | read | 200 the Prometheus text of every run ([below](#prometheus-text)) |
@@ -340,6 +356,24 @@ path.
 | `created_at` | When the server opened the run, RFC 3339 UTC with nine fractional digits. |
 | `output` | Serve mode: `run-<k>`, the run's directory under the output root; run mode: null. |
 
+### The diagnostics of a run
+
+`GET /v0/runs/{id}/diagnostics` answers what the validation that opened the run found and did not
+refuse, as a validation report ([error-taxonomy.md](error-taxonomy.md#how-errors-are-reported)):
+`{"ok": true, "diagnostics": [...]}`, each diagnostic with `severity` (`warning` or `note`),
+`code`, `name`, `category`, `message`, `location` and, when set, `step`, `module` and `details`.
+A run whose validation found nothing answers `{"ok": true, "diagnostics": []}`.
+
+- The report is fixed when the run is opened and answered in every state of the run, in both
+  modes.
+- The message, the `file` of the location and the strings of the details name the run's
+  directories by placeholders, as a status snapshot's error records do
+  ([observability.md](observability.md#known-directories-in-the-files-of-a-run)).
+- The run entry does not hold them: the entry of `POST /v0/runs` and of the run list stays as
+  small as it is, and a client that opens a run asks this route once.
+- A configuration that does not validate opens no run: its errors, with the warnings found
+  beside them, are the validation report of the 422 ([below](#the-body-of-post-v0runs)).
+
 ### The body of `POST /v0/runs`
 
 A JSON object (UTF-8):
@@ -349,6 +383,7 @@ A JSON object (UTF-8):
 | `configuration` | Required: the configuration's name ([Configuration names](#configuration-names)). |
 | `seed`, `ticks` | Integers from 0 to 2^53-1 (`-0` is 0); the run's overrides. |
 | `trace_messages` | A boolean: trace every message to `trace/messages.jsonl`. |
+| `trace_timings` | A boolean: write the run's timing profile to `trace/timings.json` ([observability.md](observability.md#timing-profile)). |
 | `isolation` | `"in-process"` or `"process"`: every step's isolation. |
 
 A field of another name, a value of another type (`1.0` is not an integer), a value out of range
@@ -385,8 +420,9 @@ order:
   or `control`), its `id` path parameter, its request body and its responses (the success, each
   error status it answers, and 500).
 - `components.schemas` holds the API's own schemas (`Health`, `ServerInfo`, `RunEntry`,
-  `RunList`, `RunRequest`, `StopRequest`, `Metrics`, `MetricPoint`, `Outputs`, `Error`,
-  `OpenApiDocument`, `PrometheusText`), written to be valid in JSON Schema draft-07 and 2020-12
+  `RunList`, `RunRequest`, `StopRequest`, `Metrics`, `MetricPoint`, `Outputs`,
+  `ValidationReport`, `Diagnostic`, `Error`, `OpenApiDocument`, `PrometheusText`), written to be
+  valid in JSON Schema draft-07 and 2020-12
   alike (no `definitions`, no `dependencies`), and, verbatim with their `$schema` and `$id`, the
   runtime's embedded `status-snapshot`, `run-record` and `pmp-envelope` schemas, as
   `Runtime::schema()` gives them.
@@ -397,9 +433,10 @@ order:
   ([testing.md](../testing.md#golden-files)); `OpenApi.DocumentMatchesCommittedFile` compares it
   with the generated document byte for byte, and `OpenApi.EveryRouteIsDocumented` checks that it
   holds every route of the table and nothing else (label `protocol`).
-- OpenAPI 3.1's schema dialect is JSON Schema 2020-12, and the runtime's schemas are draft-07
-  (OQ-2): OpenAPI 3.1 allows a schema to name its own dialect with `$schema`. Checking the
-  document with official OpenAPI tooling is not yet verified.
+- OpenAPI 3.1's schema dialect is JSON Schema 2020-12, and so is that of the runtime's schemas
+  ([ADR-0047](../adr/ADR-0047-json-schema-dialects-and-validator.md)); each still names its
+  dialect with `$schema`. Checking the document with official OpenAPI tooling is not yet
+  verified.
 
 ## Prometheus text
 
@@ -413,15 +450,25 @@ order:
 | `praenora.step.invocation.duration` | `praenora_step_invocation_duration_nanoseconds`, a summary: `{quantile="0"}` the minimum and `{quantile="1"}` the maximum (both left out at count 0), `_sum` and `_count` |
 | its `last` | `praenora_step_invocation_last_duration_nanoseconds`, a gauge |
 | `praenora.workflow.ticks` | `praenora_workflow_ticks_total`, a counter |
-| `praenora.workflow.tick.duration` | `praenora_workflow_tick_duration_nanoseconds`, a gauge |
+| `praenora.workflow.tick.duration` | `praenora_workflow_tick_duration_nanoseconds`, a summary, as the step's |
+| its `last` | `praenora_workflow_tick_last_duration_nanoseconds`, a gauge |
 | `praenora.workflow.uptime` | `praenora_workflow_uptime_nanoseconds`, a gauge |
+| `praenora.step.invocation.time` | `praenora_step_invocation_time_nanoseconds_total`, a counter |
+| `praenora.step.call.duration` | `praenora_step_call_duration_nanoseconds`, a gauge |
+| `praenora.step.load.duration` | `praenora_step_load_duration_nanoseconds`, a gauge |
+| `praenora.step.service.calls` | `praenora_step_service_calls_total`, a counter |
+| `praenora.step.service.time` | `praenora_step_service_time_nanoseconds_total`, a counter |
+| `praenora.workflow.tick.time` | `praenora_workflow_tick_time_nanoseconds_total`, a counter |
+| `praenora.workflow.start.duration` | `praenora_workflow_start_duration_nanoseconds`, a gauge |
+| `praenora.workflow.teardown.duration` | `praenora_workflow_teardown_duration_nanoseconds`, a gauge |
 
 - The metrics come in this order, each with one `# HELP` and one `# TYPE` line and then the
   samples of every run, in id order; a metric without samples is left out, and a server without
   runs answers an empty body.
 - A sample's labels are its point's attributes, each key with every character but `A-Z a-z 0-9 _`
-  replaced by `_` (`praenora_step`, `praenora_module`, `praenora_outcome`, `praenora_workflow`),
-  in the order of `metrics_json()` (sorted), then `praenora_run_number` and
+  replaced by `_` (`praenora_step`, `praenora_module`, `praenora_outcome`, `praenora_part`,
+  `praenora_call`, `praenora_service`, `praenora_workflow`), in the order of `metrics_json()`
+  (sorted), then `praenora_run_number` and
   `praenora_run_fingerprint`, then the summary's `quantile`. Label values escape `\` as `\\`, `"`
   as `\"` and the line feed as `\n`. Every line ends in a line feed.
 - Points of other names, and points that lack the fields they map, are left out.

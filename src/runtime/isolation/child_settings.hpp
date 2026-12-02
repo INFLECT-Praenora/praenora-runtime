@@ -80,6 +80,11 @@ struct ChildSettings {
     // requests (it may be up to 128 MiB): a module host that does not, because it stopped reading
     // its channel, breaks the channel's protocol, and is killed.
     std::chrono::nanoseconds store_reply_wait{std::chrono::seconds(30)};
+    // Whether the module host keeps the timed events of each call's service calls and lookups and
+    // sends them with the call's timing report (docs/specs/process-isolation.md#timing-reports):
+    // the engine sets it when the run writes a timing profile. The report's totals are sent either
+    // way.
+    bool timing_events = false;
 };
 
 // How a module host crashed, from the details of a MODULE_CRASHED: "was ended by signal 11

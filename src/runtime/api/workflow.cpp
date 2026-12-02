@@ -48,7 +48,8 @@ private:
 } // namespace
 
 Workflow::Impl::Impl(std::shared_ptr<const detail::RuntimeContext> runtime_context,
-                     detail::ValidatedWorkflow workflow, const LogOptions& logging, bool overwrite)
+                     detail::ValidatedWorkflow workflow, const LogOptions& logging, bool overwrite,
+                     std::chrono::steady_clock::time_point opened)
     : context(std::move(runtime_context)) {
     const std::optional<std::filesystem::path> output_path = workflow.config.output_dir;
     if (output_path) {
@@ -82,6 +83,9 @@ Workflow::Impl::Impl(std::shared_ptr<const detail::RuntimeContext> runtime_conte
     }
 
     detail::EngineSettings settings;
+    settings.opened = opened;
+    settings.open_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - opened);
     settings.logs = logs.get();
     settings.metrics = &metrics;
     settings.services = &context->services;
@@ -278,5 +282,18 @@ const std::string& Workflow::fingerprint() const noexcept { return impl_->engine
 const std::string& Workflow::output_dir() const noexcept { return impl_->output_dir; }
 
 std::uint64_t Workflow::run_number() const noexcept { return impl_->run_number; }
+
+const ValidationReport& Workflow::diagnostics() const noexcept { return impl_->diagnostics; }
+
+std::string Workflow::diagnostics_json(PathForm form) const {
+    if (form != PathForm::placeholders) {
+        return impl_->diagnostics.to_json();
+    }
+    ValidationReport named = impl_->diagnostics;
+    for (Diagnostic& diagnostic : named.diagnostics) {
+        impl_->anchors->apply_to_diagnostic(diagnostic);
+    }
+    return named.to_json();
+}
 
 } // namespace praenora

@@ -6,11 +6,12 @@
   [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
 The runtime reports what a run is doing through structured logs, in-process metrics, status
-snapshots with a health value, an optional status file that other processes can read, and an
-optional message trace. Logs and metrics follow the names of the OpenTelemetry log data model and
-metric conventions, and the runtime can export both to an OpenTelemetry collector over OTLP/HTTP
-with the JSON encoding ([OTLP export](#otlp-export)); tracing spans are not exported. Everything
-here is available from C++, the CLI and Python.
+snapshots with a health value, an optional status file that other processes can read, an optional
+message trace, and an optional [timing profile](#timing-profile) of where the run's time went
+([ADR-0046](../adr/ADR-0046-timing-profile-of-a-run.md)). Logs and metrics follow the names of
+the OpenTelemetry log data model and metric conventions, and the runtime can export both to an
+OpenTelemetry collector over OTLP/HTTP with the JSON encoding ([OTLP export](#otlp-export));
+tracing spans are not exported. Everything here is available from C++, the CLI and Python.
 
 ## Logs
 
@@ -21,8 +22,8 @@ unaffected.
 | Logger | What it records | Events |
 |---|---|---|
 | `praenora.runtime` | The `Runtime`. | `runtime.ready` (module and provider search paths, number of modules, providers and catalog entries: `praenora.module_search_paths`, `praenora.provider_search_paths`, `praenora.modules`, `praenora.providers`, `praenora.catalog_entries`); the OTLP export's `telemetry.setting_ignored` (warn, with `praenora.variable` and `praenora.reason`) and `telemetry.export_failed` (warn, with `praenora.signal`, `praenora.failures` and `praenora.reason`) ([OTLP export](#otlp-export)) |
-| `praenora.engine` | A run. | `run.started` (with `praenora.workflow`, `name@version`), `step.ready`, `invocation.completed`, `tick.completed` (with `praenora.logical_time`), `run.completed`, `run.stopped`, `run.failed` (with `praenora.code`, the name of the error code, unless the run failed while it was being ended), `run.output_failed`, `trace.skipped`, `teardown.finalize_failed`, `teardown.destroy_failed` (a `destroy` that did not return within its deadline plus the cancellation grace, or whose module host crashed), `teardown.skipped` (an instance left as it is: kept, or gone with the module host that a stop ended before it took a call; with `praenora.state`, the instance's state) |
-| `module.<step>` | The messages a step's module logs through the host API, and events about the step's instance. | `call.deadline`, `instance.unresponsive`, `call.refused`, `call.failed`, `library.refused` (a call not made: an abandoned call may still be running in the library), `instance.kept` (an instance kept because its `finalize` or `destroy` was refused), `service.lookup`; for an instance in a module host ([process-isolation.md](process-isolation.md)), with the attributes `praenora.module` and `praenora.pid`: `module_host.started` (debug), `module_host.exited` (debug), `module_host.terminated` (warn: killed after a call that never returned, after it did not exit when asked, when a stop came during its start, its load or the write of a call, or when it broke the channel's protocol while it was being ended), `module_host.crashed` (error: how it ended, or how it broke the channel's protocol), `module_host.directory_left` (warn: its temporary directory, under the restricted sandbox profile, could not be removed, and is left); for a module host that shares compiled models ([process-isolation.md](process-isolation.md#shared-compiled-models)), with the attributes `praenora.module`, `praenora.pid`, `praenora.provider` and `praenora.key`: `compiled_models.hit` (debug, with `praenora.size`), `compiled_models.miss` (debug), `compiled_models.saved` (debug, with `praenora.size` and `praenora.evicted`), `compiled_models.refused` (debug: over a limit, with `praenora.key_size` and `praenora.size`) |
+| `praenora.engine` | A run. | `run.started` (with `praenora.workflow`, `name@version`), `step.ready`, `invocation.completed`, `tick.completed` (with `praenora.logical_time`), `run.completed`, `run.stopped`, `run.failed` (with `praenora.code`, the name of the error code, unless the run failed while it was being ended), `run.output_failed`, `trace.skipped` (warn: a message trace or a timing profile asked for, which a run without an output directory does not write; with `praenora.trace`, `messages` or `timings`), `trace.failed` (warn: the [timing profile](#timing-profile) could not be written and ends there; with `praenora.trace` `timings`), `teardown.finalize_failed`, `teardown.destroy_failed` (a `destroy` that did not return within its deadline plus the cancellation grace, or whose module host crashed), `teardown.skipped` (an instance left as it is: kept, or gone with the module host that a stop ended before it took a call; with `praenora.state`, the instance's state) |
+| `module.<step>` | The messages a step's module logs through the host API, and events about the step's instance. | `call.deadline`, `instance.unresponsive`, `call.refused`, `call.failed`, `library.refused` (a call not made: an abandoned call may still be running in the library), `instance.kept` (an instance kept because its `finalize` or `destroy` was refused), `service.lookup`, `service.untimed` (debug, once per step and service: a provider table of `praenora.simulation@0`, `praenora.model-conversion@0` or `praenora.python@0` handed out as it is, because its header is not the one this runtime was built with, so that its calls count as the module's own time; [runtime-services.md](runtime-services.md#timing)); for an instance in a module host ([process-isolation.md](process-isolation.md)), with the attributes `praenora.module` and `praenora.pid`: `module_host.started` (debug), `module_host.exited` (debug), `module_host.terminated` (warn: killed after a call that never returned, after it did not exit when asked, when a stop came during its start, its load or the write of a call, or when it broke the channel's protocol while it was being ended), `module_host.crashed` (error: how it ended, or how it broke the channel's protocol), `module_host.directory_left` (warn: its temporary directory, under the restricted sandbox profile, could not be removed, and is left), `module_host.timing_dropped` (debug: a call's timing report that was not one, came twice, after its result or for no call in flight, or did not fit the call's window, dropped, the call's module time unknown), `module_host.timing_missing` (debug: a call answered without its timing report, its module time unknown; [process-isolation.md](process-isolation.md#timing-reports)); for a module host that shares compiled models ([process-isolation.md](process-isolation.md#shared-compiled-models)), with the attributes `praenora.module`, `praenora.pid`, `praenora.provider` and `praenora.key`: `compiled_models.hit` (debug, with `praenora.size`), `compiled_models.miss` (debug), `compiled_models.saved` (debug, with `praenora.size` and `praenora.evicted`), `compiled_models.refused` (debug: over a limit, with `praenora.key_size` and `praenora.size`) |
 | `module.check` | Module messages during the contract checks, and events about the checks' instances. | the events of `module.<step>` |
 | `provider.<name>` | The messages a service provider logs through its host, with the attribute `praenora.provider` (`name@version`), and events about it, in the logs of the run (or, for `validate --load` and the contract checks, of the `Runtime`) that loaded it last ([runtime-services.md](runtime-services.md#loading)); from a provider in a step's module host too, with the same attributes ([process-isolation.md](process-isolation.md#service-providers)). | `provider.loaded` (once per process, a module host's included, with `praenora.library_sha256`) |
 
@@ -96,10 +97,14 @@ Each run keeps an in-process metrics registry:
   error. An invoke that never reached the module is not an invocation: one refused because an
   abandoned call may still be running in its library is only the step's last error, and one stopped
   while it waited for its turn at the library is not counted at all
-  ([threading-and-ownership.md](threading-and-ownership.md#concurrency-across-instances));
+  ([threading-and-ownership.md](threading-and-ownership.md#concurrency-across-instances)). Beside
+  them, where the time went: the invocations' time by part, the duration of each lifecycle call
+  made, the time to load the module and what the step used of each service (all of it is in the
+  step's `timings` of the [status snapshot](#status-snapshot));
 - per workflow: the state, the start time, the uptime (on the steady clock, frozen when the run
-  ends), the ticks completed, the current tick and its logical time, the last tick's duration and
-  the last error.
+  ends), the ticks completed, the current tick and its logical time, the ticks' durations (the
+  last, the total, the minimum and the maximum), the last error and, as for a step, where the time
+  went: the ticks' time by part, and the time to start and to tear down.
 
 `Workflow::metrics_json()` (Python `Workflow.metrics()`) exports them as points named in
 OpenTelemetry style, every attribute key with the prefix `praenora.`,
@@ -109,9 +114,21 @@ OpenTelemetry style, every attribute key with the prefix `praenora.`,
 |---|---|---|---|---|
 | `praenora.step.invocations` | counter | `{invocation}` | `praenora.step`, `praenora.module`, `praenora.outcome` | The step's invocations with that outcome; one point per outcome, zeros included. |
 | `praenora.step.invocation.duration` | summary | `ns` | `praenora.step`, `praenora.module` | `{count, sum, min, max, last}`. |
+| `praenora.step.invocation.time` | counter | `ns` | `praenora.step`, `praenora.module`, `praenora.part` (`prepare`, `library_wait`, `transport`, `module`, `services`, `check`, `validation`) | The part's total over the invocations; one point per part, zeros included. |
+| `praenora.step.call.duration` | gauge | `ns` | `praenora.step`, `praenora.module`, `praenora.call` (`create`, `initialize`, `finalize`, `destroy`) | The call's duration; one point per call made, none for a call not made yet. |
+| `praenora.step.load.duration` | gauge | `ns` | `praenora.step`, `praenora.module` | The time to load the step's module; no point until measured. |
+| `praenora.step.service.calls` | counter | `{call}` | `praenora.step`, `praenora.module`, `praenora.service` (`name@major`) | The calls through the service's functions; one point per service in the step's `timings.services`, in the order of the keys. |
+| `praenora.step.service.time` | counter | `ns` | `praenora.step`, `praenora.module`, `praenora.service` | The time of those calls; one point per service, as `praenora.step.service.calls` has. |
 | `praenora.workflow.ticks` | counter | `{tick}` | `praenora.workflow` (`name@version`) | The ticks completed. |
-| `praenora.workflow.tick.duration` | gauge | `ns` | `praenora.workflow` | The last tick's duration. |
+| `praenora.workflow.tick.duration` | summary | `ns` | `praenora.workflow` | `{count, sum, min, max, last}` over the ticks: `count` is the ticks completed, and all five are 0 before the first tick. |
 | `praenora.workflow.uptime` | gauge | `ns` | `praenora.workflow` | The uptime. |
+| `praenora.workflow.tick.time` | counter | `ns` | `praenora.workflow`, `praenora.part` (`inputs`, `steps`, `outputs`, `other`) | The part's total over the ticks; one point per part, zeros included. |
+| `praenora.workflow.start.duration` | gauge | `ns` | `praenora.workflow` | The time to start the run; no point until measured. |
+| `praenora.workflow.teardown.duration` | gauge | `ns` | `praenora.workflow` | The time to tear the run down; no point until measured. |
+
+The points come in this order: per step, in schedule order, the invocation counters, the duration
+summary, the time by part, the calls, the load and the services; then the workflow's, in the order
+of the table. The snapshot's `open_ns` and `providers_ns` are in no point.
 
 ## Status snapshot
 
@@ -126,9 +143,86 @@ from a copy of the metrics, so it never waits for a module call.
 | `kind`, `format_version` | `status-snapshot`, `0.1.0`. |
 | `generated_at` | When the snapshot was taken. |
 | `runtime_version`, `pid` | The runtime's version and the process id. |
-| `workflow` | `name`, `version`, `fingerprint`, `state`, `health`, `started_at`, `uptime_ns`, `ticks_completed`, `current_tick` (the last completed tick), `logical_time`, `last_tick_duration_ns`, `last_error`. |
-| `steps[]` | Per step, in schedule order: `step`, `module_name`, `module_version`, `state`, `invocations`, `succeeded`, `failed`, `timed_out`, `cancelled`, `last_duration_ns`, `total_duration_ns`, `min_duration_ns`, `max_duration_ns`, `mean_duration_ns`, `last_invocation_at`, `last_success_at`, `last_error`. |
+| `workflow` | `name`, `version`, `fingerprint`, `state`, `health`, `started_at`, `uptime_ns`, `ticks_completed`, `current_tick` (the last completed tick), `logical_time`, `last_tick_duration_ns`, `total_tick_duration_ns`, `min_tick_duration_ns`, `max_tick_duration_ns`, `mean_tick_duration_ns`, `timings`, `last_error`. |
+| `steps[]` | Per step, in schedule order: `step`, `module_name`, `module_version`, `state`, `invocations`, `succeeded`, `failed`, `timed_out`, `cancelled`, `last_duration_ns`, `total_duration_ns`, `min_duration_ns`, `max_duration_ns`, `mean_duration_ns`, `last_invocation_at`, `last_success_at`, `timings`, `last_error`. |
 
+- Durations are integers of nanoseconds on the steady clock, never below 0 (a negative duration
+  counts as 0), and `mean_tick_duration_ns` is a number. The four tick statistics
+  (`total_tick_duration_ns`, `min_tick_duration_ns`, `max_tick_duration_ns` and
+  `mean_tick_duration_ns`) are over the ticks completed and are 0 before the first tick, as the
+  step's own statistics are; `last_tick_duration_ns` is the last tick's.
+- The workflow's `timings` is `{open_ns, start_ns, providers_ns, teardown_ns, tick_inputs_ns,
+  tick_steps_ns, tick_outputs_ns, tick_other_ns}`. `open_ns` is the time to open the workflow
+  (reading and validating the configuration, discovery, the digests and the fingerprint, until the
+  run's engine is built), `start_ns` the whole start (the output directory, the providers, and
+  every step's load, create and initialize, until the run is ready, or until it ends while it
+  starts), `providers_ns` the part of the start that loaded the providers in the process, and
+  `teardown_ns` the whole teardown (finalize and destroy of every step, and the module hosts'
+  exits); each is null until measured. The last four are totals over the ticks: reading the
+  workflow's inputs and making and validating their envelopes (`tick_inputs_ns`), the steps'
+  invocations, the sum of their whole times (`tick_steps_ns`), recording the workflow's outputs
+  and flushing the output files and the message trace (`tick_outputs_ns`) and what is left of each
+  tick's duration, never below 0 (`tick_other_ns`: the tick's bookkeeping, among it the metrics
+  and logs of each invocation once its time is measured).
+- A step's `timings` is `{load_ns, calls, invocations, services}`. `load_ns` is the time to load the
+  step's module (below), null until measured. `calls` is `{create, initialize, finalize, destroy}`,
+  each null until that call is made, then `{outcome, duration_ns, library_wait_ns, transport_ns,
+  module_ns, services_ns}`: `outcome` is `succeeded`, `failed`, `timed_out`, `cancelled`,
+  `unresponsive`, `refused` or `crashed`, and `duration_ns` is the whole time the caller spent on
+  the call, with the wait for the library's gate. `invocations` is `{prepare_ns, library_wait_ns,
+  transport_ns, module_ns, services_ns, check_ns, validation_ns}`, the invocations' time by part
+  added up over the run (all 0 before the first), every invocation that is counted included,
+  whatever its outcome. The parts of one invocation add up to its whole time on the run's thread:
+  `prepare_ns` gathers the step's inputs, builds the invocation document and writes the message
+  trace's `in` records, until the call comes to the library's gate; `library_wait_ns` is the wait
+  for the library's gate
+  ([threading-and-ownership.md](threading-and-ownership.md#concurrency-across-instances)), next to
+  nothing when it was free; `transport_ns` is the hand-off to the instance's thread and back, as the
+  run's thread sees it: the time from the end of the wait until the call is back with the engine,
+  less the module's own time (so the bookkeeping before the call is posted and the caller's wake-up
+  after the module returned are in it, besides the passage to and from the instance's thread);
+  `module_ns` is the module's own time, inside its function, less `services_ns`, never below 0;
+  `services_ns` is the time inside the services' functions during the call; `validation_ns` is the
+  validation of the outputs' data against their message types and of their envelopes against
+  `pmp-envelope`, 0 with validation `off`; and `check_ns` is the rest, from the call's return to the
+  engine: reading and checking the result, building the output envelopes, writing the message
+  trace's `out` and lookup records and routing the messages. Where the module's own time is unknown,
+  the whole time from the end of the wait until the call is back counts as `module_ns` (less
+  `services_ns`) and `transport_ns` is 0: an unresponsive call, a crashed or killed module host,
+  and a call into a module host whose timing report was missing or dropped. A call into a module
+  host takes the module's own time and its services from the module host's report
+  ([process-isolation.md](process-isolation.md#timing-reports)); its `transport_ns` holds the
+  channel both ways and the module host's own work too. `services_ns` of a call is the time inside
+  the forwarding tables' functions ([runtime-services.md](runtime-services.md#timing)) during the
+  call: what the module's calls through them took while the call was in flight, from any thread of
+  the module, until the call returned to the instance (or was abandoned); in a module host, those it
+  measured until the call returned there. The call's lookups through `get_service` are not in it:
+  their time stays in `module_ns`, and each service's `lookups` and `lookup_ns` below count them.
+  The invocation's duration above (from posting the call to the instance's thread until the module
+  returned) is not one of the parts. A lifecycle call's parts have the same meaning and add up to
+  its `duration_ns`, the wait and the time after it until the call is back (which holds the call's
+  duration from posting it until the module returned); a call that was refused, or stopped while it
+  waited for its library, has the wait and, as its `transport_ns`, the time until its refusal is
+  back with the engine (the module is not called). `load_ns` is the time to load the module's
+  library in the runtime's process (near 0 when another step loaded it already), or to start the
+  step's module host until it has loaded its providers and the module. `services` maps the service
+  keys (`<name>@<major>`, sorted) to `{calls, total_ns, lookups, lookup_ns}`: the calls through the
+  service's forwarding table and their time, and the lookups of the service through the host API's
+  `get_service` and their time, over the whole run, calls and lookups made between the calls into
+  the module (from its own threads, or by a call that never returned) included, which are in no
+  call's `services_ns` (they join the step's totals at the end of each tick and at the teardown). It
+  lists, from the start, every service of the step's of the three timed kinds
+  (`praenora.simulation@0`, `praenora.model-conversion@0` and `praenora.python@0`) that resolved for
+  the run, at zero until used, and every other key the module looked up, as it asked for it (a name
+  of at most 256 bytes; at most 64 such keys per step, beyond which a lookup of a new key is not
+  counted); so it is an empty object only for a step that has none of those services and looked
+  nothing up. A step in a module host counts them as one in the runtime's process does, from the
+  module host's reports, under the same caps across all of them
+  ([process-isolation.md](process-isolation.md#timing-reports)): what its module used between its
+  calls joins the step's totals with the next call's report, and what it used after its last report
+  (after its `destroy`), or during a call that crashed its module host or was killed, is not
+  counted. The totals stop at 2^63 - 1 ns and 2^53 - 1 calls or lookups instead of overflowing,
+  which only a module host's reports can reach. Every key is always written.
 - Workflow states: `created`, `starting`, `ready`, `running`, `stopping`, `completed`, `stopped`,
   `failed`. `stopping` is shown only while a stop or a failure winds the run down.
 - Step states are the instance states of the [module ABI](module-abi.md#lifecycle), `busy` during
@@ -206,6 +300,13 @@ in the form `absolute`, the CLI's error output and the logs) keeps absolute path
   pointer, which can read like a path under a directory at the root, as `/library/path` does
   under a search path `/library`) are left as they are, and so are object keys and values that are
   not strings. Nothing outside the error records changes.
+- The diagnostics of the validation that opened a run (`Workflow::diagnostics()`, warnings and
+  notes) stay in the process with absolute paths, and the tool prints them so. As a document for
+  others to read, `Workflow::diagnostics_json(PathForm::placeholders)`, which the control API
+  answers ([control-api.md](control-api.md#the-diagnostics-of-a-run)), each diagnostic names the
+  directories by the same placeholders in the same parts: its `message`, the `file` of its
+  `location` and every string of its `details`; `diagnostics_json(PathForm::absolute)` is
+  `diagnostics().to_json()`.
 - This is best effort: a path under none of these directories is written as it is, for example a
   data file under `/scratch/<user>` or a user name that a module writes into its error document.
   The boundary rules have two edges: a directory whose name extends a known one by a character
@@ -334,10 +435,10 @@ exporter and does not wait), and the queued log records are sent then too.
 | Point of `metrics_json()` | OTLP |
 |---|---|
 | `praenora.step.invocations` counter | `sum`, `isMonotonic: true`, cumulative (`aggregationTemporality` 2), `asInt` |
-| `praenora.step.invocation.duration` summary | `summary`: `count`, `sum`, and `quantileValues` 0 (the minimum) and 1 (the maximum), left out when the count is 0 |
-| its `last` | `gauge` `praenora.step.invocation.last_duration`, unit `ns`, `asInt` |
-| `praenora.workflow.ticks` counter | `sum`, monotonic, cumulative, `asInt` |
-| `praenora.workflow.tick.duration`, `praenora.workflow.uptime` gauges | `gauge`, `asInt` |
+| `praenora.step.invocation.duration`, `praenora.workflow.tick.duration` summaries | `summary`: `count`, `sum`, and `quantileValues` 0 (the minimum) and 1 (the maximum), left out when the count is 0 |
+| their `last` | `gauge` `praenora.step.invocation.last_duration` and `praenora.workflow.tick.last_duration`, unit `ns`, `asInt` |
+| `praenora.workflow.ticks`, `praenora.step.invocation.time`, `praenora.step.service.calls`, `praenora.step.service.time` and `praenora.workflow.tick.time` counters | `sum`, monotonic, cumulative, `asInt` |
+| `praenora.workflow.uptime`, `praenora.step.call.duration`, `praenora.step.load.duration`, `praenora.workflow.start.duration` and `praenora.workflow.teardown.duration` gauges | `gauge`, `asInt` |
 
 - Each name is one metric of the request, with the points of every run in it. Sums and summaries
   start at the run's `started_at` (its open time before it starts); every point is stamped with the
@@ -413,15 +514,25 @@ run's `metrics_json()` document.
 | `praenora.step.invocation.duration` | `praenora_step_invocation_duration_nanoseconds`, a summary: `{quantile="0"}` the minimum and `{quantile="1"}` the maximum (both left out at count 0), `_sum` and `_count` |
 | its `last` | `praenora_step_invocation_last_duration_nanoseconds`, a gauge (also at count 0) |
 | `praenora.workflow.ticks` | `praenora_workflow_ticks_total`, a counter |
-| `praenora.workflow.tick.duration` | `praenora_workflow_tick_duration_nanoseconds`, a gauge |
+| `praenora.workflow.tick.duration` | `praenora_workflow_tick_duration_nanoseconds`, a summary, as the step's (the quantiles left out at count 0) |
+| its `last` | `praenora_workflow_tick_last_duration_nanoseconds`, a gauge (also at count 0) |
 | `praenora.workflow.uptime` | `praenora_workflow_uptime_nanoseconds`, a gauge |
+| `praenora.step.invocation.time` | `praenora_step_invocation_time_nanoseconds_total`, a counter |
+| `praenora.step.call.duration` | `praenora_step_call_duration_nanoseconds`, a gauge |
+| `praenora.step.load.duration` | `praenora_step_load_duration_nanoseconds`, a gauge |
+| `praenora.step.service.calls` | `praenora_step_service_calls_total`, a counter |
+| `praenora.step.service.time` | `praenora_step_service_time_nanoseconds_total`, a counter |
+| `praenora.workflow.tick.time` | `praenora_workflow_tick_time_nanoseconds_total`, a counter |
+| `praenora.workflow.start.duration` | `praenora_workflow_start_duration_nanoseconds`, a gauge |
+| `praenora.workflow.teardown.duration` | `praenora_workflow_teardown_duration_nanoseconds`, a gauge |
 
 - The metrics come in the order of the table, each with one `# HELP` and one `# TYPE` line, then
   the samples of every run, in id order; a metric without samples is left out, so a server
   without runs answers an empty body.
 - A sample's labels are its point's attributes, each key with every character but
   `A-Z a-z 0-9 _` replaced by `_` (`praenora_step`, `praenora_module`, `praenora_outcome`,
-  `praenora_workflow`), in the order of `metrics_json()` (sorted), then `praenora_run_number` (the
+  `praenora_part`, `praenora_call`, `praenora_service`, `praenora_workflow`), in the order of
+  `metrics_json()` (sorted), then `praenora_run_number` (the
   workflow's `run_number()`) and `praenora_run_fingerprint`, then the summary's `quantile`. Label
   values escape `\` as `\\`, `"` as `\"` and the line feed as `\n`.
 - Points of other names, and points that lack the fields they map, are left out.
@@ -460,17 +571,119 @@ to `trace/messages.jsonl`:
   order they happen. A tick cut short by a stop keeps the lines already written. The run record's
   `execution.trace` gives the file, its SHA-256 and the number of envelopes in it (lookup records
   and records with diagnostics only are not counted).
-- Without an output directory no trace is written, and a warning (event `trace.skipped`) says so.
+- Without an output directory no trace is written, and a warning (event `trace.skipped`, with
+  `praenora.trace` `messages`) says so.
 - Every runtime-service lookup is also logged (event `service.lookup`, debug, on the step's
   logger), traced or not, whether the service is a provider's or built in. Which provider serves
   each service of a run is recorded in the run record's reproducibility section (`services`), not
   in the trace or the logs ([reproducibility.md](reproducibility.md#run-fingerprint)).
+
+## Timing profile
+
+With `outputs.trace_timings: true` (`WorkflowOptions::trace_timings`, which wins over the
+configuration; `praenora run --trace-timings`; Python `Workflow(..., trace_timings=True)`; the
+control API's `POST /v0/runs` field `trace_timings`) and an output directory, a run writes where its
+time went, as a timeline, to `trace/timings.json`. It holds the instants that the
+[status snapshot](#status-snapshot)'s timings add up, each run's in the Chrome trace event format's
+JSON array form, which [Perfetto](https://ui.perfetto.dev) opens as a timeline (its trace processor
+answers SQL over it) and plain JSON tools read. Without an output directory no profile is written,
+and a warning (event `trace.skipped`, with `praenora.trace` `timings`) says so; the snapshot's
+timings are kept either way.
+
+- **Lines.** The file starts with `[` and a line feed. Each event is one line: its JSON, compact,
+  followed by `,` and a line feed, written whole. When the run ends, the last event, the `run`
+  span, is written without the comma, then `]` and a line feed. The runtime writes the profile on
+  the run's thread only, between the calls into modules: it keeps the lines in memory and hands
+  them to the operating system, whole lines in one write, at the end of the start, of every tick
+  and of the run, and whenever more than 1 MiB is kept. A file cut short (the process was killed)
+  ends after a complete line and without `]`, which the format allows; dropping its last comma and
+  adding `]` gives a JSON array of the events written so far.
+- **Fields.** Every event has `name`, `cat`, `ph`, `ts`, `pid` and `tid`, in that order, a complete
+  event (`ph` `X`) also `dur` after `ts`, and `args` last where it has any. `ts` and `dur` are
+  microseconds written with exactly three fractional digits, from whole nanoseconds on the steady
+  clock (never through a floating-point number's shortest form); `ts` counts from the instant the
+  workflow was opened, so the `open` span starts at `0.000`.
+- **Tracks.** `pid` is the process id: the runtime's (the snapshot's `pid`), or a module host's
+  (below). In the runtime's process, `tid` 1 is the run's thread and `tid` 1 + i the worker thread
+  of the i-th step in schedule order, the first step's `tid` being 2. Metadata events (`ph` `M`, `cat` `__metadata`, `ts` `0.000`) name the
+  process (`process_name`, args `name`: `praenora <workflow name>@<version>`) and each thread
+  (`thread_name`: `praenora:run`, and `praenora:<step>`, as the threads are named), and order them
+  (`process_sort_index` and `thread_sort_index`, args `sort_index`: the run's thread 1, then the
+  steps in schedule order). A step in a module host has no worker in the runtime's process: its
+  calls are on the run's thread, and its module host's process has a track of its own, `tid` 1 of
+  the module host's `pid`, named `praenora:<step>`, the process named
+  `praenora-module-host <step>` and ordered as the step's worker would be, with the `module` and
+  `service` spans that the module host reported.
+- **Complete events of the run's thread** (`cat` `run`, `step` or `tick`):
+
+  | Name | Category | Args | Span |
+  |---|---|---|---|
+  | `open` | `run` | | Opening the workflow, the snapshot's `open_ns`; the first span. |
+  | `start` | `run` | | The whole start, `start_ns`. |
+  | `providers` | `run` | `provider` (`name@version`) | Loading one provider in this process, one span each; together the snapshot's `providers_ns`. |
+  | `load` | `step` | `step` | Loading the step's module, or starting its module host: `load_ns`. |
+  | `create`, `initialize`, `finalize`, `destroy` | `step` | `step`, `outcome` | A lifecycle call, from its wait for the library on: its `duration_ns`. `finalize` and `destroy` lie within `teardown`. |
+  | `tick` | `tick` | `tick`, `logical_time` | One tick, its duration; a tick cut short by a stop or a failure until it ended. |
+  | `inputs`, `outputs` | `tick` | | A tick's parts `tick_inputs_ns` and `tick_outputs_ns`. |
+  | `invoke` | `step` | `step`, `tick`, `outcome` | A counted invocation, its whole time on the run's thread, from the step's turn to the end of its check, whatever its outcome. |
+  | `prepare`, `library_wait`, `call`, `check` | `step` | | The parts of an `invoke`, one after the other: `prepare_ns`, `library_wait_ns`, the call (`transport_ns`, `module_ns` and `services_ns` together: from the end of the wait until the call is back), and the check (`check_ns` and `validation_ns`). |
+  | `validation` | `step` | | Each validation of an output's data or envelope, within the `check` where it happened (so the parts stay exclusive in the snapshot, while the spans nest). |
+  | `teardown` | `run` | | The whole teardown, `teardown_ns`. |
+  | `run` | `run` | `fingerprint`, `final_state` | From the start to the end of the teardown, holding every other span of the thread but `open`; the last event. |
+
+- **Complete events of a step's worker** (or of its module host's track): `module` (`cat` `step`,
+  args `call`, the call's name, and `tick` for an invocation, `dropped` when the call had more
+  service events than are written, and, in a module host's track, `clock` `estimated` when its
+  instants were placed by their durations): the module's own time inside its function, within the
+  window of its call on the run's thread; one for each call that returned with its own time
+  measured. The steady clock of macOS and Linux is the system's, so a module host's instants are
+  written as they are when the module's span lies within the call's window; otherwise the span
+  keeps its duration and ends where the window ends, its `service` spans moved with it, and says
+  `clock` `estimated` ([process-isolation.md](process-isolation.md#timing-reports)). Within it,
+  `cat` `service`:
+
+  | Name | Args | Span |
+  |---|---|---|
+  | the function's, `<service name>.<function>`: `praenora.simulation.simulate`, `praenora.model-conversion.convert`, `praenora.python.call`, ... | `service` (the key, `<name>@<major>`) | One call through a service's forwarding table ([runtime-services.md](runtime-services.md#timing)), inside the provider's function. |
+  | `service.lookup` | `service` (the name as the module gave it), `major`, `provided` (whether a table was returned) | One lookup through the host API's `get_service`. |
+
+  Both kinds carry `thread`: `other` when the call was made on another thread of the module than
+  the step's worker, since the profile has no track per thread of a module; such a span need not
+  lie within the `module` span. At most 4096 of them are written per call (beyond them they are
+  counted in the `module` span's `dropped`); the snapshot's totals count every one. The spans of a
+  call that never returned are written too, without a `module` span.
+- **Run record.** The run record's `execution.timings` is `{"file": "trace/timings.json", "sha256",
+  "events"}`, the SHA-256 of the file's bytes and its number of events (metadata events included),
+  written at the end, outside the reproducibility section; it is `null` when no profile was
+  written ([reproducibility.md](reproducibility.md#run-record)).
+- **Failures.** A profile that cannot be written is not the run's failure: it ends there (the file
+  keeps what was written), the error (`IO_ERROR`) becomes the workflow's last error, as a status
+  file that cannot be written does, so the run's health is `degraded`, and a warning (event
+  `trace.failed`, with `praenora.trace` `timings`) says so. `execution.timings` is then `null`.
+- **Determinism and privacy.** The profile holds instants and process ids, so it differs from run
+  to run; it never enters an envelope, an output, the message trace, the reproducibility section
+  or the fingerprint, which are byte for byte the same with it and without it. It holds the
+  workflow's identity, the fingerprint, step ids, provider identities and outcomes; no paths, host
+  or user names.
+- **Overhead.** Without the profile, the runtime does no work of its own for it; the forwarding
+  tables of the services, which feed the snapshot, read the clock twice and add to a few atomic
+  counters per call whether the profile is written or not. With it, each service call or lookup
+  also appends its event to its call's list, under a short lock. With it, each span
+  is one line formatted on the run's thread from instants the snapshot's timings already read; no
+  span is written while a module call runs. Measured on macOS arm64 (a Debug build), 1000 ticks of
+  two fixture modules that do next to nothing (19030 events, about 2 MB) took 0.63 s with the
+  profile and 0.50 s without (medians of 7 runs): about 7 µs per event, the write at the end of
+  each tick included (about 55 µs a tick).
+- **Reading it.** Open the file in Perfetto (ui.perfetto.dev, *Open trace file*): each process and
+  thread is a track, the spans nest by time, and selecting a span shows its args. Perfetto's trace
+  processor and plain JSON tools (`jq`, Python's `json`) read the same file.
 
 ## Debug aids
 
 - A module's `diagnostics()` output, added to a failure's details when the manifest declares
   `features.diagnostics`.
 - The message trace.
+- The [timing profile](#timing-profile), where a run's time went, which Perfetto opens.
 - `praenora graph` (text, JSON, DOT and AsyncAPI) for a workflow's schedule and connections.
 - Named threads: `praenora:<step>` for each instance, `praenora:status` for the status file,
   `praenora:otlp` for the OTLP exporter.
@@ -482,6 +695,8 @@ to `trace/messages.jsonl`:
 - [ADR-0015](../adr/ADR-0015-observability.md): observability.
 - [ADR-0043](../adr/ADR-0043-otlp-export-of-metrics-and-logs.md): the prefix `praenora.` of
   attribute keys, and the OTLP export.
+- [ADR-0046](../adr/ADR-0046-timing-profile-of-a-run.md): where a run's time went, in the status
+  snapshot, the metrics and the timing profile, and the ticks' duration as a summary.
 - [OTLP specification](https://opentelemetry.io/docs/specs/otlp/) and
   [OpenTelemetry environment variable specification](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/).
 - [ADR-0020](../adr/ADR-0020-message-envelope-and-asyncapi.md): the message trace's records.

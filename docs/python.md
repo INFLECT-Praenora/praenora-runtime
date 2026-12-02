@@ -87,7 +87,7 @@ without the `{"ok": true, "result": ...}` around it.
 Workflow(config, module_paths=None, output_dir=None, seed=None, log_level=None, *,
          ticks=None, overwrite=False, trace_messages=None, status_file=None,
          log_format=None, log_file=None, catalog_paths=None, provider_paths=None,
-         isolation=None)
+         isolation=None, trace_timings=None)
 ```
 
 The constructor validates the configuration, with its arguments as overrides
@@ -95,8 +95,11 @@ The constructor validates the configuration, with its arguments as overrides
 loaded yet. `seed` and `ticks` are whole numbers from 0 to 2^53 - 1; `log_level` and `log_format`
 take the names of the tool's options in any case; `isolation` is `"in-process"` or `"process"`,
 exactly so, as `--isolation` takes them, and sets every step's isolation mode
-([Process isolation](#process-isolation)); `status_file=""` (like `log_file=""`) means none, in
-place of the configuration's; `None` leaves a setting to the configuration. A `with` block closes
+([Process isolation](#process-isolation)); `trace_timings=True` writes the run's timing profile to
+`<output_dir>/trace/timings.json`, as `--trace-timings` does
+([observability.md](specs/observability.md#timing-profile)); `status_file=""` (like
+`log_file=""`) means none, in place of the configuration's; `None` leaves a setting to the
+configuration. A `with` block closes
 the run when it ends.
 
 | Method or property | Does |
@@ -110,6 +113,7 @@ the run when it ends.
 | `metrics()` | `{"metrics": [...]}`: the metric points, such as `praenora.step.invocations`. |
 | `latest_outputs()` | The newest envelope of each workflow output, `{"<output>": envelope}`. |
 | `run_record()` | The run record as last written, the same document as its file, whose error records name the run's directories by placeholders such as `<output>`; `None` before the run starts. |
+| `diagnostics()` | What validation found when the run was opened and did not refuse it: the report of `validate()`, `{"ok": True, "diagnostics": [...]}`, whose diagnostics are warnings and notes (for example data rows before the run's start); `praenora run` prints the same ones. |
 | `state`, `fingerprint`, `run_number` | Read-only properties: the state name, the run fingerprint, and the run's number in the runtime that opened it (`Workflow::run_number()`), which is 1, since each `Workflow` opens its run with a runtime of its own. |
 
 ### Process isolation
@@ -370,7 +374,7 @@ uses that environment and the SWIG on `PATH` instead of downloading its requirem
 ```sh
 uv venv --python 3.12 build/wheel-tools
 uv pip install --python build/wheel-tools "scikit-build-core>=0.10"
-PREFIXES="/opt/homebrew:/path/to/json-schema-validator/prefix:$HOME/.local/opt/praenora-deps"
+PREFIXES="/opt/homebrew:/path/to/jsoncons/prefix:$HOME/.local/opt/praenora-deps"
 CMAKE_PREFIX_PATH="$PREFIXES" \
     uv build --wheel --no-build-isolation --python build/wheel-tools/bin/python -o build/wheel \
     -C cmake.define.CMAKE_OSX_DEPLOYMENT_TARGET=15.0
@@ -401,7 +405,7 @@ holds no Python environment and no provider `python`. `licenses/LICENSE` is this
 license, which scikit-build-core copies from the root by its default `wheel.license-files`
 patterns, and `METADATA` says `License: MIT`, from `pyproject.toml`'s `license = { text = "MIT" }`
 ([ADR-0040](adr/ADR-0040-mit-license.md)). The license files of the third-party code linked into
-the runtime library, such as a static json-schema-validator, are not in the wheel, whose
+the runtime library, such as a static yaml-cpp, are not in the wheel, whose
 distribution is open ([open-questions.md](open-questions.md), OQ-13). cpp-httplib, whose header is
 compiled into the runtime library for the OTLP export, is MIT-licensed too; its license file is not
 in the wheel either. The wheel built above is 1.18 MB, 13 files, and 2.8 MB once installed; beside
@@ -452,10 +456,10 @@ module host; and the test of the OTLP export skips where a local listener is ref
 ([Tests](#tests)).
 
 The runtime's third-party shared libraries are not bundled into the wheel: the macOS wheel above
-links yaml-cpp, spdlog and fmt from Homebrew by their absolute paths (json-schema-validator is
-linked statically, and nlohmann/json and cpp-httplib are header-only). Such a wheel works only
-where those libraries are installed at the same places, so it is not yet a portable binary;
-bundling and manylinux wheels are open ([open-questions.md](open-questions.md), OQ-13).
+links yaml-cpp, spdlog and fmt from Homebrew by their absolute paths (jsoncons, nlohmann/json and
+cpp-httplib are header-only). Such a wheel works only where those libraries are installed at the
+same places, so it is not yet a portable binary; bundling and manylinux wheels are open
+([open-questions.md](open-questions.md), OQ-13).
 
 ## Platform notes
 

@@ -5,6 +5,8 @@
 #   EXPECT_EXIT=<n>                its exit code (default 0)
 #   EXPECT_STDOUT_REGEX=<regex>    standard output must match
 #   EXPECT_STDERR_REGEX=<regex>    standard error must match
+#   EXPECT_STDERR_NOT_REGEX=<regex>
+#                                  standard error must not match
 #   EXPECT_STDOUT_FILE=<file>      standard output must equal the file's bytes
 #   EXPECT_JSON_PATH=<paths>       standard output is one JSON object with a value at each path:
 #                                  object keys and array indices joined by '.', for example
@@ -77,6 +79,9 @@ if(DEFINED EXPECT_STDOUT_REGEX AND NOT RUN_OUT MATCHES "${EXPECT_STDOUT_REGEX}")
 endif()
 if(DEFINED EXPECT_STDERR_REGEX AND NOT RUN_ERR MATCHES "${EXPECT_STDERR_REGEX}")
     _fail("stderr does not match '${EXPECT_STDERR_REGEX}'")
+endif()
+if(DEFINED EXPECT_STDERR_NOT_REGEX AND RUN_ERR MATCHES "${EXPECT_STDERR_NOT_REGEX}")
+    _fail("stderr matches '${EXPECT_STDERR_NOT_REGEX}'")
 endif()
 if(DEFINED EXPECT_STDOUT_FILE)
     file(READ "${EXPECT_STDOUT_FILE}" expected)

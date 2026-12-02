@@ -26,9 +26,10 @@ the protocol and every document a module sees are the same in both places, and a
 tell where it runs other than by its process id.
 
 This document describes how a workflow configuration chooses where each step's instance runs, the
-module host, how the runtime uses it for one module instance, where the service providers of its
-module run, how module hosts share compiled models, the sandbox profile a module host can apply to
-itself, and how runs, validation and the front ends use it.
+module host, how the runtime uses it for one module instance, how a module host reports the time of
+each call, where the service providers of its module run, how module hosts share compiled models,
+the sandbox profile a module host can apply to itself, and how runs, validation and the front ends
+use it.
 
 ## Terms
 
@@ -168,7 +169,7 @@ internal; this section says what flows over it, not how it is laid out.
 | From | What |
 |---|---|
 | runtime | The handshake (the channel protocol and the runtime's version). |
-| runtime | A load: the module's manifest path and SHA-256, and the library SHA-256 it expects; for each provider of the module's services, its manifest path and SHA-256, its library path and the SHA-256 validation computed, the services the module gets from it, and the lowest log level the runtime records of it; whether the step shares compiled models; and the sandbox profile, with the module host's temporary directory for the restricted one. |
+| runtime | A load: the module's manifest path and SHA-256, and the library SHA-256 it expects; for each provider of the module's services, its manifest path and SHA-256, its library path and the SHA-256 validation computed, the services the module gets from it, and the lowest log level the runtime records of it; whether the step shares compiled models; the sandbox profile, with the module host's temporary directory for the restricted one; and whether to send the timed events of each call ([Timing reports](#timing-reports)). |
 | runtime | Each call, `create`, `initialize`, `invoke`, `finalize`, `destroy` and `diagnostics`, with its document, the limits of its sinks, the lowest log level the runtime records, and whether a stop was requested before it started. |
 | runtime | A cancellation of a call, and the request to exit. |
 | runtime | The answer to a request of the shared compiled models: whether the store holds the key, and its entry. |
@@ -176,12 +177,13 @@ internal; this section says what flows over it, not how it is laid out.
 | module host | The load's result: the module's `describe()` document, its library's SHA-256 and which optional functions it has; or the load's error: code, message, location (in the module's manifest, or in the manifest of the provider it names) and details. |
 | module host | What the module writes to a call's sinks (output or error), in chunks. |
 | module host | Log records (level and message) and service lookups (name, major version, whether a table was provided); a provider's log records (the provider, level, attributes and message). |
+| module host | A call's timing report, just before its result: the module's own instants, what it used of its services during the call and between calls, and, with a timing profile, the call's timed events ([Timing reports](#timing-reports)). |
 | module host | A call's result: its status, and for `create` whether it made an instance. |
 | module host | Requests of the shared compiled models, only for a step that shares them: a load (the provider, by its index in the load, and the key), a save (the provider, the key and the entry), and the notice of a save it refused (the provider, the sizes of the key and of the entry, and the key's first 256 bytes). |
 
-- **Order.** Everything a call produced (sink writes, log records, lookups) reaches the runtime
-  before that call's result: one writer in the module host serializes the frames of all its
-  threads.
+- **Order.** Everything a call produced (sink writes, log records, lookups, its timing report)
+  reaches the runtime before that call's result: one writer in the module host serializes the
+  frames of all its threads.
 - **Untrusted input.** The runtime MUST treat every frame from a module host as untrusted. It checks
   each frame's magic, kind and length against the kind's limit before it reads the payload, and
   grows the payload only as its bytes arrive and never beyond the announced length, so a frame that
@@ -190,7 +192,9 @@ internal; this section says what flows over it, not how it is laid out.
   the payload's fields and that the frame belongs to the request in flight. A frame of the shared
   compiled models from the module host of a step that does not share them is refused at its
   header, before any of its payload is read. Any violation ends the connection, kills the module
-  host and counts as a crash with reason `protocol` ([Crashes](#crashes)).
+  host and counts as a crash with reason `protocol` ([Crashes](#crashes)); but for a timing report
+  within its frame's limit, whose content is checked and, when it is not one, dropped
+  ([Timing reports](#timing-reports)).
 - **No `SIGPIPE`.** Writes on the channel never raise `SIGPIPE`, on either side (`SO_NOSIGPIPE` on
   macOS, `MSG_NOSIGNAL` elsewhere).
 - **No write of the runtime waits for good** on a module host that stops reading its channel, or
@@ -303,7 +307,10 @@ What the module does with its host API:
   `timed_out` exactly as in the runtime's process.
 - **`get_service`.** Services are served in the module host, by the providers loaded there
   ([Service providers](#service-providers)): the module gets the table of each service its
-  manifest declares that resolved for the run, and NULL for any other, as in the runtime's process.
+  manifest declares that resolved for the run, and NULL for any other, as in the runtime's process;
+  for `praenora.simulation@0`, `praenora.model-conversion@0` and `praenora.python@0`, the module
+  host's forwarding table of the provider's, as the runtime's process hands out its own
+  ([Timing reports](#timing-reports)).
   The runtime's built-in services (those a caller registers, such as test services) are not
   offered to an instance in a module host. Each lookup is reported to the runtime, which records it
   and logs it (event `service.lookup`) as in its own process
@@ -314,6 +321,62 @@ What the module does with its host API:
 - **`self_test`** runs only in the runtime's process (the contract checks, which run every module
   there; whether they should use a module host is an open question,
   [open-questions.md](../open-questions.md), OQ-32).
+
+## Timing reports
+
+A module host measures each call into its module as the runtime measures one in its own process
+([observability.md](observability.md#status-snapshot)), and reports it to the runtime in a timing
+report, a frame of its own just before the call's result:
+
+- **What it holds.** The instants the module's function was entered and left, read just before and
+  just after it on the module host's call thread (none when the module host refused the call
+  without calling the module); what the module used of its services during the call, per service
+  key: the calls through the forwarding tables and their time, and the lookups through
+  `get_service` and their time (each timed with its report to the runtime); with a timing profile,
+  the call's timed events, each service call and lookup with its instants (at most 4096, the rest
+  counted, as in the runtime's process; [observability.md](observability.md#timing-profile)); and
+  what the module used of its services between its calls (from threads of its own) since the
+  module host's last report. Its instants are on the module host's steady clock, in nanoseconds.
+  The load says whether to send the timed events: only with a timing profile.
+- **Forwarding tables.** The module host's `get_service` hands out its own forwarding tables of
+  the public services, for the providers loaded there, under the rules of the runtime's process
+  ([runtime-services.md](runtime-services.md#timing)), so a call that a module makes through them
+  from any of its threads is charged to its instance. The debug record `service.untimed` of a
+  provider table whose header is another build's is written only in the runtime's process.
+- **Use.** The call's parts (`module_ns`, `transport_ns`, `services_ns`) come from the report as
+  from a call in the runtime's process (`services_ns` is the time of the calls through the
+  forwarding tables; the lookups' time, their reports to the runtime included, stays in
+  `module_ns`); `transport_ns` is then the rest of the call's window: the hand-off to the call's
+  thread, the channel both ways and the module host's own work. What the module used between its
+  calls joins the step's service time at the end of the tick, as for an instance in the runtime's
+  process. On macOS and Linux the steady clock is the system's, the same in every process, so the
+  runtime takes the instants as they are when the module's span lies within the call's window as it
+  saw it (from just before it wrote the call until it had the answer); otherwise it keeps the span's
+  duration, ends it at the window's end, moves the call's events with it, and the profile's `module`
+  span says so (`"clock": "estimated"`).
+- **Untrusted.** A report is untrusted input that is never worth a call. One that is not a report
+  (not JSON, a member missing, another member, a value of another type, a negative or reversed
+  instant, a time beyond 2^63 - 1, a count of calls, lookups or dropped events beyond 2^53 - 1, a
+  service key that is not `<name>@<major>`, calls of a service that is not timed, more service keys
+  or events than an instance counts), that comes twice for a
+  call, after its result or for no call in flight, or whose module span is longer than the call's
+  window, is dropped, and so is the call's report then, with a debug record of the step's logger
+  (event `module_host.timing_dropped`); a call answered without a report is noted the same way
+  (`module_host.timing_missing`). The call goes on as it would have: its module time is unknown,
+  so the whole of its window counts as `module_ns` and its `transport_ns` is 0, as for a call that
+  crashed its module host or was killed, which reports nothing. A report announced over its
+  frame's limit (1 MiB) breaks the channel's protocol, as every frame over its limit does; the
+  module host leaves out the timed events that would not fit, and counts them as dropped.
+- **The step's caps.** A report's service keys count under the caps of the step's lookups in the
+  runtime's process, which its lookups there and all its reports share: the timed services' keys
+  always, and at most 64 other keys per step, each of a name of at most 256 bytes (a U+FFFD in it
+  counted as the one byte that the module host wrote it for), the first ones that come; a key
+  beyond them is left out of the report, with what it holds and its lookup events, as a lookup of
+  it in the runtime's process is not counted. The step's totals of what the reports hold stop at
+  2^63 - 1 ns and at 2^53 - 1 calls or lookups, the largest count of the status snapshot and the
+  run record, instead of overflowing.
+- **Lost.** What the module uses of its services after its last report (from a thread of its own,
+  after `destroy`), and what a call used whose module host crashed or was killed, is not reported.
 
 ## Service providers
 
@@ -574,6 +637,10 @@ than 64 KiB as JSON is passed on without them; and a service name longer than 4 
 cut to 4 KiB. A name that long never names a service, so the lookup's result is the same; the
 message trace records it cut.
 
+A call's timing report changes nothing of the call or the run: it feeds only the timings of the
+status snapshot and the timing profile, which are outside the run's outputs, message trace,
+reproducibility section and fingerprint.
+
 ## Stops
 
 A stop (`request_stop()`, Ctrl+C, SIGTERM) reaches the call in flight through a cancellation frame.
@@ -619,6 +686,7 @@ Process isolation and a restricted profile on Linux and Windows are an open ques
 | A provider's log record's attributes | 64 KiB as JSON; a record with longer ones goes without them. |
 | A service name in a lookup | 4 KiB; a longer one is cut. |
 | The load's answer | 4 MiB; a load error beyond it is shortened, without its details. |
+| A call's timing report | 1 MiB of JSON; the timed events that would not fit are left out and counted as dropped. |
 | The handshake | 30 seconds. |
 | A key of the shared compiled models | 256 bytes; a save under a longer one is refused in the module host. |
 | An entry of the shared compiled models | 128 MiB (134217728 bytes); a larger one is refused in the module host. |
@@ -633,6 +701,8 @@ Process isolation and a restricted profile on Linux and Windows are an open ques
   models between module hosts.
 - [ADR-0039](../adr/ADR-0039-restricted-sandbox-profile-for-module-hosts.md): a restricted sandbox
   profile for module hosts.
+- [ADR-0046](../adr/ADR-0046-timing-profile-of-a-run.md): the module host's timing reports
+  ([Timing reports](#timing-reports)).
 - [ADR-0006](../adr/ADR-0006-threading-model.md): the threading model.
 - [threading-and-ownership.md](threading-and-ownership.md),
   [time-cancellation-timeouts.md](time-cancellation-timeouts.md),

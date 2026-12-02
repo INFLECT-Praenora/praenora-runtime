@@ -25,7 +25,8 @@ engine: they reach it only through `get_service`, so a module may still be built
 This document specifies services, provider manifests, the provider interface, how the runtime finds
 providers and resolves a service to one of them, which services a module sees, how runs, validation
 and the contract checks load providers, in the runtime's process or in a step's module host, how
-the run fingerprint records them, and how the runtime loads a provider. Modules declare the
+the run fingerprint records them, how the runtime times the calls a module makes to the public
+services, and how the runtime loads a provider. Modules declare the
 services they require or can use in their manifests (`requires.services`, module manifest format
 0.2; [manifest.md](manifest.md#fields)); a manifest of format 0.1 declares none.
 
@@ -272,8 +273,10 @@ A module instance's `get_service` ([module-abi.md](module-abi.md#host-api)) retu
    traced as every lookup made during a call is
    ([observability.md](observability.md#message-trace)).
 
-So a module never sees a provider service it did not declare, even when the run loaded that
-provider for another step, and a module whose manifest has format 0.1 sees no provider service at
+In a run, the table of `praenora.simulation@0`, `praenora.model-conversion@0` or `praenora.python@0`
+that a step's instance in the runtime's process receives is the runtime's forwarding table of the
+provider's, which times its calls ([Timing](#timing)). So a module never sees a provider service it
+did not declare, even when the run loaded that provider for another step, and a module whose manifest has format 0.1 sees no provider service at
 all. A declared provider service comes before a built-in service of the same name and major: the
 run fingerprint records the provider's. An instance that becomes unresponsive and is abandoned, or
 whose services the runtime withdraws (an instance kept, never to be called again, while its run goes
@@ -310,7 +313,69 @@ away), gets NULL for every service from then on, provider services included.
   that does not resolve fails that check with `SERVICE_UNAVAILABLE`, a provider that does not load
   with the loader's error (the check's message starts with the error's name), and the later checks
   are skipped. The module's instances in the checks are then served the provider services that
-  resolved, as in a run.
+  resolved, as in a run, but with the providers' own tables, never the forwarding tables of
+  [Timing](#timing).
+
+## Timing
+
+A run times what each step's module uses of the public services `praenora.simulation@0`,
+`praenora.model-conversion@0` and `praenora.python@0`, for its status snapshot and its timing
+profile ([observability.md](observability.md#status-snapshot)). In the runtime's process, the host
+API's `get_service` of a step's instance hands out, for each of these services, the runtime's
+**forwarding table** of the provider's table instead of the provider's own: a table of the same
+service, major and minor, whose every function calls the provider's with the same arguments (but the
+provider's handle in place of the runtime's) and returns its result, reading the clock just before
+and just after it; a NULL handle, and a handle that cannot be made, are refused without calling the
+provider (below). Nothing in the contract of the services or of `get_service` changes:
+
+- **Which tables.** Only these three services, and only when the provider's table header is exactly
+  the one the runtime's headers describe (`abi_major` the service's major, `abi_minor` and
+  `struct_size` those of the runtime's build, `reserved` 0). Any other table, of these services or
+  of another, is handed out as it is, and the time of its calls counts as the module's own; a debug
+  record (event `service.untimed`) says so once per step and service. The contract checks always
+  hand out the providers' tables.
+- **Lifetimes.** One forwarding table is made per provider table and process, the first time it
+  is handed out, and lives until the process ends, as the provider's does. The handles it returns
+  (`praenora_simulation_session`, `praenora_simulation_plan`, `praenora_python_object`) are the
+  runtime's, each holding the provider's handle, which every function passes to the provider; each
+  lives as long as the provider's: until the module closes or releases it with the same table, or,
+  never closed, until the process ends. A handle is used only with the table that returned it, as
+  the services' specifications already require of a module.
+- **What is not timed.** The kernel that `open_kernel` fills is the provider's, as the provider
+  filled it: its functions are called directly and are not timed, and the forwarding table's
+  `close_kernel` is the provider's own function. A NULL handle is refused by the forwarding table
+  itself, without calling the provider or counting a call, with `INVALID_ARGUMENT` and the error
+  document `{"code", "details": {"service"}, "message"}`, as canonical JSON (keys sorted), whose
+  `details.service` is the service's name (`praenora.simulation` or `praenora.python`), as the
+  provider would; the `close_*` and `release_object` functions do nothing with NULL. A handle that
+  cannot be made (out of memory) is `RESOURCE_EXHAUSTED`, with an error document of the same form,
+  before the provider is called.
+- **Which step a call is charged to.** (1) The step whose call into the module is in flight on the
+  calling thread: the instance's thread names it around each of the module's functions. Otherwise
+  (2) the step whose instance the function's `host` argument is, or else the one charged with the
+  call that made the handle the function works on; the call goes to that step's call in flight, if
+  it has one, else to its totals between calls. Otherwise (3) nowhere: the call is forwarded and not
+  counted (`describe` from a thread of the module's own, or a handle whose step's instance is
+  gone). So a handle that one step's instance made and another step's call uses on its thread is
+  charged to the step that called it.
+- **Lookups.** Each `get_service` of an instance is timed and counted per service key, whether a
+  table is returned or not, and whatever the service: the timed services' keys always, and at most
+  64 other keys per step, each of a name of at most 256 bytes, the first ones that come; a lookup of
+  a longer name, or of a new key beyond them, is not counted. The step's module host's timing
+  reports share these caps with its lookups
+  ([process-isolation.md](process-isolation.md#timing-reports)). A lookup's time is in no call's
+  `services_ns`: during a call, it stays in the module's own time (`module_ns`).
+- **Cost.** Two readings of the steady clock and a few atomic additions per call; with a timing
+  profile, the call's event is also kept under a short lock. No lock is held while a provider's
+  function runs.
+
+A step in a module host is served the module host's own forwarding tables, under the same rules
+but that the debug record `service.untimed` is written only in the runtime's process: the module
+host measures each call and lookup, reports it with the call into the module it is charged to, or,
+charged to the step between its calls, with the next call's report, and the runtime adds the
+reports to the step's totals as it adds what it measures itself
+([process-isolation.md](process-isolation.md#timing-reports)). What a module in a module host uses
+after its module host's last report, after its `destroy`, is not counted.
 
 ## Fingerprint
 
@@ -424,6 +489,8 @@ of its own ([python-service.md](python-service.md#providers-implemented-in-pytho
 - [ADR-0021](../adr/ADR-0021-runtime-services-through-host-api.md): runtime services through the
   host API.
 - [ADR-0026](../adr/ADR-0026-runtime-service-providers.md): service providers.
+- [ADR-0046](../adr/ADR-0046-timing-profile-of-a-run.md): the forwarding tables that time the
+  public services' calls ([Timing](#timing)).
 - [simulation-service.md](simulation-service.md) and
   [ADR-0027](../adr/ADR-0027-simulation-service-v0.md): the simulation service.
 - [python-service.md](python-service.md) and

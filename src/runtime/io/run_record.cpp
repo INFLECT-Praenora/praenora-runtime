@@ -94,7 +94,8 @@ void prepare_output_dir(const fs::path& dir, bool overwrite) {
 
 RunRecordWriter::RunRecordWriter(fs::path output_dir, json reproducibility, std::string fingerprint,
                                  json manifests, json isolation, RunOverrides overrides,
-                                 bool strict_validation, std::shared_ptr<const PathAnchors> anchors)
+                                 bool strict_validation, std::shared_ptr<const PathAnchors> anchors,
+                                 json inputs)
     : anchors_(std::move(anchors)) {
     if (sha256_hex(canonical_json(reproducibility)) != fingerprint) {
         throw Error(ErrorCode::INVALID_ARGUMENT,
@@ -133,7 +134,8 @@ RunRecordWriter::RunRecordWriter(fs::path output_dir, json reproducibility, std:
                    {"overrides", std::move(overridden)},
                    {"validation", strict_validation ? "strict" : "off"},
                    {"manifests", std::move(manifests)},
-                   {"isolation", std::move(isolation)}}}};
+                   {"isolation", std::move(isolation)},
+                   {"inputs", std::move(inputs)}}}};
 }
 
 void RunRecordWriter::write_started(std::int64_t started_unix_ns) {
@@ -146,13 +148,15 @@ void RunRecordWriter::write_started(std::int64_t started_unix_ns) {
     execution.erase("final_status");
     execution.erase("outputs");
     execution.erase("trace");
+    execution.erase("timings");
     write();
 }
 
 void RunRecordWriter::write_final(const RunSummary& summary, std::int64_t finished_unix_ns,
                                   const std::vector<OutputRecorder::FileInfo>& outputs,
                                   const std::string& final_status_json,
-                                  const std::optional<OutputRecorder::FileInfo>& trace) {
+                                  const std::optional<OutputRecorder::FileInfo>& trace,
+                                  const std::optional<TimingFileSummary>& timings) {
     if (summary.final_state != WorkflowState::completed &&
         summary.final_state != WorkflowState::stopped &&
         summary.final_state != WorkflowState::failed) {
@@ -184,6 +188,10 @@ void RunRecordWriter::write_final(const RunSummary& summary, std::int64_t finish
     } else {
         execution.erase("trace");
     }
+    execution["timings"] = timings ? json{{"file", timings->file},
+                                          {"sha256", timings->sha256},
+                                          {"events", timings->events}}
+                                   : json(nullptr);
     execution["final_status"] = std::move(final_status);
     write();
 }

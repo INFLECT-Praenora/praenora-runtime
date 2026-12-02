@@ -1,6 +1,86 @@
 {
   "components": {
     "schemas": {
+      "Diagnostic": {
+        "additionalProperties": false,
+        "description": "One finding of a validation.",
+        "properties": {
+          "category": {
+            "enum": [
+              "cancelled",
+              "compatibility",
+              "data",
+              "environment",
+              "execution",
+              "internal",
+              "load",
+              "timeout",
+              "usage",
+              "validation"
+            ],
+            "type": "string"
+          },
+          "code": {
+            "description": "The error code.",
+            "type": "integer"
+          },
+          "details": {
+            "description": "More about the finding, when it has any: an object, or a string when it is not JSON."
+          },
+          "location": {
+            "additionalProperties": false,
+            "properties": {
+              "column": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "pointer": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "message": {
+            "type": "string"
+          },
+          "module": {
+            "description": "The module it concerns, name@version, if one.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The code's stable name.",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "error",
+              "note",
+              "warning"
+            ],
+            "type": "string"
+          },
+          "step": {
+            "description": "The step it concerns, if one.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "severity",
+          "code",
+          "name",
+          "category",
+          "message",
+          "location"
+        ],
+        "type": "object"
+      },
       "Error": {
         "additionalProperties": false,
         "description": "The error document of praenora::Error::to_json().",
@@ -309,6 +389,10 @@
           "trace_messages": {
             "description": "Trace every message to trace/messages.jsonl.",
             "type": "boolean"
+          },
+          "trace_timings": {
+            "description": "Write the run's timing profile to trace/timings.json.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -372,11 +456,30 @@
         "maxProperties": 0,
         "type": "object"
       },
-      "pmp-envelope": {
-        "$id": "urn:praenora:schema:pmp-envelope:0.1",
-        "$schema": "http://json-schema.org/draft-07/schema#",
+      "ValidationReport": {
         "additionalProperties": false,
-        "definitions": {
+        "description": "The document of praenora::ValidationReport::to_json(). GET /v0/runs/{id}/diagnostics answers the warnings and notes of the validation that opened the run (Workflow::diagnostics_json()), which name the run's directories by placeholders.",
+        "properties": {
+          "diagnostics": {
+            "description": "In the order found; empty when validation found nothing.",
+            "items": {
+              "$ref": "#/components/schemas/Diagnostic"
+            },
+            "type": "array"
+          },
+          "ok": {
+            "description": "Whether no diagnostic has severity error: true for a run that was opened.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "diagnostics"
+        ],
+        "type": "object"
+      },
+      "pmp-envelope": {
+        "$defs": {
           "catalog_id": {
             "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$",
             "type": "string"
@@ -395,6 +498,9 @@
             "type": "string"
           }
         },
+        "$id": "urn:praenora:schema:pmp-envelope:0.1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
         "description": "A message as the runtime delivers it: identity, type, source endpoint, tick and logical time, and the data. Envelopes carry no wall-clock time.",
         "patternProperties": {
           "^x-": {}
@@ -412,19 +518,19 @@
             "type": "number"
           },
           "pmp_version": {
-            "$ref": "#/definitions/semver"
+            "$ref": "#/$defs/semver"
           },
           "source": {
-            "$ref": "#/definitions/endpoint"
+            "$ref": "#/$defs/endpoint"
           },
           "tick": {
-            "$ref": "#/definitions/count"
+            "$ref": "#/$defs/count"
           },
           "type": {
-            "$ref": "#/definitions/catalog_id"
+            "$ref": "#/$defs/catalog_id"
           },
           "type_version": {
-            "$ref": "#/definitions/semver"
+            "$ref": "#/$defs/semver"
           }
         },
         "required": [
@@ -441,18 +547,15 @@
         "type": "object"
       },
       "run-record": {
-        "$id": "urn:praenora:schema:run-record:0.2",
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "additionalProperties": false,
-        "definitions": {
+        "$defs": {
           "capability_ref": {
             "additionalProperties": false,
             "properties": {
               "id": {
-                "$ref": "#/definitions/catalog_id"
+                "$ref": "#/$defs/catalog_id"
               },
               "version": {
-                "$ref": "#/definitions/semver"
+                "$ref": "#/$defs/semver"
               }
             },
             "required": [
@@ -488,7 +591,7 @@
               "at": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/timestamp"
+                    "$ref": "#/$defs/timestamp"
                   },
                   {
                     "type": "null"
@@ -515,7 +618,7 @@
               "location": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/source_location"
+                    "$ref": "#/$defs/source_location"
                   },
                   {
                     "type": "null"
@@ -533,7 +636,7 @@
               "tick": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/count"
+                    "$ref": "#/$defs/count"
                   },
                   {
                     "type": "null"
@@ -637,16 +740,16 @@
                 "additionalProperties": false,
                 "properties": {
                   "library_sha256": {
-                    "$ref": "#/definitions/sha256"
+                    "$ref": "#/$defs/sha256"
                   },
                   "manifest_sha256": {
-                    "$ref": "#/definitions/sha256"
+                    "$ref": "#/$defs/sha256"
                   },
                   "name": {
-                    "$ref": "#/definitions/module_name"
+                    "$ref": "#/$defs/module_name"
                   },
                   "version": {
-                    "$ref": "#/definitions/semver"
+                    "$ref": "#/$defs/semver"
                   }
                 },
                 "required": [
@@ -685,7 +788,7 @@
           },
           "source_location": {
             "additionalProperties": false,
-            "dependencies": {
+            "dependentRequired": {
               "column": [
                 "line"
               ]
@@ -736,13 +839,13 @@
             "additionalProperties": false,
             "properties": {
               "cancel_grace": {
-                "$ref": "#/definitions/duration"
+                "$ref": "#/$defs/duration"
               },
               "invoke": {
-                "$ref": "#/definitions/duration"
+                "$ref": "#/$defs/duration"
               },
               "lifecycle": {
-                "$ref": "#/definitions/duration"
+                "$ref": "#/$defs/duration"
               }
             },
             "type": "object"
@@ -753,6 +856,9 @@
             "type": "string"
           }
         },
+        "$id": "urn:praenora:schema:run-record:0.2",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
         "description": "What a run used (the hashed reproducibility section) and how it went (execution).",
         "patternProperties": {
           "^x-": {}
@@ -764,7 +870,7 @@
               "error": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/error_record"
+                    "$ref": "#/$defs/error_record"
                   },
                   {
                     "type": "null"
@@ -778,12 +884,42 @@
               "finished_at": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/timestamp"
+                    "$ref": "#/$defs/timestamp"
                   },
                   {
                     "type": "null"
                   }
                 ]
+              },
+              "inputs": {
+                "additionalProperties": false,
+                "description": "What each replay source (observation-csv) found in its data, by input; a json-document input has no entry. Outside the hashed section: the numbers follow from the file's bytes and the configuration, which the fingerprint covers.",
+                "patternProperties": {
+                  "^(?!(inputs|outputs)$)[a-z][a-z0-9_]*$": {
+                    "additionalProperties": false,
+                    "description": "rows_total: the rows of the input's observation CSV; rows_before_start: those of the rows that are delivered by role whose time is before run.time.start, which the replay never delivers. Inputs with a target descriptor also have rows_not_delivered_by_role (rows of variables whose role is not response, which the model never gets) and descriptor_id (the descriptor's id).",
+                    "properties": {
+                      "descriptor_id": {
+                        "type": "string"
+                      },
+                      "rows_before_start": {
+                        "$ref": "#/$defs/count"
+                      },
+                      "rows_not_delivered_by_role": {
+                        "$ref": "#/$defs/count"
+                      },
+                      "rows_total": {
+                        "$ref": "#/$defs/count"
+                      }
+                    },
+                    "required": [
+                      "rows_total",
+                      "rows_before_start"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "type": "object"
               },
               "isolation": {
                 "additionalProperties": false,
@@ -793,7 +929,7 @@
                     "additionalProperties": false,
                     "properties": {
                       "mode": {
-                        "$ref": "#/definitions/isolation_mode"
+                        "$ref": "#/$defs/isolation_mode"
                       },
                       "sandbox": {
                         "description": "The sandbox profile of the step's module host: none, or restricted.",
@@ -823,11 +959,11 @@
                 "properties": {
                   "services": {
                     "additionalProperties": {
-                      "$ref": "#/definitions/manifest_location"
+                      "$ref": "#/$defs/manifest_location"
                     },
                     "description": "Where the provider manifest of each runtime service of the run was found, by <name>@<major>.",
                     "propertyNames": {
-                      "$ref": "#/definitions/service_key"
+                      "$ref": "#/$defs/service_key"
                     },
                     "type": "object"
                   },
@@ -836,7 +972,7 @@
                     "description": "Where the module manifest of each step was found, by step.",
                     "patternProperties": {
                       "^(?!(inputs|outputs)$)[a-z][a-z0-9_]*$": {
-                        "$ref": "#/definitions/manifest_location"
+                        "$ref": "#/$defs/manifest_location"
                       }
                     },
                     "type": "object"
@@ -858,10 +994,10 @@
                         "type": "string"
                       },
                       "messages": {
-                        "$ref": "#/definitions/count"
+                        "$ref": "#/$defs/count"
                       },
                       "sha256": {
-                        "$ref": "#/definitions/sha256"
+                        "$ref": "#/$defs/sha256"
                       }
                     },
                     "required": [
@@ -879,13 +1015,13 @@
                 "description": "The run settings the caller overrode (CLI flags or API options); empty when none.",
                 "properties": {
                   "isolation": {
-                    "$ref": "#/definitions/isolation_mode"
+                    "$ref": "#/$defs/isolation_mode"
                   },
                   "seed": {
-                    "$ref": "#/definitions/seed"
+                    "$ref": "#/$defs/seed"
                   },
                   "ticks": {
-                    "$ref": "#/definitions/count"
+                    "$ref": "#/$defs/count"
                   }
                 },
                 "type": "object"
@@ -917,7 +1053,7 @@
               "started_at": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/timestamp"
+                    "$ref": "#/$defs/timestamp"
                   },
                   {
                     "type": "null"
@@ -934,7 +1070,35 @@
                 ]
               },
               "ticks_completed": {
-                "$ref": "#/definitions/count"
+                "$ref": "#/$defs/count"
+              },
+              "timings": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "events": {
+                        "$ref": "#/$defs/count"
+                      },
+                      "file": {
+                        "const": "trace/timings.json"
+                      },
+                      "sha256": {
+                        "$ref": "#/$defs/sha256"
+                      }
+                    },
+                    "required": [
+                      "file",
+                      "sha256",
+                      "events"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The run's timing profile, written at the end: its file in the output directory (the Chrome trace event format), the SHA-256 of its bytes and its number of events; null when the run wrote none. Outside the hashed section: it does not change the fingerprint."
               },
               "trace": {
                 "additionalProperties": false,
@@ -943,10 +1107,10 @@
                     "type": "string"
                   },
                   "messages": {
-                    "$ref": "#/definitions/count"
+                    "$ref": "#/$defs/count"
                   },
                   "sha256": {
-                    "$ref": "#/definitions/sha256"
+                    "$ref": "#/$defs/sha256"
                   }
                 },
                 "type": "object"
@@ -971,10 +1135,10 @@
             "type": "object"
           },
           "fingerprint": {
-            "$ref": "#/definitions/fingerprint"
+            "$ref": "#/$defs/fingerprint"
           },
           "format_version": {
-            "$ref": "#/definitions/semver"
+            "$ref": "#/$defs/semver"
           },
           "kind": {
             "const": "run-record"
@@ -984,7 +1148,7 @@
             "properties": {
               "catalog": {
                 "additionalProperties": {
-                  "$ref": "#/definitions/sha256"
+                  "$ref": "#/$defs/sha256"
                 },
                 "description": "Digest of every catalog entry used, by id@version.",
                 "type": "object"
@@ -1001,8 +1165,25 @@
                         },
                         "type": "object"
                       },
+                      "descriptor": {
+                        "additionalProperties": false,
+                        "description": "The target descriptor of an observation-csv input: the digest of the parts of it that decide what the runtime does with the data (ADR-0048), and its schema version.",
+                        "properties": {
+                          "digest": {
+                            "$ref": "#/$defs/sha256"
+                          },
+                          "schema_version": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "digest",
+                          "schema_version"
+                        ],
+                        "type": "object"
+                      },
                       "digest": {
-                        "$ref": "#/definitions/sha256"
+                        "$ref": "#/$defs/sha256"
                       },
                       "source": {
                         "enum": [
@@ -1021,15 +1202,15 @@
                 "type": "object"
               },
               "seed": {
-                "$ref": "#/definitions/seed"
+                "$ref": "#/$defs/seed"
               },
               "services": {
                 "additionalProperties": {
-                  "$ref": "#/definitions/resolved_service"
+                  "$ref": "#/$defs/resolved_service"
                 },
                 "description": "Every runtime service a provider serves to the run, by <name>@<major>.",
                 "propertyNames": {
-                  "$ref": "#/definitions/service_key"
+                  "$ref": "#/$defs/service_key"
                 },
                 "type": "object"
               },
@@ -1040,25 +1221,25 @@
                     "additionalProperties": false,
                     "properties": {
                       "capability": {
-                        "$ref": "#/definitions/capability_ref"
+                        "$ref": "#/$defs/capability_ref"
                       },
                       "module": {
                         "additionalProperties": false,
                         "properties": {
                           "library_sha256": {
-                            "$ref": "#/definitions/sha256"
+                            "$ref": "#/$defs/sha256"
                           },
                           "manifest_sha256": {
-                            "$ref": "#/definitions/sha256"
+                            "$ref": "#/$defs/sha256"
                           },
                           "name": {
-                            "$ref": "#/definitions/module_name"
+                            "$ref": "#/$defs/module_name"
                           },
                           "sdk_version": {
-                            "$ref": "#/definitions/semver"
+                            "$ref": "#/$defs/semver"
                           },
                           "version": {
-                            "$ref": "#/definitions/semver"
+                            "$ref": "#/$defs/semver"
                           }
                         },
                         "required": [
@@ -1074,18 +1255,18 @@
                         "type": "object"
                       },
                       "seed": {
-                        "$ref": "#/definitions/seed"
+                        "$ref": "#/$defs/seed"
                       },
                       "services": {
                         "description": "The keys of the top-level services that the step's module may use, sorted.",
                         "items": {
-                          "$ref": "#/definitions/service_key"
+                          "$ref": "#/$defs/service_key"
                         },
                         "type": "array",
                         "uniqueItems": true
                       },
                       "timeouts": {
-                        "$ref": "#/definitions/timeouts"
+                        "$ref": "#/$defs/timeouts"
                       }
                     },
                     "required": [
@@ -1103,7 +1284,7 @@
               "ticks": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/count"
+                    "$ref": "#/$defs/count"
                   },
                   {
                     "type": "null"
@@ -1112,10 +1293,10 @@
                 "description": "The run's tick count; null when the run lasts until its replay inputs are exhausted."
               },
               "time": {
-                "$ref": "#/definitions/time_base"
+                "$ref": "#/$defs/time_base"
               },
               "timeouts": {
-                "$ref": "#/definitions/timeouts"
+                "$ref": "#/$defs/timeouts"
               },
               "versions": {
                 "additionalProperties": false,
@@ -1139,10 +1320,10 @@
                     "type": "object"
                   },
                   "pmp": {
-                    "$ref": "#/definitions/semver"
+                    "$ref": "#/$defs/semver"
                   },
                   "runtime": {
-                    "$ref": "#/definitions/semver"
+                    "$ref": "#/$defs/semver"
                   }
                 },
                 "required": [
@@ -1156,13 +1337,13 @@
                 "additionalProperties": false,
                 "properties": {
                   "digest": {
-                    "$ref": "#/definitions/sha256"
+                    "$ref": "#/$defs/sha256"
                   },
                   "name": {
-                    "$ref": "#/definitions/catalog_id"
+                    "$ref": "#/$defs/catalog_id"
                   },
                   "version": {
-                    "$ref": "#/definitions/semver"
+                    "$ref": "#/$defs/semver"
                   }
                 },
                 "required": [
@@ -1199,10 +1380,48 @@
         "type": "object"
       },
       "status-snapshot": {
-        "$id": "urn:praenora:schema:status-snapshot:0.1",
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "additionalProperties": false,
-        "definitions": {
+        "$defs": {
+          "call_timings": {
+            "additionalProperties": false,
+            "description": "Where the time of one lifecycle call went: duration_ns is the whole time the caller spent on it, the wait for the library's gate included; the other durations are its parts.",
+            "properties": {
+              "duration_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
+              "library_wait_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
+              "module_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
+              "outcome": {
+                "enum": [
+                  "succeeded",
+                  "failed",
+                  "timed_out",
+                  "cancelled",
+                  "unresponsive",
+                  "refused",
+                  "crashed"
+                ]
+              },
+              "services_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
+              "transport_ns": {
+                "$ref": "#/$defs/duration_ns"
+              }
+            },
+            "required": [
+              "outcome",
+              "duration_ns",
+              "library_wait_ns",
+              "transport_ns",
+              "module_ns",
+              "services_ns"
+            ],
+            "type": "object"
+          },
           "catalog_id": {
             "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$",
             "type": "string"
@@ -1223,7 +1442,7 @@
               "at": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/timestamp"
+                    "$ref": "#/$defs/timestamp"
                   },
                   {
                     "type": "null"
@@ -1250,7 +1469,7 @@
               "location": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/source_location"
+                    "$ref": "#/$defs/source_location"
                   },
                   {
                     "type": "null"
@@ -1268,7 +1487,7 @@
               "tick": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/count"
+                    "$ref": "#/$defs/count"
                   },
                   {
                     "type": "null"
@@ -1285,6 +1504,43 @@
             ],
             "type": "object"
           },
+          "invocation_timings": {
+            "additionalProperties": false,
+            "description": "Where the time of a step's invocations went, added up over the run.",
+            "properties": {
+              "check_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
+              "library_wait_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
+              "module_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
+              "prepare_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
+              "services_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
+              "transport_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
+              "validation_ns": {
+                "$ref": "#/$defs/duration_ns"
+              }
+            },
+            "required": [
+              "prepare_ns",
+              "library_wait_ns",
+              "transport_ns",
+              "module_ns",
+              "services_ns",
+              "check_ns",
+              "validation_ns"
+            ],
+            "type": "object"
+          },
           "module_name": {
             "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$",
             "type": "string"
@@ -1293,13 +1549,49 @@
             "pattern": "^(?!(inputs|outputs)$)[a-z][a-z0-9_]*$",
             "type": "string"
           },
+          "optional_duration_ns": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/duration_ns"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A duration in nanoseconds on the steady clock, or null until it is measured."
+          },
           "semver": {
             "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$",
             "type": "string"
           },
+          "service_timings": {
+            "additionalProperties": false,
+            "description": "What a step used of one service: the calls through the service's functions and the lookups of the service, with their time.",
+            "properties": {
+              "calls": {
+                "$ref": "#/$defs/count"
+              },
+              "lookup_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
+              "lookups": {
+                "$ref": "#/$defs/count"
+              },
+              "total_ns": {
+                "$ref": "#/$defs/duration_ns"
+              }
+            },
+            "required": [
+              "calls",
+              "total_ns",
+              "lookups",
+              "lookup_ns"
+            ],
+            "type": "object"
+          },
           "source_location": {
             "additionalProperties": false,
-            "dependencies": {
+            "dependentRequired": {
               "column": [
                 "line"
               ]
@@ -1326,22 +1618,145 @@
             },
             "type": "object"
           },
+          "step_timings": {
+            "additionalProperties": false,
+            "description": "Where the time of a step went, in nanoseconds on the steady clock.",
+            "properties": {
+              "calls": {
+                "additionalProperties": false,
+                "description": "The step's lifecycle calls; null for a call not made.",
+                "properties": {
+                  "create": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/call_timings"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "destroy": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/call_timings"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "finalize": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/call_timings"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "initialize": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/call_timings"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "create",
+                  "initialize",
+                  "finalize",
+                  "destroy"
+                ],
+                "type": "object"
+              },
+              "invocations": {
+                "$ref": "#/$defs/invocation_timings"
+              },
+              "load_ns": {
+                "$ref": "#/$defs/optional_duration_ns"
+              },
+              "services": {
+                "additionalProperties": {
+                  "$ref": "#/$defs/service_timings"
+                },
+                "description": "By service key (<name>@<major>), sorted.",
+                "type": "object"
+              }
+            },
+            "required": [
+              "load_ns",
+              "calls",
+              "invocations",
+              "services"
+            ],
+            "type": "object"
+          },
           "timestamp": {
             "description": "RFC 3339 UTC time with exactly 9 fractional digits.",
             "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{9}Z$",
             "type": "string"
+          },
+          "workflow_timings": {
+            "additionalProperties": false,
+            "description": "Where the time of the run went, in nanoseconds on the steady clock: the parts of the run (null until measured) and, as totals over the ticks, what the ticks spent on the workflow's inputs, the steps, the workflow's outputs and the rest.",
+            "properties": {
+              "open_ns": {
+                "$ref": "#/$defs/optional_duration_ns"
+              },
+              "providers_ns": {
+                "$ref": "#/$defs/optional_duration_ns"
+              },
+              "start_ns": {
+                "$ref": "#/$defs/optional_duration_ns"
+              },
+              "teardown_ns": {
+                "$ref": "#/$defs/optional_duration_ns"
+              },
+              "tick_inputs_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
+              "tick_other_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
+              "tick_outputs_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
+              "tick_steps_ns": {
+                "$ref": "#/$defs/duration_ns"
+              }
+            },
+            "required": [
+              "open_ns",
+              "start_ns",
+              "providers_ns",
+              "teardown_ns",
+              "tick_inputs_ns",
+              "tick_steps_ns",
+              "tick_outputs_ns",
+              "tick_other_ns"
+            ],
+            "type": "object"
           }
         },
+        "$id": "urn:praenora:schema:status-snapshot:0.1",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
         "description": "The state, health and per-step metrics of a workflow at one moment.",
         "patternProperties": {
           "^x-": {}
         },
         "properties": {
           "format_version": {
-            "$ref": "#/definitions/semver"
+            "$ref": "#/$defs/semver"
           },
           "generated_at": {
-            "$ref": "#/definitions/timestamp"
+            "$ref": "#/$defs/timestamp"
           },
           "kind": {
             "const": "status-snapshot"
@@ -1350,28 +1765,28 @@
             "type": "integer"
           },
           "runtime_version": {
-            "$ref": "#/definitions/semver"
+            "$ref": "#/$defs/semver"
           },
           "steps": {
             "items": {
               "additionalProperties": false,
               "properties": {
                 "cancelled": {
-                  "$ref": "#/definitions/count"
+                  "$ref": "#/$defs/count"
                 },
                 "failed": {
-                  "$ref": "#/definitions/count"
+                  "$ref": "#/$defs/count"
                 },
                 "invocations": {
-                  "$ref": "#/definitions/count"
+                  "$ref": "#/$defs/count"
                 },
                 "last_duration_ns": {
-                  "$ref": "#/definitions/duration_ns"
+                  "$ref": "#/$defs/duration_ns"
                 },
                 "last_error": {
                   "anyOf": [
                     {
-                      "$ref": "#/definitions/error_record"
+                      "$ref": "#/$defs/error_record"
                     },
                     {
                       "type": "null"
@@ -1381,7 +1796,7 @@
                 "last_invocation_at": {
                   "anyOf": [
                     {
-                      "$ref": "#/definitions/timestamp"
+                      "$ref": "#/$defs/timestamp"
                     },
                     {
                       "type": "null"
@@ -1391,7 +1806,7 @@
                 "last_success_at": {
                   "anyOf": [
                     {
-                      "$ref": "#/definitions/timestamp"
+                      "$ref": "#/$defs/timestamp"
                     },
                     {
                       "type": "null"
@@ -1399,20 +1814,20 @@
                   ]
                 },
                 "max_duration_ns": {
-                  "$ref": "#/definitions/duration_ns"
+                  "$ref": "#/$defs/duration_ns"
                 },
                 "mean_duration_ns": {
                   "minimum": 0,
                   "type": "number"
                 },
                 "min_duration_ns": {
-                  "$ref": "#/definitions/duration_ns"
+                  "$ref": "#/$defs/duration_ns"
                 },
                 "module_name": {
-                  "$ref": "#/definitions/module_name"
+                  "$ref": "#/$defs/module_name"
                 },
                 "module_version": {
-                  "$ref": "#/definitions/semver"
+                  "$ref": "#/$defs/semver"
                 },
                 "state": {
                   "enum": [
@@ -1428,16 +1843,19 @@
                   ]
                 },
                 "step": {
-                  "$ref": "#/definitions/name"
+                  "$ref": "#/$defs/name"
                 },
                 "succeeded": {
-                  "$ref": "#/definitions/count"
+                  "$ref": "#/$defs/count"
                 },
                 "timed_out": {
-                  "$ref": "#/definitions/count"
+                  "$ref": "#/$defs/count"
+                },
+                "timings": {
+                  "$ref": "#/$defs/step_timings"
                 },
                 "total_duration_ns": {
-                  "$ref": "#/definitions/duration_ns"
+                  "$ref": "#/$defs/duration_ns"
                 }
               },
               "required": [
@@ -1449,7 +1867,8 @@
                 "succeeded",
                 "failed",
                 "timed_out",
-                "cancelled"
+                "cancelled",
+                "timings"
               ],
               "type": "object"
             },
@@ -1461,7 +1880,7 @@
               "current_tick": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/count"
+                    "$ref": "#/$defs/count"
                   },
                   {
                     "type": "null"
@@ -1483,7 +1902,7 @@
               "last_error": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/error_record"
+                    "$ref": "#/$defs/error_record"
                   },
                   {
                     "type": "null"
@@ -1491,7 +1910,7 @@
                 ]
               },
               "last_tick_duration_ns": {
-                "$ref": "#/definitions/duration_ns"
+                "$ref": "#/$defs/duration_ns"
               },
               "logical_time": {
                 "type": [
@@ -1499,13 +1918,23 @@
                   "null"
                 ]
               },
+              "max_tick_duration_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
+              "mean_tick_duration_ns": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "min_tick_duration_ns": {
+                "$ref": "#/$defs/duration_ns"
+              },
               "name": {
-                "$ref": "#/definitions/catalog_id"
+                "$ref": "#/$defs/catalog_id"
               },
               "started_at": {
                 "anyOf": [
                   {
-                    "$ref": "#/definitions/timestamp"
+                    "$ref": "#/$defs/timestamp"
                   },
                   {
                     "type": "null"
@@ -1525,13 +1954,19 @@
                 ]
               },
               "ticks_completed": {
-                "$ref": "#/definitions/count"
+                "$ref": "#/$defs/count"
+              },
+              "timings": {
+                "$ref": "#/$defs/workflow_timings"
+              },
+              "total_tick_duration_ns": {
+                "$ref": "#/$defs/duration_ns"
               },
               "uptime_ns": {
-                "$ref": "#/definitions/duration_ns"
+                "$ref": "#/$defs/duration_ns"
               },
               "version": {
-                "$ref": "#/definitions/semver"
+                "$ref": "#/$defs/semver"
               }
             },
             "required": [
@@ -1541,7 +1976,12 @@
               "state",
               "health",
               "uptime_ns",
-              "ticks_completed"
+              "ticks_completed",
+              "total_tick_duration_ns",
+              "min_tick_duration_ns",
+              "max_tick_duration_ns",
+              "mean_tick_duration_ns",
+              "timings"
             ],
             "type": "object"
           }
@@ -1567,7 +2007,7 @@
     }
   },
   "info": {
-    "description": "The control and status API of the Praenora runtime, served by praenora run --listen (run mode: the one run of the process, id 1) and praenora serve (serve mode: runs opened on request from configurations under a configuration root). Over a Unix socket every request has the read and control scopes; over TCP without tokens only the read scope; over TCP with tokens, every request but GET /v0/health needs \"Authorization: Bearer <token>\". TCP requests need a Host header that names the server. A known path with another method answers 405 with Allow. Every POST, stop included, needs Content-Type: application/json (stop's body may be empty), else 415. Bodies are compact JSON in UTF-8; errors are error documents. The runtime's schemas below are JSON Schema draft-07, embedded with their own $schema and $id.",
+    "description": "The control and status API of the Praenora runtime, served by praenora run --listen (run mode: the one run of the process, id 1) and praenora serve (serve mode: runs opened on request from configurations under a configuration root). Over a Unix socket every request has the read and control scopes; over TCP without tokens only the read scope; over TCP with tokens, every request but GET /v0/health needs \"Authorization: Bearer <token>\". TCP requests need a Host header that names the server. A known path with another method answers 405 with Allow. Every POST, stop included, needs Content-Type: application/json (stop's body may be empty), else 415. Bodies are compact JSON in UTF-8; errors are error documents. The runtime's schemas below are JSON Schema 2020-12, embedded with their own $schema and $id.",
     "license": {
       "identifier": "MIT",
       "name": "MIT"
@@ -2098,6 +2538,86 @@
           }
         },
         "summary": "The run's status snapshot, its error records naming the run's directories by placeholders.",
+        "x-praenora-scope": "read"
+      }
+    },
+    "/v0/runs/{id}/diagnostics": {
+      "get": {
+        "operationId": "getRunDiagnostics",
+        "parameters": [
+          {
+            "description": "The run id: decimal, without leading zeros.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationReport"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "UNAUTHENTICATED: a TCP listener with tokens got no valid bearer token.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "enum": [
+                    "Bearer"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "PERMISSION_DENIED: the Host header names no address of the server (details.reason host), or the credentials lack the route's scope (details.reason scope)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "NOT_FOUND: no such run or configuration; in run mode, POST /v0/runs and DELETE /v0/runs/{id}."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "An error of category execution, environment or internal; INTERNAL, without its text, for anything unexpected."
+          }
+        },
+        "summary": "The warnings and notes of the validation that opened the run, as a validation report that names the run's directories by placeholders.",
         "x-praenora-scope": "read"
       }
     },

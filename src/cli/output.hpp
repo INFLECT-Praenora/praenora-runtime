@@ -2,9 +2,11 @@
 //
 // With --json, standard output carries exactly one JSON document: {"ok": true, "result": ...} or
 // {"ok": false, "error": <Error::to_json()>, "diagnostics": [<the validation report's
-// diagnostics>]}; everything meant for people goes to standard error. Without --json, results go
-// to standard output, and diagnostics and errors to standard error, in the compiler-style format
-// of ValidationReport::to_text().
+// diagnostics>]}, the diagnostics being those of the validation that failed or, for a run that
+// was opened and then failed or was stopped, the warnings and notes of the validation that opened
+// it; everything meant for people goes to standard error. Without --json, results go to standard
+// output, and diagnostics and errors to standard error, in the compiler-style format of
+// ValidationReport::to_text().
 #ifndef PRAENORA_CLI_OUTPUT_HPP
 #define PRAENORA_CLI_OUTPUT_HPP
 
@@ -48,6 +50,13 @@ public:
     // output cannot be written).
     int failure(const Error& error, int exit_code, const ValidationReport& report = {}) const;
 
+    // The failure of a run that was opened: `error` and, in the document, the diagnostics of
+    // `opened`, the warnings and notes of the validation that opened the run
+    // (Workflow::diagnostics()). People were shown those on standard error when the run opened,
+    // so they get only the error now. Returns `exit_code` (74 when standard output cannot be
+    // written).
+    int run_failure(const Error& error, int exit_code, const ValidationReport& opened) const;
+
     // A message for people, on standard error: "praenora: <text>".
     void note(const std::string& text) const;
 
@@ -55,6 +64,10 @@ public:
     int finish(int exit_code) const;
 
 private:
+    // With --json, the error document of `error` with the diagnostics of `report`, on standard
+    // output; then finish(exit_code).
+    int error_document(const Error& error, int exit_code, const ValidationReport& report) const;
+
     bool json_;
 };
 

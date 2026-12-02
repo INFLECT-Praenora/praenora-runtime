@@ -426,9 +426,10 @@ TEST_F(ListenerTest, QueriesRaceADeleteAndAShutdown) {
     std::vector<std::thread> readers;
     for (int i = 0; i < 4; ++i) {
         readers.emplace_back([&] {
-            const char* paths[] = {"/v0/runs",          "/v0/runs/1",         "/v0/runs/1/metrics",
-                                   "/v0/runs/1/record", "/v0/runs/1/outputs", "/metrics",
-                                   "/v0/runs/2",        "/v0/runs/2/record"};
+            const char* paths[] = {
+                "/v0/runs",          "/v0/runs/1",         "/v0/runs/1/metrics",
+                "/v0/runs/1/record", "/v0/runs/1/outputs", "/v0/runs/1/diagnostics",
+                "/metrics",          "/v0/runs/2",         "/v0/runs/2/record"};
             const auto client = client_of(address);
             while (!done.load()) {
                 for (const char* path : paths) {

@@ -28,10 +28,11 @@ to create it, and [platforms.md](platforms.md) lists the dependencies of each pl
 
 An installation holds the tool, the runtime library, the headers, the CMake package, the schemas
 and catalog, and the license files in `share/praenora/licenses/`: this repository's MIT license
-(`praenora-runtime/LICENSE`), those of the dependencies built in the tree, and those of the
+(`praenora-runtime/LICENSE`), that of the `ode-uq-spec` schema the runtime embeds
+(`ode-uq-spec/LICENSE`), those of the dependencies built in the tree, and those of the
 directories that `PRAENORA_THIRD_PARTY_LICENSE_DIRS` names. A static or header-only library found
 installed brings its license files only through that variable, so the installation of a `dev`
-build holds `praenora-runtime/LICENSE` alone unless the variable is set
+build holds only `praenora-runtime/LICENSE` and `ode-uq-spec/LICENSE` unless the variable is set
 ([developer-guide.md](developer-guide.md#license-files)). The service providers built in the tree
 are installed too, and a build with the Python environment installs the environment with the
 provider `python`
@@ -116,7 +117,7 @@ published on 2026-11-22.
 | `praenora modules check <manifest>` | The contract checks of a module ([module-developer-guide.md](module-developer-guide.md#contract-checks)), with the services its manifest declares served by their providers. `--vectors F` uses other test vectors. |
 | `praenora providers list` | Every service provider manifest on the provider search paths: the services each offers and whether the runtime can use it ([Finding service providers](#finding-service-providers)). |
 | `praenora graph <config>` or `--workflow <name>@<version>` | A workflow definition's schedule and connections: `--format text` (default), `json`, `dot` or `asyncapi`. |
-| `praenora run <config>` | Validates and runs a workflow. Options: `--ticks N`, `--seed S`, `--output-dir D`, `--overwrite`, `--trace`, `--status-file F`, `--isolation in-process\|process`; `--listen ADDR` serves the run through the control API while it runs ([Watching and running over HTTP](#watching-and-running-over-http)). |
+| `praenora run <config>` | Validates and runs a workflow. Options: `--ticks N`, `--seed S`, `--output-dir D`, `--overwrite`, `--trace`, `--trace-timings` ([Profiling a slow run](#profiling-a-slow-run)), `--status-file F`, `--isolation in-process\|process`; `--listen ADDR` serves the run through the control API while it runs ([Watching and running over HTTP](#watching-and-running-over-http)). Warnings that validation found (for example data rows before the run's start) go to standard error when the run is opened, and with `--json` into `result.diagnostics`, or, when the run then fails or is stopped, into the `diagnostics` of the error document, beside its `error`; they do not stop the run. |
 | `praenora serve --listen ADDR --config-root D --output-root D` | A long-running server of the control API that opens runs on request ([Watching and running over HTTP](#watching-and-running-over-http)). |
 | `praenora status <file>` | Prints the status file a run keeps. |
 | `praenora status --server ADDR` | The runs of a server of the control API, or with `--run ID` one run's status. |
@@ -225,7 +226,8 @@ traces every message and runs only three ticks:
 ```
 
 Overrides such as `--ticks` and `--seed` are recorded in the run record, and change the
-fingerprint; `--output-dir`, `--trace`, `--status-file` and the logging options do not.
+fingerprint; `--output-dir`, `--trace`, `--trace-timings`, `--status-file` and the logging options
+do not.
 
 `--isolation process` runs each step's module in a module host, a process of its own, instead of
 the tool's process ([Process isolation](#process-isolation)). The outputs and the fingerprint are
@@ -482,9 +484,11 @@ writes nothing to disk. With one, it writes:
 | `run-record.json` | The run record: the `reproducibility` section that the fingerprint hashes (versions, workflow and catalog digests, time base, seed, ticks, timeouts, input digests, the runtime services of providers with each provider's identity, digests and engine, and per step the module, its manifest and library digests, parameters, seed and the services it may use), and the `execution` section (start and finish times, status, ticks completed, the error of a failed run (naming the run's directories by placeholders such as `<output>` and `<home>`), overrides, platform, where each module and provider manifest was found (relative to its search path, never as an absolute path), where each step's module instance ran, whether it shared compiled models, and its sandbox profile (`isolation`), each output file's digest and message count, the final status snapshot). It is written when the run starts and rewritten when it ends. |
 | `outputs/<output>.jsonl` | One envelope per line for each recorded workflow output (`outputs.record`, by default all of them). |
 | `trace/messages.jsonl` | With `--trace` (or `outputs.trace_messages: true`): every envelope into and out of a step, as `{"tick", "step", "direction", "port", "envelope"}`, plus the result's `diagnostics` when it has them, and the runtime services each call into a step's module looked up, as `{"tick", "step", "phase", "service", "major", "provided", "count"}`. |
+| `trace/timings.json` | With `--trace-timings` (or `outputs.trace_timings: true`): the timing profile, where the run's time went, as a timeline ([Profiling a slow run](#profiling-a-slow-run)). The run record's `execution.timings` gives its SHA-256 and number of events. |
 | `status.json` | The status file, when it is configured inside the directory. |
 
-Every file is UTF-8 with `\n` line endings, and the outputs and the trace are byte-deterministic.
+Every file is UTF-8 with `\n` line endings, and the outputs and the trace are byte-deterministic;
+the timing profile is not (it holds instants), and changes none of the others.
 An envelope carries the data of one output and where it came from:
 
 ```bash
@@ -547,6 +551,45 @@ either form: `Workflow::status_json(PathForm::placeholders)` in C++ and
 `status()` the absolute paths. The placeholders and the rules are in
 [specs/observability.md](specs/observability.md#known-directories-in-the-files-of-a-run).
 
+## Profiling a slow run
+
+Every run keeps a summary of where its time went, in its status (each step's `timings`: the time
+of its load and its lifecycle calls, and of its invocations by part, from preparing the inputs and
+waiting for the library to the module's own time and checking the result; the workflow's
+`timings`: opening, starting, the ticks by part and the teardown) and in its metrics. For the
+detail, ask the run for its timing profile, a timeline of every tick, invocation and call:
+
+```bash
+./build/dev/bin/praenora run examples/workflows/estimate-predict/workflow.yaml \
+    --module-path build/dev/modules --output-dir "$RUN" --overwrite --trace-timings
+```
+
+The run writes `$RUN/trace/timings.json` in the Chrome trace event format. Open it in Perfetto: go
+to [ui.perfetto.dev](https://ui.perfetto.dev), choose *Open trace file* and pick the file (it is
+read in the browser, not uploaded). The process `praenora example.estimate-predict@0.1.0` has a
+track for the run's thread, `praenora:run`, with the spans `open`, `start` (with each step's
+`load`, `create` and `initialize`), one `tick` after the other (each with its `inputs`, an `invoke`
+per step and its `outputs`) and `teardown`, inside `run`; and a track for each step's worker,
+`praenora:<step>`, with a `module` span for each call: the module's own time. Within an `invoke`,
+`prepare`, `library_wait`, `call` and `check` follow one another, so a long `call` with a short
+`module` inside it is time spent handing the call over, a long `check` or its `validation` spans
+are the runtime's checks of the result, and a long `library_wait` is a wait for another run's call
+into the same library. A step in a module host (`--isolation process`) has its track in a process
+of its own, `praenora-module-host <step>`, whose `module` spans the module host measured; its
+`call` spans then also hold the round trip to the module host. Selecting a span shows its args
+(the step, the tick and the outcome).
+Perfetto's SQL (*Query*) answers questions over the whole file, such as the slowest invocations:
+
+```sql
+select extract_arg(arg_set_id, 'args.step') as step,
+       extract_arg(arg_set_id, 'args.tick') as tick, dur / 1e6 as ms
+from slice where name = 'invoke' order by dur desc limit 10
+```
+
+The profile changes no output, trace or fingerprint, and is kept only where the run writes its
+files: without an output directory no profile is written, and a warning says so. What it holds is
+specified in [specs/observability.md](specs/observability.md#timing-profile).
+
 ## Stopping a run
 
 Ctrl+C or SIGTERM asks a run to stop: the module call in progress is asked to cancel, no further
@@ -576,7 +619,10 @@ curl --unix-socket "$HOME/.praenora.sock" -X POST -H 'Content-Type: application/
 
 `praenora serve` runs until SIGINT or SIGTERM (Ctrl+C) and opens a run for each `POST /v0/runs`,
 from a configuration under its configuration root; run `k` writes to `<output-root>/run-<k>/` and
-logs to `<output-root>/run-<k>.log`:
+logs to `<output-root>/run-<k>.log`. Warnings that validation found when it opened a run (for
+example data rows before the run's start) go to the server's standard error, after a line that
+names the run, and `GET /v0/runs/<k>/diagnostics` answers them, as it does for the run of
+`praenora run --listen`:
 
 ```bash
 rm -f "$RUN/address"
@@ -681,6 +727,8 @@ The command exits with 3. With `--json`, standard output holds
 diagnostics, each with its code, name, location (file, line, column, JSON pointer) and, when set,
 step, module and `details` (for example the service, the search paths and the providers a
 `SERVICE_UNAVAILABLE` considered). `run` and `graph` report an invalid configuration the same way.
+A run that was opened and then fails or is stopped has in that list the warnings that validation
+left when it opened the run (none for most runs), which it printed to standard error then.
 
 | Symptom | Likely cause and fix |
 |---|---|
@@ -689,8 +737,8 @@ step, module and `details` (for example the service, the search paths and the pr
 | `SERVICE_UNAVAILABLE`, exit 3 | No usable provider offers a service that a module requires, at the major and at least the minor it asks for. The diagnostic's details list the provider search paths and each provider that offers the service's name but cannot serve it, with the reason; add `--provider-path` or set `PRAENORA_PROVIDER_PATH`, and check with `praenora providers list`. |
 | `PARAMETERS_INVALID` | A step's parameter breaks the module's parameter schema; `praenora modules inspect <name>@<version>` shows the module, and its manifest holds the schema. |
 | `SCHEMA_VIOLATION` | A misspelled key or a value of the wrong type, at the JSON pointer given. |
-| `TARGET_DATA_INVALID` | The input data: the message names the file and line ([configuration.md](configuration.md#observation-csv)). |
-| `TARGET_DATA_UNAVAILABLE` | The input's `path`: the data file does not exist, is not a file or cannot be read. |
+| `TARGET_DATA_INVALID` | The input data: the message names the file and line ([configuration.md](configuration.md#observation-csv)); with a target descriptor, also a row that the descriptor contradicts or a descriptor that is itself wrong ([configuration.md](configuration.md#target-descriptor)). With severity warning it is a finding about data that is still used, for example rows that are never delivered. |
+| `TARGET_DATA_UNAVAILABLE` | The input's `path` or `descriptor`, or the `data.href` of its descriptor: the file does not exist, is not a file or cannot be read. |
 | `IO_ERROR`, exit 74 | A missing or unreadable file or directory (the configuration, a manifest, a catalog directory), a file that cannot be written, or an output directory with an earlier run (add `--overwrite`). A missing data file is `TARGET_DATA_UNAVAILABLE` instead (exit 3). |
 | `LIBRARY_LOAD_FAILED`, exit 4 | The operating system could not load the module library, for example because a library it needs is missing; the message holds the system's text. For a service provider, located in its manifest, `details.reason` names the check that failed: `start` (the provider's own error in `details.cause`), `identity` (a stale provider manifest), `service`, `conflict` or `library`. |
 | `STEP_FAILED`, exit 1 | A module returned an error. Its own code and message are in the error's `cause`; its log records are on the logger `module.<step>`. |

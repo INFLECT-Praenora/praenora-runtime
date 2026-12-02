@@ -263,11 +263,18 @@ does with it, follow the service's own specification (for `praenora.simulation@0
 [simulation-service.md](simulation-service.md), with the table in the SDK's
 [`simulation.h`](../../include/praenora/sdk/simulation.h); for `praenora.model-conversion@0`,
 [model-conversion-service.md](model-conversion-service.md), with the table in
-[`model_conversion.h`](../../include/praenora/sdk/model_conversion.h)); provider tables live until
-the process ends ([ADR-0021](../adr/ADR-0021-runtime-services-through-host-api.md),
-[ADR-0026](../adr/ADR-0026-runtime-service-providers.md)). An instance in a module host is served
-its services by providers loaded in that process, with the same results
-([process-isolation.md](process-isolation.md#service-providers)).
+[`model_conversion.h`](../../include/praenora/sdk/model_conversion.h); for `praenora.python@0`,
+[python-service.md](python-service.md), with the table in
+[`python.h`](../../include/praenora/sdk/python.h)); every table a module receives lives until the
+process ends ([ADR-0021](../adr/ADR-0021-runtime-services-through-host-api.md),
+[ADR-0026](../adr/ADR-0026-runtime-service-providers.md)). In a run, the table of one of these
+three services that an instance receives is its process's forwarding table of the provider's, which
+calls the provider's functions and times them for the run's status and timing profile; the kernel
+of the simulation service is the provider's and is not timed
+([runtime-services.md](runtime-services.md#timing)). Each lookup is timed too. An instance in a
+module host is served its services by providers loaded in that process, with the same results
+([process-isolation.md](process-isolation.md#service-providers)), and the module host reports
+their time with each call ([process-isolation.md](process-isolation.md#timing-reports)).
 
 ## Sinks
 

@@ -4,6 +4,7 @@
 #include "core/paths.hpp"
 #include "discovery/search_paths.hpp"
 #include "document/json_util.hpp"
+#include "instance/service_timing.hpp"
 #include "isolation/compiled_model_store.hpp"
 #include "loader/loaded_module.hpp"
 #include "observability/logging.hpp"
@@ -399,7 +400,8 @@ ChildModule::Loaded ChildModule::load(const ModuleManifest& manifest) {
                     {"share_compiled_models", settings_.share_compiled_models},
                     {"sandbox", std::string(sandbox_profile_name(settings_.sandbox))},
                     {"temporary_directory",
-                     temporary_directory_ ? json(temporary_directory_->path()) : json(nullptr)}};
+                     temporary_directory_ ? json(temporary_directory_->path()) : json(nullptr)},
+                    {"timing_events", settings_.timing_events}};
     std::unique_lock<std::mutex> lock(mutex_);
     pending_ = Pending{};
     pending_.active = true;
@@ -541,14 +543,14 @@ CodeStatus ChildModule::call(FrameKind kind, const char* name, praenora_bytes do
     const std::lock_guard<std::mutex> serial(call_mutex_);
     std::unique_lock<std::mutex> lock(mutex_);
     if (state_ == State::crashed) {
-        return {PRAENORA_STATUS_INTERNAL, crash_details(name)};
+        return code_status(PRAENORA_STATUS_INTERNAL, crash_details(name));
     }
     if (state_ != State::running) {
         lock.unlock();
         write_host_error(error, PRAENORA_STATUS_INVALID_STATE,
                          std::string(name) + " was not called: the module host of module " +
                              module_ + " has ended");
-        return {PRAENORA_STATUS_INVALID_STATE, {}};
+        return code_status(PRAENORA_STATUS_INVALID_STATE);
     }
     if (document.size > max_payload(kind) - kCallFields) {
         lock.unlock();
@@ -556,7 +558,7 @@ CodeStatus ChildModule::call(FrameKind kind, const char* name, praenora_bytes do
                          std::string(name) + " was not called: its document of " +
                              std::to_string(document.size) +
                              " bytes is larger than a module host can take");
-        return {PRAENORA_STATUS_RESOURCE_EXHAUSTED, {}};
+        return code_status(PRAENORA_STATUS_RESOURCE_EXHAUSTED);
     }
     const std::shared_ptr<InstanceHost> host = host_;
     pending_ = Pending{};
@@ -570,6 +572,9 @@ CodeStatus ChildModule::call(FrameKind kind, const char* name, praenora_bytes do
     lock.unlock();
 
     const bool cancelled = host != nullptr && host->cancel_requested();
+    // The call's window, as this side sees it: from just before its request is written until its
+    // answer is here. The module host's instants of the call lie within it.
+    const Clock::time_point sent = Clock::now();
     Frame frame;
     frame.kind = kind;
     frame.id = id;
@@ -592,24 +597,90 @@ CodeStatus ChildModule::call(FrameKind kind, const char* name, praenora_bytes do
                              module_ +
                              " had taken it: a stop was requested, and the module "
                              "host was ended");
-        return {PRAENORA_STATUS_CANCELLED, {}};
+        return code_status(PRAENORA_STATUS_CANCELLED);
     }
 
     lock.lock();
     wait_for_answer(lock, host.get(), cancelled);
+    const Clock::time_point answered = Clock::now();
     CodeStatus status;
-    if (pending_.done) {
+    const bool done = pending_.done;
+    std::optional<TimingReport> report;
+    std::string problem;
+    if (done) {
         status.status = pending_.status;
         if (created != nullptr) {
             *created = pending_.created;
         }
+        report = std::move(pending_.timing);
+        problem = std::move(pending_.timing_problem);
     } else if (state_ == State::crashed) {
-        status = {PRAENORA_STATUS_INTERNAL, crash_details(name)};
+        status = code_status(PRAENORA_STATUS_INTERNAL, crash_details(name));
     } else {
         status.status = PRAENORA_STATUS_TIMEOUT; // terminated (or ended) while it ran
     }
     pending_ = Pending{}; // from now on the reader writes to none of this call's sinks
+    lock.unlock();
+    if (done) {
+        take_timing(status, name, std::move(report), std::move(problem), sent, answered,
+                    host.get());
+    }
     return status;
+}
+
+void ChildModule::take_timing(CodeStatus& status, const char* name,
+                              std::optional<TimingReport> report, std::string problem,
+                              Clock::time_point sent, Clock::time_point answered,
+                              const InstanceHost* host) noexcept {
+    try {
+        status.timing.process_id = process_->pid();
+        if (report && !place_timing_report(report->call, sent, answered)) {
+            problem =
+                "its module span of " +
+                std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                   *report->call.module_end - *report->call.module_start)
+                                   .count()) +
+                " ns is longer than the call's window of " +
+                std::to_string(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(answered - sent).count()) +
+                " ns";
+            report.reset();
+        }
+        if (!report) {
+            if (problem.empty()) {
+                log(PRAENORA_LOG_DEBUG,
+                    "the module host of module " + module_ + " (pid " +
+                        std::to_string(process_->pid()) + ") answered " + name +
+                        " without its timing report; the call's module time is unknown",
+                    "module_host.timing_missing");
+            } else {
+                log(PRAENORA_LOG_DEBUG,
+                    "the timing report of " + std::string(name) +
+                        " from the module host of "
+                        "module " +
+                        module_ + " (pid " + std::to_string(process_->pid()) +
+                        ") was dropped: " + problem + "; the call's module time is unknown",
+                    "module_host.timing_dropped");
+            }
+            return;
+        }
+        // The report's service keys count under the instance's caps, which its lookups and every
+        // report of it share, as a lookup in this process would.
+        const std::shared_ptr<TimingState> state =
+            host != nullptr ? timing_state_of(host->host_api()) : nullptr;
+        admit_reported_keys(state.get(), report->call, report->between);
+        std::optional<std::int64_t> pid = status.timing.process_id;
+        status.timing = std::move(report->call);
+        status.timing.process_id = pid;
+        // What the module used between its calls joins the instance's between-calls totals.
+        if (!report->between.empty() && state) {
+            CallTiming between;
+            between.services = std::move(report->between);
+            state->add_between_calls(between);
+        }
+    } catch (...) {
+        // Out of memory: the call's timing is what it is by now.
+    }
 }
 
 Channel::WriteStatus
@@ -698,7 +769,7 @@ CodeStatus ChildModule::create(const std::shared_ptr<InstanceHost>& host,
             write_host_error(&error, PRAENORA_STATUS_INVALID_STATE,
                              "create was not called: the module host of module " + module_ +
                                  " serves one instance, and has served one already");
-            return {PRAENORA_STATUS_INVALID_STATE, {}};
+            return code_status(PRAENORA_STATUS_INVALID_STATE);
         }
         host_ = host;
     }
@@ -730,14 +801,14 @@ CodeStatus ChildModule::destroy(praenora_instance*) {
 
 CodeStatus ChildModule::diagnostics(praenora_instance*, OutputSink& out) {
     if (!diagnostics_) {
-        return {PRAENORA_STATUS_UNSUPPORTED, {}};
+        return code_status(PRAENORA_STATUS_UNSUPPORTED);
     }
     return call(FrameKind::diagnostics, "diagnostics", praenora_bytes{nullptr, 0}, &out, nullptr,
                 nullptr);
 }
 
 CodeStatus ChildModule::self_test(const praenora_host_api*, OutputSink&) {
-    return {PRAENORA_STATUS_UNSUPPORTED, {}};
+    return code_status(PRAENORA_STATUS_UNSUPPORTED);
 }
 
 std::optional<std::int64_t> ChildModule::process_id() const noexcept { return process_->pid(); }
@@ -908,6 +979,9 @@ bool ChildModule::dispatch(Frame& frame, std::string& problem) {
     case FrameKind::store_save:
     case FrameKind::store_refused:
         return dispatch_store(frame, problem);
+    case FrameKind::timing:
+        dispatch_timing(frame);
+        return true;
     case FrameKind::hello:
     case FrameKind::load:
     case FrameKind::create:
@@ -925,6 +999,39 @@ bool ChildModule::dispatch(Frame& frame, std::string& problem) {
     problem = std::string("the module host sent an unexpected ") +
               frame_kind_name(static_cast<std::uint32_t>(frame.kind)) + " frame";
     return false;
+}
+
+void ChildModule::dispatch_timing(const Frame& frame) noexcept {
+    std::string why;
+    std::optional<TimingReport> report;
+    try {
+        report = decode_timing_report(frame.payload, why);
+    } catch (...) {
+        why = "it could not be read: out of memory";
+    }
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (pending_.active && pending_.id == frame.id && !pending_.done &&
+            std::string(pending_.name) != "load") {
+            if (pending_.timing || !pending_.timing_problem.empty()) {
+                pending_.timing.reset();
+                pending_.timing_problem = "the module host sent more than one for the call";
+            } else if (report) {
+                pending_.timing = std::move(report);
+            } else {
+                pending_.timing_problem = why.empty() ? std::string("it is not a report") : why;
+            }
+            return;
+        }
+    }
+    try {
+        log(PRAENORA_LOG_DEBUG,
+            "a timing report from the module host of module " + module_ + " (pid " +
+                std::to_string(process_->pid()) + ") was dropped: it belongs to no call in flight",
+            "module_host.timing_dropped");
+    } catch (...) {
+        // Out of memory while building the message; the report is dropped all the same.
+    }
 }
 
 const ChildProvider* ChildModule::store_provider(std::uint32_t index, std::uint64_t key_size,

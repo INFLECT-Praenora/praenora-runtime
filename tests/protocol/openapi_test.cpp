@@ -8,6 +8,7 @@
 #include "module_fixtures.hpp"
 #include "test_support.hpp"
 
+#include <praenora/runtime/error.hpp>
 #include <praenora/runtime/runtime.hpp>
 
 #include <gtest/gtest.h>
@@ -178,7 +179,7 @@ TEST(OpenApi, EveryRouteIsDocumented) {
     // Every route, and nothing else.
     EXPECT_EQ(documented, table);
     EXPECT_EQ(table.size(), routes().size());
-    EXPECT_EQ(routes().size(), 12u);
+    EXPECT_EQ(routes().size(), 13u);
 }
 
 TEST(OpenApi, SchemasResolveAndEmbedTheRuntimesSchemas) {
@@ -257,4 +258,71 @@ TEST(OpenApi, EveryPostNeedsTheJsonMediaType) {
                   .get<std::string>()
                   .find("application/json"),
               std::string::npos);
+}
+
+// The ValidationReport schema (the answer of GET /v0/runs/{id}/diagnostics) describes the document
+// that ValidationReport::to_json() writes: every key of a report whose diagnostic has every part
+// set is a property of the schema, and the keys of a diagnostic with nothing but its severity and
+// message are the required ones; the severities are the three it writes.
+TEST(OpenApi, ValidationReportSchemaHasTheKeysOfAReport) {
+    const json document = json::parse(openapi_document(runtime()));
+    const json& schemas = document.at("components").at("schemas");
+    const json& report_schema = schemas.at("ValidationReport");
+    const json& diagnostic_schema = schemas.at("Diagnostic");
+    EXPECT_EQ(report_schema.at("properties").at("diagnostics").at("items"),
+              json({{"$ref", "#/components/schemas/Diagnostic"}}));
+    EXPECT_EQ(document.at("paths")
+                  .at("/v0/runs/{id}/diagnostics")
+                  .at("get")
+                  .at("responses")
+                  .at("200")
+                  .at("content")
+                  .at("application/json")
+                  .at("schema"),
+              json({{"$ref", "#/components/schemas/ValidationReport"}}));
+
+    const auto keys_of = [](const json& object) {
+        std::set<std::string> keys;
+        for (const auto& item : object.items()) {
+            keys.insert(item.key());
+        }
+        return keys;
+    };
+    praenora::ValidationReport report;
+    praenora::Diagnostic full;
+    full.severity = praenora::Severity::warning;
+    full.code = praenora::ErrorCode::TARGET_DATA_INVALID;
+    full.message = "a finding";
+    full.location.file = "obs.csv";
+    full.location.line = 3;
+    full.location.column = 1;
+    full.location.pointer = "/inputs/source";
+    full.step = "a";
+    full.module = "fx-echo@0.1.0";
+    full.details_json = R"({"rows":2})";
+    report.add(full);
+    praenora::Diagnostic bare;
+    bare.severity = praenora::Severity::note;
+    bare.message = "another";
+    report.add(bare);
+    praenora::Diagnostic failed;
+    failed.severity = praenora::Severity::error;
+    report.add(failed);
+    const json written = json::parse(report.to_json());
+
+    EXPECT_EQ(keys_of(written), keys_of(report_schema.at("properties")));
+    EXPECT_EQ(keys_of(written), report_schema.at("required").get<std::set<std::string>>());
+    const json& diagnostics = written.at("diagnostics");
+    EXPECT_EQ(keys_of(diagnostics.at(0)), keys_of(diagnostic_schema.at("properties")));
+    EXPECT_EQ(keys_of(diagnostics.at(0).at("location")),
+              keys_of(diagnostic_schema.at("properties").at("location").at("properties")));
+    EXPECT_EQ(keys_of(diagnostics.at(1)),
+              diagnostic_schema.at("required").get<std::set<std::string>>());
+    std::set<std::string> severities;
+    for (const json& diagnostic : diagnostics) {
+        severities.insert(diagnostic.at("severity").get<std::string>());
+    }
+    EXPECT_EQ(
+        severities,
+        diagnostic_schema.at("properties").at("severity").at("enum").get<std::set<std::string>>());
 }

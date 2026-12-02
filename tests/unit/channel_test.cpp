@@ -50,21 +50,43 @@ namespace {
 // Every kind of frame, in both directions.
 const std::vector<FrameKind>& all_kinds() {
     static const std::vector<FrameKind> kinds = {
-        FrameKind::hello,        FrameKind::load,        FrameKind::create,
-        FrameKind::initialize,   FrameKind::invoke,      FrameKind::finalize,
-        FrameKind::destroy,      FrameKind::diagnostics, FrameKind::cancel,
-        FrameKind::exit,         FrameKind::store_reply, FrameKind::ready,
-        FrameKind::loaded,       FrameKind::load_failed, FrameKind::sink,
-        FrameKind::log,          FrameKind::lookup,      FrameKind::result,
-        FrameKind::provider_log, FrameKind::store_load,  FrameKind::store_save,
-        FrameKind::store_refused};
+        FrameKind::hello,         FrameKind::load,        FrameKind::create,
+        FrameKind::initialize,    FrameKind::invoke,      FrameKind::finalize,
+        FrameKind::destroy,       FrameKind::diagnostics, FrameKind::cancel,
+        FrameKind::exit,          FrameKind::store_reply, FrameKind::ready,
+        FrameKind::loaded,        FrameKind::load_failed, FrameKind::sink,
+        FrameKind::log,           FrameKind::lookup,      FrameKind::result,
+        FrameKind::provider_log,  FrameKind::store_load,  FrameKind::store_save,
+        FrameKind::store_refused, FrameKind::timing};
     return kinds;
+}
+
+// The most that a test's socket buffers may hold: a socket whose buffers are larger is limited to
+// it. The tests write entries of 1 to 4 MiB to a peer that does not read and expect the write to
+// block, so a host whose default buffers take such an entry whole (Linux tuned for throughput:
+// Rivanna's net.core.wmem_default and rmem_default are 16 MiB) would make them fail without a
+// fault in the channel. A host with smaller defaults (stock Linux: 208 KiB; macOS: 8 KiB) keeps
+// them.
+constexpr int kMostBufferBytes = 256 << 10;
+
+void limit_buffers(int descriptor) {
+    for (const int option : {SO_SNDBUF, SO_RCVBUF}) {
+        int current = 0;
+        socklen_t size = sizeof current;
+        if (::getsockopt(descriptor, SOL_SOCKET, option, &current, &size) == 0 &&
+            current > kMostBufferBytes) {
+            const int limit = kMostBufferBytes;
+            ASSERT_EQ(::setsockopt(descriptor, SOL_SOCKET, option, &limit, sizeof limit), 0);
+        }
+    }
 }
 
 // A connected pair of channel ends.
 struct Pair {
     Pair() {
         const auto ends = open_channel_pair();
+        limit_buffers(ends.first);
+        limit_buffers(ends.second);
         a = std::make_unique<Channel>(ends.first);
         b = std::make_unique<Channel>(ends.second);
     }
@@ -171,7 +193,7 @@ TEST(Channel, EveryKindHasANameAndALimit) {
     }
     EXPECT_EQ(frame_kind_name(0), nullptr);
     EXPECT_EQ(frame_kind_name(12), nullptr);
-    EXPECT_EQ(frame_kind_name(27), nullptr);
+    EXPECT_EQ(frame_kind_name(28), nullptr);
     EXPECT_EQ(frame_kind_name(0xFFFFFFFFu), nullptr);
     // Frames that say everything in their header carry no payload.
     EXPECT_EQ(max_payload(FrameKind::cancel), 0u);
@@ -180,7 +202,7 @@ TEST(Channel, EveryKindHasANameAndALimit) {
     for (const FrameKind kind :
          {FrameKind::ready, FrameKind::loaded, FrameKind::load_failed, FrameKind::sink,
           FrameKind::log, FrameKind::lookup, FrameKind::result, FrameKind::provider_log,
-          FrameKind::store_load, FrameKind::store_refused}) {
+          FrameKind::store_load, FrameKind::store_refused, FrameKind::timing}) {
         EXPECT_LE(max_payload(kind), std::size_t{4} << 20)
             << frame_kind_name(static_cast<std::uint32_t>(kind));
     }
@@ -192,6 +214,51 @@ TEST(Channel, EveryKindHasANameAndALimit) {
     EXPECT_EQ(max_payload(FrameKind::store_save), 4 + 4 + kKey + kEntry);
     EXPECT_EQ(max_payload(FrameKind::store_refused), 4 + 8 + 8 + kKey);
     EXPECT_EQ(max_payload(FrameKind::store_reply), 1 + kEntry);
+}
+
+TEST(Channel, TimingFrameLimit) {
+    // A module host's timing report of one call travels in a frame of its own, kind 27, of at
+    // most 1 MiB: a header that announces more is refused before any of its payload is read, and
+    // a frame over the limit is never encoded or written.
+    EXPECT_EQ(static_cast<std::uint32_t>(FrameKind::timing), 27u);
+    EXPECT_STREQ(frame_kind_name(27), "timing");
+    EXPECT_EQ(max_payload(FrameKind::timing), std::size_t{1} << 20);
+    EXPECT_EQ(praenora::detail::kMaxTimingReportBytes, std::size_t{1} << 20);
+    std::string problem;
+    EXPECT_TRUE(
+        decode_header(encode_header(FrameKind::timing, 5, std::size_t{1} << 20).data(), problem)
+            .has_value())
+        << problem;
+    EXPECT_FALSE(
+        decode_header(encode_header(FrameKind::timing, 5, (std::size_t{1} << 20) + 1).data(),
+                      problem)
+            .has_value());
+    EXPECT_NE(problem.find("timing frame announces 1048577 bytes"), std::string::npos) << problem;
+
+    Pair pair;
+    write_raw(pair.a->descriptor(),
+              header_bytes(kFrameMagic, 27, 5, static_cast<std::uint32_t>((1u << 20) + 1)));
+    const Channel::ReadResult refused = pair.b->read();
+    EXPECT_EQ(refused.status, ReadStatus::broken);
+    EXPECT_NE(refused.problem.find("limit"), std::string::npos) << refused.problem;
+
+    Frame over;
+    over.kind = FrameKind::timing;
+    over.payload.assign((std::size_t{1} << 20) + 1, ' ');
+    EXPECT_THROW(static_cast<void>(encode_frame(over)), praenora::Error);
+    Pair other;
+    EXPECT_FALSE(other.a->write(over, &problem));
+    EXPECT_FALSE(other.a->broken()); // nothing was written
+    Frame within;
+    within.kind = FrameKind::timing;
+    within.id = 5;
+    within.payload = R"({"module":[1,2],"services":{},"between":{},"events":[],"dropped":0})";
+    ASSERT_TRUE(other.a->write(within, &problem)) << problem;
+    const Channel::ReadResult read = other.b->read();
+    ASSERT_EQ(read.status, ReadStatus::frame) << read.problem;
+    EXPECT_EQ(read.frame.kind, FrameKind::timing);
+    EXPECT_EQ(read.frame.id, 5u);
+    EXPECT_EQ(read.frame.payload, within.payload);
 }
 
 TEST(Channel, EveryKindRoundTrips) {

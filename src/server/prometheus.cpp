@@ -20,7 +20,16 @@ enum Family : std::size_t {
     step_last_duration,
     workflow_ticks,
     workflow_tick_duration,
+    workflow_tick_last_duration,
     workflow_uptime,
+    step_invocation_time,
+    step_call_duration,
+    step_load_duration,
+    step_service_calls,
+    step_service_time,
+    workflow_tick_time,
+    workflow_start_duration,
+    workflow_teardown_duration,
     family_count
 };
 
@@ -39,10 +48,27 @@ constexpr std::array<FamilyInfo, family_count> kFamilies = {{
     {"praenora_step_invocation_last_duration_nanoseconds", "gauge",
      "The duration of a step's last invocation."},
     {"praenora_workflow_ticks_total", "counter", "The ticks the run completed."},
-    {"praenora_workflow_tick_duration_nanoseconds", "gauge",
+    {"praenora_workflow_tick_duration_nanoseconds", "summary",
+     "The durations of the run's ticks: the minimum (quantile 0), the maximum (quantile 1), their "
+     "sum and their count."},
+    {"praenora_workflow_tick_last_duration_nanoseconds", "gauge",
      "The duration of the run's last tick."},
     {"praenora_workflow_uptime_nanoseconds", "gauge",
      "The time since the run started, frozen when it ends."},
+    {"praenora_step_invocation_time_nanoseconds_total", "counter",
+     "Where the time of a step's invocations went, by part."},
+    {"praenora_step_call_duration_nanoseconds", "gauge",
+     "The duration of a step's create, initialize, finalize or destroy call, for each call made."},
+    {"praenora_step_load_duration_nanoseconds", "gauge", "The time taken to load a step's module."},
+    {"praenora_step_service_calls_total", "counter",
+     "The calls a step made through a service's functions."},
+    {"praenora_step_service_time_nanoseconds_total", "counter",
+     "The time of the calls a step made through a service's functions."},
+    {"praenora_workflow_tick_time_nanoseconds_total", "counter",
+     "Where the time of the run's ticks went, by part."},
+    {"praenora_workflow_start_duration_nanoseconds", "gauge", "The time the run took to start."},
+    {"praenora_workflow_teardown_duration_nanoseconds", "gauge",
+     "The time the run took to tear down."},
 }};
 
 // A label name: every character but A-Z a-z 0-9 _ replaced by '_'.
@@ -150,15 +176,9 @@ void add_point(const json& point, const RunMetrics& run,
             samples[family] += sample(kFamilies[family].name, "", *labels, *value);
         }
     };
-    if (metric == "praenora.step.invocations") {
-        simple(step_invocations);
-    } else if (metric == "praenora.workflow.ticks") {
-        simple(workflow_ticks);
-    } else if (metric == "praenora.workflow.tick.duration") {
-        simple(workflow_tick_duration);
-    } else if (metric == "praenora.workflow.uptime") {
-        simple(workflow_uptime);
-    } else if (metric == "praenora.step.invocation.duration") {
+    // A summary: its quantiles (left out at count 0), sum and count in `family`, and its last in
+    // the gauge `last_family`.
+    const auto summarized = [&](Family family, Family last_family) {
         const auto summary = point.find("summary");
         if (summary == point.end() || !summary->is_object()) {
             return;
@@ -171,17 +191,43 @@ void add_point(const json& point, const RunMetrics& run,
         if (!count || !sum || !min || !max || !last) {
             return;
         }
-        const char* family = kFamilies[step_duration].name;
-        std::string& text = samples[step_duration];
+        const char* name = kFamilies[family].name;
+        std::string& text = samples[family];
         // Quantiles of no observation are left out.
         if (*count != "0") {
-            text += sample(family, "", *labels + ",quantile=\"0\"", *min);
-            text += sample(family, "", *labels + ",quantile=\"1\"", *max);
+            text += sample(name, "", *labels + ",quantile=\"0\"", *min);
+            text += sample(name, "", *labels + ",quantile=\"1\"", *max);
         }
-        text += sample(family, "_sum", *labels, *sum);
-        text += sample(family, "_count", *labels, *count);
-        samples[step_last_duration] +=
-            sample(kFamilies[step_last_duration].name, "", *labels, *last);
+        text += sample(name, "_sum", *labels, *sum);
+        text += sample(name, "_count", *labels, *count);
+        samples[last_family] += sample(kFamilies[last_family].name, "", *labels, *last);
+    };
+    if (metric == "praenora.step.invocations") {
+        simple(step_invocations);
+    } else if (metric == "praenora.workflow.ticks") {
+        simple(workflow_ticks);
+    } else if (metric == "praenora.workflow.uptime") {
+        simple(workflow_uptime);
+    } else if (metric == "praenora.step.invocation.time") {
+        simple(step_invocation_time);
+    } else if (metric == "praenora.step.call.duration") {
+        simple(step_call_duration);
+    } else if (metric == "praenora.step.load.duration") {
+        simple(step_load_duration);
+    } else if (metric == "praenora.step.service.calls") {
+        simple(step_service_calls);
+    } else if (metric == "praenora.step.service.time") {
+        simple(step_service_time);
+    } else if (metric == "praenora.workflow.tick.time") {
+        simple(workflow_tick_time);
+    } else if (metric == "praenora.workflow.start.duration") {
+        simple(workflow_start_duration);
+    } else if (metric == "praenora.workflow.teardown.duration") {
+        simple(workflow_teardown_duration);
+    } else if (metric == "praenora.step.invocation.duration") {
+        summarized(step_duration, step_last_duration);
+    } else if (metric == "praenora.workflow.tick.duration") {
+        summarized(workflow_tick_duration, workflow_tick_last_duration);
     }
 }
 

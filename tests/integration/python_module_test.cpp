@@ -580,6 +580,65 @@ TEST(PythonModuleRun, EchoInModuleHost) {
 }
 #endif
 
+// fx-py-echo's step counts what its module spent in the Python service: the forwarding table of
+// praenora.python@0 that the module is served (the runtime's, or its module host's, whose timing
+// reports bring the counts) times create_object in create and call in every invoke, so the step
+// lists the service with its calls and its lookup, its create and its invocations have a services
+// part, the run record's final status says the same, and the timing profile holds the calls as
+// service spans.
+TEST(PythonModuleRun, ServiceTimeIsCounted) {
+    const std::string key = "praenora.python@0";
+    ScratchDir dir;
+    const std::string config =
+        write_config(dir.path(), "test.single", "run: { ticks: 2 }\n", step("a", "fx-py-echo"));
+    for (const IsolationMode mode : modes()) {
+        SCOPED_TRACE(name_of(mode));
+        const Runtime runtime(
+            options_logging_to(dir.path() / (std::string(name_of(mode)) + ".log")));
+        const fs::path out = dir.path() / name_of(mode);
+        WorkflowOptions overrides;
+        overrides.output_dir = utf8(out);
+        overrides.isolation = mode;
+        overrides.trace_timings = true;
+        const auto workflow = runtime.open(config, overrides);
+        ASSERT_EQ(workflow->run().final_state, WorkflowState::completed);
+
+        const praenora::StatusSnapshot status = workflow->status();
+        ASSERT_EQ(status.steps.size(), 1u);
+        const praenora::StepTimings& timings = status.steps[0].timings;
+        ASSERT_EQ(timings.services.count(key), 1u);
+        const praenora::ServiceTimings& python = timings.services.at(key);
+        // create_object, an initialize, two invokes, a finalize and release_object at least.
+        EXPECT_GE(python.calls, 5u);
+        EXPECT_GT(python.total_ns, 0);
+        EXPECT_GE(python.lookups, 1u);
+        EXPECT_GT(timings.invocations.services_ns, 0);
+        ASSERT_TRUE(timings.create.has_value());
+        EXPECT_GT(timings.create->services_ns, 0);
+        EXPECT_LE(timings.invocations.services_ns + timings.create->services_ns, python.total_ns);
+
+        const json record = run_record(out);
+        const json& final_step = record.at("execution").at("final_status").at("steps").at(0);
+        const json& recorded = final_step.at("timings").at("services").at(key);
+        EXPECT_EQ(recorded.at("calls"), python.calls);
+        EXPECT_EQ(recorded.at("total_ns"), python.total_ns);
+        EXPECT_EQ(recorded.at("lookups"), python.lookups);
+
+        ASSERT_FALSE(record.at("execution").at("timings").is_null());
+        const json profile = json::parse(read_text(out / "trace" / "timings.json"));
+        std::size_t spans = 0;
+        for (const json& event : profile) {
+            if (event.at("name") == "praenora.python.call") {
+                EXPECT_EQ(event.at("cat"), "service");
+                EXPECT_EQ(event.at("args").at("service"), key);
+                ++spans;
+            }
+        }
+        // initialize, the two invokes and finalize call the object.
+        EXPECT_GE(spans, 4u);
+    }
+}
+
 // The step's parameters reach the class through the create document.
 TEST(PythonModuleRun, ParametersReachTheClass) {
     ScratchDir dir;

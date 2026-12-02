@@ -14,8 +14,9 @@
   Python core, the control API and the OTLP export, and the security rules.
 - [user-guide.md](user-guide.md): getting the tool, the CLI's commands, running the example
   workflow, process isolation, service providers, Python steps and the Python environment in an
-  installation, the files a run writes, status, stopping, watching and running over HTTP
-  (`run --listen`, `serve`, `status --server`), logging and the OTLP export, troubleshooting.
+  installation, the files a run writes, status, profiling a slow run (the timing profile, in
+  Perfetto), stopping, watching and running over HTTP (`run --listen`, `serve`,
+  `status --server`), logging and the OTLP export, troubleshooting.
 - [configuration.md](configuration.md): the workflow configuration reference: every section and
   key, input sources, durations, paths, isolation (module hosts, shared compiled models, the
   restricted sandbox profile), overrides, environment variables (the `OTEL_*` variables of the
@@ -23,8 +24,8 @@
 - [developer-guide.md](developer-guide.md): dependencies (cpp-httplib among them), presets, the
   dependency and Python environment bundles, building, installing and archiving, the providers,
   the Python environment and providers implemented in Python, debugging modules (in module hosts
-  too), keeping libraries loaded, message tracing, logging, sanitizer builds, adding a module
-  locally, conventions and the ADR process.
+  too), keeping libraries loaded, message tracing, the timing profile, logging, sanitizer builds,
+  adding a module locally, conventions and the ADR process.
 - [module-developer-guide.md](module-developer-guide.md): writing a module: the SDK, ABI rules, the
   C++ adapter, the manifest, `praenora_add_module()`, the services a module requires, the test kit,
   modules in Python (the class, a complete example, `praenora_add_python_module()`, the sources'
@@ -37,7 +38,7 @@
 - [python.md](python.md): the Python API, process isolation (Python steps run in module hosts),
   its errors, threads, logging and the OTLP export, building the bindings, the tests and the wheel
   (which holds `praenora.sdk`, but no module host and no Python environment).
-- [platforms.md](platforms.md): macOS, Linux and Windows: dependencies (json-schema-validator and
+- [platforms.md](platforms.md): macOS, Linux and Windows: dependencies (jsoncons and
   cpp-httplib from source), presets, run paths (the Python core's too), DLL search, long paths on
   Windows, code signing, the module host and the restricted sandbox profile, the control API's
   platform differences, and what is verified where.
@@ -84,9 +85,9 @@
   unresponsive calls, ending, determinism, stops, platforms and limits.
 - [specs/time-cancellation-timeouts.md](specs/time-cancellation-timeouts.md): logical time,
   durations, deadlines, cancellation and stop requests.
-- [specs/observability.md](specs/observability.md): logs, metrics, status snapshots, health, the
-  status file, the OTLP export of metrics and logs, the Prometheus text of the metrics, and the
-  message trace.
+- [specs/observability.md](specs/observability.md): logs, metrics, status snapshots (where a run's
+  time went among them), health, the status file, the OTLP export of metrics and logs, the
+  Prometheus text of the metrics, the message trace, and the timing profile.
 - [specs/control-api.md](specs/control-api.md): the control and status API over HTTP, its
   security rules first (listeners, tokens, scopes, the Host check), addresses, run and serve mode
   and their command lines, routes, run entries and request bodies, HTTP statuses, the OpenAPI

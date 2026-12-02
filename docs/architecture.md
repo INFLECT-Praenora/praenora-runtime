@@ -140,7 +140,7 @@ flowchart TB
 - The runtime compiles once, into an OBJECT library. The shared library exports only the public
   API (the `praenora` namespace); statically linked dependencies stay internal. White-box tests link
   the objects directly, so they can test internals.
-- Third-party libraries (nlohmann/json, json-schema-validator, yaml-cpp, spdlog, and cpp-httplib,
+- Third-party libraries (nlohmann/json, jsoncons, yaml-cpp, spdlog, and cpp-httplib,
   header-only, through the internal target `praenora_httplib`) link privately. Public headers use
   only the standard library and Praenora types ([ADR-0023](adr/ADR-0023-public-cpp-api.md)).
 - The control API's server is a static library over the shared library's public API, linked by the
@@ -333,7 +333,7 @@ created instance, and a stop before `create` leaves the instance `loaded`.
 | The CLI's signal watcher | Turns SIGINT and SIGTERM (Ctrl+C on Windows) into `Workflow::request_stop()`. |
 | The control API's listener | With `praenora run --listen` or `praenora serve`: one thread accepts connections and 8 workers answer them. A handler queries runs and asks them to stop, and in serve mode opens and deletes them; it never runs a tick. |
 | A served run's driver | `praenora serve` drives each run it opened on a thread of its own, which calls `Workflow::run()`. |
-| A module host's reader | For a step in process mode, takes the module host's frames (log records, lookups, sink writes, results) as they arrive, and answers its requests of the shared compiled models. In the module host, a reader takes the runtime's frames and one thread makes every call of the instance. |
+| A module host's reader | For a step in process mode, takes the module host's frames (log records, lookups, sink writes, timing reports, results) as they arrive, and answers its requests of the shared compiled models. In the module host, a reader takes the runtime's frames and one thread makes every call of the instance. |
 
 Status and metrics queries, and `request_stop()`, may come from any thread while a run is in
 progress; they read a copy of the state kept under a mutex and never wait for module code. Modules

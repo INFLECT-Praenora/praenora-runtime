@@ -44,10 +44,15 @@ struct TimeBase {
 const std::vector<std::string>& observation_columns();
 
 // A workflow input bound to a data source ("observation-csv" or "json-document"). `columns` maps
-// observation column names to the CSV's header names (observation-csv only).
+// observation column names to the CSV's header names (observation-csv only). `descriptor` is the
+// ode-uq-spec target descriptor of an observation-csv input (absolute; empty when there is none):
+// it gives the dialect, the column mapping and the variables, and names the CSV, so `path` may
+// then be empty (validation fills it in from the descriptor's data.href when it builds the
+// source), and `columns` is empty.
 struct InputBinding {
     std::string input, source;
-    std::filesystem::path path; // absolute
+    std::filesystem::path path;       // absolute
+    std::filesystem::path descriptor; // absolute, or empty
     std::map<std::string, std::string> columns;
 };
 
@@ -112,6 +117,7 @@ struct WorkflowConfig {
     // means every workflow output: validate_workflow() fills the list in from the definition.
     std::vector<std::string> record;
     bool trace_messages = false;
+    bool trace_timings = false; // outputs.trace_timings: write the timing profile
     LogOptions logging; // `file` is an absolute UTF-8 path, or empty
     std::optional<std::filesystem::path> status_file;
     // How often the status file is rewritten; 0: only when the state changes.
@@ -129,8 +135,9 @@ struct WorkflowConfig {
 //      beyond 64 bits, empty paths, `columns` keys that are not observation columns (or appear on
 //      a json-document input), two observation columns that would read one header (a column
 //      that is not remapped reads the header of its own name; the refused remapping is left
-//      out), and run.ticks, which is required when no input is an observation-csv replay (an
-//      override of ticks counts).
+//      out), a `descriptor` on a json-document input or together with `columns`, and run.ticks,
+//      which is required when no input is an observation-csv replay (an override of ticks
+//      counts).
 // Diagnostics are located in the file (file, line, column, JSON pointer). Returns nullopt when
 // step 1 or 2 failed, since nothing else can be trusted then; otherwise the configuration, even
 // if step 3 reported errors.
@@ -143,9 +150,9 @@ struct WorkflowConfig {
 //
 // `overrides` are the caller's settings (CLI flags or API options), which take precedence over
 // the file: seed and ticks (each at most 2^53 - 1, else INVALID_ARGUMENT; the ones applied are
-// noted in WorkflowConfig::overrides), output_dir, trace_messages and status_file (relative paths
-// resolve against the current directory; an empty status_file means none, an empty output_dir is
-// INVALID_ARGUMENT), and isolation, which sets every step's mode (noted in
+// noted in WorkflowConfig::overrides), output_dir, trace_messages, trace_timings and status_file
+// (relative paths resolve against the current directory; an empty status_file means none, an empty
+// output_dir is INVALID_ARGUMENT), and isolation, which sets every step's mode (noted in
 // WorkflowConfig::overrides too; in-process also turns every step's share_compiled_models off and
 // sets its sandbox to none). The logging overrides are not applied here, because environment
 // variables rank between them and the file; the caller resolves logging.

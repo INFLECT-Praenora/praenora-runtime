@@ -32,7 +32,7 @@ same input data. The first 16 hex digits of the fingerprint prefix every envelop
 | `seed` | The run seed. |
 | `ticks` | The tick count, after any override, or `null` when the run lasts until its replay inputs are exhausted. |
 | `timeouts` | The run's `{invoke, lifecycle, cancel_grace}`. |
-| `inputs` | `{<input>: {source, digest, columns?}}`: the source kind, the SHA-256 of the input file's bytes, and the column mapping when there is one. |
+| `inputs` | `{<input>: {source, digest, columns?, descriptor?}}`: the source kind, the SHA-256 of the input file's bytes, the column mapping when the configuration gives one, and for an input with a target descriptor `descriptor: {digest, schema_version}`: the SHA-256 of the canonical JSON of the parts of the descriptor that decide what the runtime does with the data (columns, dialect, time unit, duplicate policy, the variables' ids, units, roles and bounds, with defaults written out), not its prose, paths or `x-` keys ([ADR-0048](../adr/ADR-0048-target-descriptor-intake.md)). An input without a descriptor has the entry it always had. |
 | `services` | `{"<name>@<major>": {minor, provider {name, version, manifest_sha256, library_sha256}, engine}}` for every runtime service a provider serves to the run: the minor the provider offers, the provider's identity and digests, and the `engine` object of its manifest ([runtime-services.md](runtime-services.md#fingerprint)). `{}` when no step's module declares a service that resolved. |
 | `steps` | `{<step>: {capability {id, version}, module {name, version, manifest_sha256, library_sha256, sdk_version}, parameters, seed, timeouts, services}}`, where `parameters` are the resolved parameters, `seed` the step seed, `timeouts` the step's effective timeouts and `services` the sorted keys of `services` that the step's module may use. |
 
@@ -128,9 +128,11 @@ format 0.1.x, which have no `services` and whose error records have no `location
 | `overrides` | The run settings the caller overrode (`seed`, `ticks`, and `isolation`, the mode set for every step); `{}` when none. |
 | `validation` | `strict`, or `off` for a performance measurement. |
 | `manifests` | Where each manifest of the run was found ([below](#where-a-manifest-was-found)): `{steps {<step>: location}, services {"<name>@<major>": location}}`, for the module manifest of every step and the provider manifest of every service in the reproducibility section. |
+| `inputs` | What each replay input found in its data: `{<input>: {"rows_total": <count>, "rows_before_start": <count>}}` for every `observation-csv` input (a `json-document` input has no entry): the rows of the file, and those whose `time` is before `run.time.start`, which the replay never delivers (of the rows that are delivered by role). An input with a target descriptor also has `rows_not_delivered_by_role` (rows of variables whose role is not `response`) and `descriptor_id` (the descriptor's id) ([ADR-0022](../adr/ADR-0022-target-data-intake.md)). Outside the hashed section: both numbers follow from the file's bytes and the configuration, which the fingerprint covers. The runtime always writes the field (`{}` without such an input); a record without it is valid. |
 | `isolation` | Where each step's module instance ran, whether its module host shared compiled models, and its sandbox profile: `{<step>: {"mode": "in-process" \| "process", "share_compiled_models": <boolean>, "sandbox": "none" \| "restricted"}}` for every step, with every field resolved ([process-isolation.md](process-isolation.md#configuration)). Outside the hashed section: sharing compiled models and the sandbox profile change no result. |
 | `outputs` | `{<output>: {file, sha256, messages}}` for every recorded output, written at the end. |
 | `trace` | `{file, sha256, messages}` of the message trace, written at the end when tracing is on; `messages` counts its envelopes ([observability.md](observability.md#message-trace)). |
+| `timings` | `{file, sha256, events}` of the timing profile (`file` is `trace/timings.json`; `events` counts every event in it, metadata events included), written at the end; `null` when the run wrote no profile, or when it could not be written ([observability.md](observability.md#timing-profile)). Outside the hashed section: the profile changes no result. |
 | `final_status` | The final status snapshot ([observability.md](observability.md#status-snapshot)), written at the end, its error records naming the run's directories by placeholders. |
 
 - The record is written when the run starts, before any module is loaded, and again when it ends,
@@ -189,12 +191,15 @@ A run writes files only when it has an output directory (`outputs.directory`, `p
   run-record.json          the run record
   outputs/<output>.jsonl   one envelope per line, for each recorded workflow output
   trace/messages.jsonl     the message trace, when tracing is on
+  trace/timings.json       the timing profile, when outputs.trace_timings is on
   status.json              the status file, when one is configured at this path
 ```
 
 - Each line of an output file and of the trace is the canonical JSON of one record followed by
   `\n`, written in binary mode, so the files are byte-deterministic. Every recorded output has a
-  file, even one that receives no message.
+  file, even one that receives no message. The timing profile is not deterministic (it holds
+  instants and process ids) and enters nothing that is: outputs, the trace and the run record's
+  reproducibility section and fingerprint are the same bytes with it and without it.
 - A directory that already holds `run-record.json` holds an earlier run. The runtime refuses it
   (`IO_ERROR`) unless the caller asks for an overwrite (`praenora run --overwrite`,
   `WorkflowOptions::overwrite`), which removes the files Praenora manages there, and only those:

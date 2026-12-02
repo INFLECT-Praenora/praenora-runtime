@@ -11,6 +11,7 @@
 
 #include <set>
 #include <string>
+#include <utility>
 
 namespace praenora::server {
 
@@ -52,6 +53,34 @@ json categories() {
         names.insert(to_string(info.category));
     }
     return string_enum(names);
+}
+
+json severities() {
+    std::set<std::string> names;
+    for (const Severity severity : {Severity::error, Severity::warning, Severity::note}) {
+        ValidationReport report;
+        Diagnostic diagnostic;
+        diagnostic.severity = severity;
+        report.add(std::move(diagnostic));
+        // The names as ValidationReport::to_json() writes them.
+        names.insert(json::parse(report.to_json())
+                         .at("diagnostics")
+                         .at(0)
+                         .at("severity")
+                         .get<std::string>());
+    }
+    return string_enum(names);
+}
+
+// The location of an error or of a diagnostic: only the parts that are set.
+json location_schema() {
+    return {{"type", "object"},
+            {"properties",
+             {{"file", {{"type", "string"}}},
+              {"line", {{"type", "integer"}, {"minimum", 1}}},
+              {"column", {{"type", "integer"}, {"minimum", 1}}},
+              {"pointer", {{"type", "string"}}}}},
+            {"additionalProperties", false}};
 }
 
 json count_schema(const std::string& description) {
@@ -151,6 +180,9 @@ json own_schemas() {
           {"ticks", count_schema("The ticks to run, in place of the configuration's.")},
           {"trace_messages",
            {{"type", "boolean"}, {"description", "Trace every message to trace/messages.jsonl."}}},
+          {"trace_timings",
+           {{"type", "boolean"},
+            {"description", "Write the run's timing profile to trace/timings.json."}}},
           {"isolation",
            {{"type", "string"},
             {"enum", std::move(modes)},
@@ -198,20 +230,49 @@ json own_schemas() {
           {"name", {{"type", "string"}, {"description", "The code's stable name."}}},
           {"category", categories()},
           {"message", {{"type", "string"}}},
-          {"location",
-           {{"type", "object"},
-            {"properties",
-             {{"file", {{"type", "string"}}},
-              {"line", {{"type", "integer"}, {"minimum", 1}}},
-              {"column", {{"type", "integer"}, {"minimum", 1}}},
-              {"pointer", {{"type", "string"}}}}},
-            {"additionalProperties", false}}},
+          {"location", location_schema()},
           {"details",
            {{"description",
              "The code's details: an object (a validation report for 422), or a string when "
              "they are not JSON."}}}}},
         {"additionalProperties", false},
         {"description", "The error document of praenora::Error::to_json()."}};
+    schemas["Diagnostic"] = {
+        {"type", "object"},
+        {"required", {"severity", "code", "name", "category", "message", "location"}},
+        {"properties",
+         {{"severity", severities()},
+          {"code", {{"type", "integer"}, {"description", "The error code."}}},
+          {"name", {{"type", "string"}, {"description", "The code's stable name."}}},
+          {"category", categories()},
+          {"message", {{"type", "string"}}},
+          {"location", location_schema()},
+          {"step", {{"type", "string"}, {"description", "The step it concerns, if one."}}},
+          {"module",
+           {{"type", "string"}, {"description", "The module it concerns, name@version, if one."}}},
+          {"details",
+           {{"description",
+             "More about the finding, when it has any: an object, or a string when it is not "
+             "JSON."}}}}},
+        {"additionalProperties", false},
+        {"description", "One finding of a validation."}};
+    schemas["ValidationReport"] = {
+        {"type", "object"},
+        {"required", {"ok", "diagnostics"}},
+        {"properties",
+         {{"ok",
+           {{"type", "boolean"},
+            {"description", "Whether no diagnostic has severity error: true for a run that was "
+                            "opened."}}},
+          {"diagnostics",
+           {{"type", "array"},
+            {"items", ref("Diagnostic")},
+            {"description", "In the order found; empty when validation found nothing."}}}}},
+        {"additionalProperties", false},
+        {"description",
+         "The document of praenora::ValidationReport::to_json(). GET /v0/runs/{id}/diagnostics "
+         "answers the warnings and notes of the validation that opened the run "
+         "(Workflow::diagnostics_json()), which name the run's directories by placeholders."}};
     schemas["OpenApiDocument"] = {{"type", "object"}, {"description", "This document."}};
     schemas["PrometheusText"] = {
         {"type", "string"},
@@ -347,7 +408,7 @@ std::string openapi_document(const Runtime& runtime) {
            "server. A known path with another method answers 405 with Allow. Every POST, stop "
            "included, needs Content-Type: application/json (stop's body may be empty), else 415. "
            "Bodies are compact JSON in UTF-8; errors are error documents. The runtime's schemas "
-           "below are JSON Schema draft-07, embedded with their own $schema and $id."}}},
+           "below are JSON Schema 2020-12, embedded with their own $schema and $id."}}},
         {"security", {{{"bearer", json::array()}}, json::object()}},
         {"paths", std::move(paths)},
         {"components",

@@ -18,7 +18,7 @@ with `find_package` in CONFIG mode:
 | Package | Minimum | Used by |
 |---|---|---|
 | nlohmann/json | 3.11 | the runtime, the CLI, the examples |
-| json-schema-validator (pboettch) | 2.3 | the runtime |
+| jsoncons (header-only) | 1.10.0, exactly | the runtime |
 | yaml-cpp | 0.8 (0.7 through a target shim) | the runtime |
 | spdlog (with fmt) | 1.10 | the runtime |
 | cpp-httplib, header-only | 0.67 (0.67.x only) | the runtime's OTLP export, the control API, and the tests that open local listeners ([platforms.md](platforms.md#cpp-httplib)) |
@@ -30,10 +30,11 @@ with `find_package` in CONFIG mode:
 
 The third-party libraries link privately into the runtime, so neither the installed headers nor the
 installed CMake package mention them. The commands that install them on each platform are in
-[platforms.md](platforms.md); json-schema-validator, which Homebrew, apt and dnf do not package, is
-built from source as [platforms.md](platforms.md#json-schema-validator) shows, and cpp-httplib is
-installed header-only into a local prefix as [platforms.md](platforms.md#cpp-httplib) shows (a
-package whose header is compiled into a library is refused).
+[platforms.md](platforms.md); jsoncons, which a package manager may not package or may ship at
+another version than the exact 1.10.0 the build requires, comes with
+`PRAENORA_FETCH_DEPENDENCIES=ON` or from an installation of your own ([platforms.md](platforms.md#jsoncons)), and cpp-httplib is installed
+header-only into a local prefix as [platforms.md](platforms.md#cpp-httplib) shows (a package whose
+header is compiled into a library is refused).
 
 **Offline by default.** A default configuration uses installed packages only and never touches the
 network. With `PRAENORA_FETCH_DEPENDENCIES=ON`, CMake's FetchContent still tries `find_package`
@@ -47,13 +48,11 @@ cmake --preset dev -DPRAENORA_FETCH_DEPENDENCIES=ON
 
 With every package installed, as where this was run, that configuration finds them all and downloads
 nothing. An actual download is verified by CI for yaml-cpp, spdlog and GoogleTest, which the CI
-presets download ([CI presets](#ci-presets)), and not yet for nlohmann/json, json-schema-validator
-and cpp-httplib (whose fetched sources were checked from a local copy of the pinned commit,
-[platforms.md](platforms.md#cpp-httplib)). `PRAENORA_FETCH_JSON_SCHEMA_VALIDATOR=ON` is the
-one option that builds a dependency even when it is installed: json-schema-validator, from its
-pinned sources, downloaded unless a local copy is named, so that sanitizer builds instrument it
-([Sanitizer builds](#sanitizer-builds)). Configuring prints one line per dependency, saying where it
-came from:
+presets download ([CI presets](#ci-presets)), and not yet for nlohmann/json and cpp-httplib (whose
+fetched sources were checked from a local copy of the pinned commit,
+[platforms.md](platforms.md#cpp-httplib)). jsoncons is header-only, so a sanitizer build
+instruments it with the rest of the runtime ([Sanitizer builds](#sanitizer-builds)). Configuring
+prints one line per dependency, saying where it came from:
 
 ```text
 -- Praenora: dependency nlohmann_json 3.12.0 (found at /opt/homebrew/share/cmake/nlohmann_json)
@@ -81,7 +80,7 @@ Then edit its hidden `dev-local` preset:
 
 | Cache variable | Set it to |
 |---|---|
-| `CMAKE_PREFIX_PATH` | Your dependency prefixes, separated by `;` (for example Homebrew's prefix and the prefixes of json-schema-validator and cpp-httplib). |
+| `CMAKE_PREFIX_PATH` | Your dependency prefixes, separated by `;` (for example Homebrew's prefix and the prefixes of jsoncons and cpp-httplib). |
 | `httplib_DIR` | Only instead of cpp-httplib's prefix in `CMAKE_PREFIX_PATH`: its `<prefix>/lib/cmake/httplib`, so that the prefix's other packages are not found there. |
 | `Python3_EXECUTABLE` | The interpreter to build the Python bindings for. |
 | `PRAENORA_BUILD_PYTHON` | `ON` to build the bindings (needs SWIG and Python), `OFF` otherwise. |
@@ -103,7 +102,8 @@ version, for example `"15.0"`. The project default stays 11.0; the setting is lo
 
 The repository [praenora-runtime-deps](https://github.com/INFLECT-Praenora/praenora-runtime-deps)
 builds the dependencies that no package manager offers ready to use into a bundle, one per
-platform: json-schema-validator with the nlohmann/json it is compiled against, libRoadRunner with
+platform: nlohmann/json (in its `json-schema-validator` directory, next to the validator that the
+runtime no longer uses; the bundle has no jsoncons yet, so CI fetches it), libRoadRunner with
 its dependencies, the LLVM it was built with, and libAntimony, with their license files and a
 manifest, `praenora-runtime-deps.json`. Its releases publish each bundle as an archive.
 [`cmake/PraenoraRuntimeDepsPin.cmake`](../cmake/PraenoraRuntimeDepsPin.cmake) pins the release
@@ -156,10 +156,9 @@ must also be at least the bundle's (the manifest's `platform.os_min_version`, 14
 **Local presets.** With `<bundle>` the bundle's directory, the hidden presets of
 `CMakeUserPresets.json` ([Local presets](#local-presets)) list the bundle's directories as
 praenora-runtime-deps' `docs/outputs.md` gives them ("The Praenora runtime's local presets"). The
-runtime must compile against the nlohmann/json that json-schema-validator was compiled against, so
-`<bundle>/json-schema-validator` comes first, before any prefix that holds an nlohmann/json of its
-own, such as Homebrew's `/opt/homebrew`, which stands here for the prefixes of the other
-dependencies:
+runtime takes the bundle's nlohmann/json from `<bundle>/json-schema-validator`, which comes first,
+before any prefix that holds an nlohmann/json of its own, such as Homebrew's `/opt/homebrew`, which
+stands here for the prefixes of the other dependencies:
 
 ```json
 {
@@ -223,12 +222,13 @@ environment bundle's from `PRAENORA_RUNTIME_PYENV` (below), and set these cache 
 
 A tree of these presets builds both providers, the provider `python` with the Python modules of the
 tests and the example, the Python bindings and the tests, with warnings as errors. nlohmann/json
-and json-schema-validator come from the dependency bundle, which is first on `CMAKE_PREFIX_PATH`;
-the Python environment, from its bundle's CMake package, which `PraenoraRuntimePyenv_DIR` names
-(the Python bindings are still built for `Python3_EXECUTABLE`, not for the environment's
-interpreter). yaml-cpp, spdlog, GoogleTest and cpp-httplib (header-only) are built from the
-commits that [`cmake/PraenoraDependencies.cmake`](../cmake/PraenoraDependencies.cmake) pins,
-whatever is installed, so that what a job builds does not depend on what its runner has installed:
+comes from the dependency bundle, which is first on `CMAKE_PREFIX_PATH`; the Python environment,
+from its bundle's CMake package, which `PraenoraRuntimePyenv_DIR` names (the Python bindings are
+still built for `Python3_EXECUTABLE`, not for the environment's interpreter). jsoncons, which the
+bundle does not hold, is fetched at the commit that
+[`cmake/PraenoraDependencies.cmake`](../cmake/PraenoraDependencies.cmake) pins. yaml-cpp, spdlog,
+GoogleTest and cpp-httplib (header-only) are built from the commits it pins too, whatever is
+installed, so that what a job builds does not depend on what its runner has installed:
 FetchContent first looks for an installed package with `find_package()` under the dependency's
 content name (`googletest` for GoogleTest; `CMAKE_DISABLE_FIND_PACKAGE_GTest` would have no
 effect), and the four `CMAKE_DISABLE_FIND_PACKAGE_<name>` variables turn those calls off. Their
@@ -314,7 +314,7 @@ instead of being downloaded. The presets' `CMAKE_PREFIX_PATH` names only the bun
 are then searched in CMake's default places, such as the prefix of each directory on `PATH`
 (`/opt/homebrew` for `/opt/homebrew/bin`), in the order of `PATH`; the environment variable
 `CMAKE_PREFIX_PATH` is searched before those (after the bundle, so the bundle's
-json-schema-validator still wins). Name there cpp-httplib's prefix too, such as
+nlohmann/json still wins). Name there cpp-httplib's prefix too, such as
 `$HOME/.local/opt/praenora-deps`, where [platforms.md](platforms.md#cpp-httplib) installs it.
 Homebrew's libraries target the macOS release they were built on, so with them also raise the
 deployment target to that release, or the linker warns about each of them
@@ -378,7 +378,6 @@ Options are cache variables, set in a preset or on the configure line
 | `PRAENORA_BUILD_CLI` | ON | The `praenora` tool, and with it the control API's server (`praenora_server`, `src/server/`) and its tests. |
 | `PRAENORA_BUILD_PYTHON` | OFF | The Python bindings ([python.md](python.md)). |
 | `PRAENORA_FETCH_DEPENDENCIES` | OFF | Download missing dependencies at pinned commits. |
-| `PRAENORA_FETCH_JSON_SCHEMA_VALIDATOR` | OFF | Build json-schema-validator from its pinned sources even when one is installed, so that a sanitizer build instruments it ([platforms.md](platforms.md#json-schema-validator)). |
 | `PRAENORA_INSTALL` | ON at top level | The install rules (none in a Python wheel build). |
 | `PRAENORA_INSTALL_EXAMPLES` | OFF | Install the example modules with every installation. |
 | `PRAENORA_THIRD_PARTY_LICENSE_DIRS` | empty | Absolute paths of directories (a `;`-list) whose contents every installation holds in `share/praenora/licenses/`, such as the `licenses/` directory of a dependency bundle ([below](#license-files)). |
@@ -465,23 +464,25 @@ its own license, so installations hold license files in `share/praenora/licenses
 | Path below `share/praenora/licenses/` | Content |
 |---|---|
 | `praenora-runtime/LICENSE` | This repository's license. |
-| `<name>/` | For each dependency built in the tree with FetchContent (`nlohmann_json`, `nlohmann_json_schema_validator`, `yaml-cpp`, `spdlog`, `httplib`, which is header-only and compiled into the runtime; never GoogleTest, which only the tests link), the files at the top of its sources whose names begin with `LICENSE`, `COPYING` or `NOTICE`, in any case, and, for spdlog, the license of the fmt library it bundles (a file whose name holds `license` in `include/spdlog/fmt/bundled/`), each under its path in the sources. A dependency built in the tree without a `LICENSE` or `COPYING` file stops the configuration. Checked with the sources of json-schema-validator 2.4.1, nlohmann/json 3.12.0 and cpp-httplib 0.67.0 (`httplib/LICENSE`); not yet verified with fetched yaml-cpp and spdlog sources, nor the name of spdlog 1.17.0's fmt license file (`fmt.license.rst` is expected: a file named otherwise is not installed, and nothing says so). |
-| the entries of each directory of `PRAENORA_THIRD_PARTY_LICENSE_DIRS` | Its contents, as they are. A dependency bundle's `licenses/` directory holds `<component>/` with the license files of each library in the bundle (libRoadRunner, LLVM, libroadrunner-deps' libraries, libAntimony, nlohmann/json, json-schema-validator) and `praenora-runtime-deps/LICENSE`. An entry that is not the absolute path of a directory stops the configuration. |
+| `ode-uq-spec/LICENSE` | The MIT license of [ode-uq-spec](https://github.com/INFLECT-Praenora/ode-uq-spec) (copyright ODE-UQ Specification contributors), whose target descriptor schema is embedded in the runtime library as published: a copy of `spec/ode-uq/LICENSE` ([spec/ode-uq/README.md](../spec/ode-uq/README.md#license-and-attribution)). In every installation, whatever the build's options. |
+| `<name>/` | For each dependency built in the tree with FetchContent (`nlohmann_json`, `jsoncons`, `yaml-cpp`, `spdlog`, `httplib`, which is header-only and compiled into the runtime; never GoogleTest, which only the tests link), the files at the top of its sources whose names begin with `LICENSE`, `COPYING` or `NOTICE`, in any case, for jsoncons also the four headers that carry the license text of code they include (MIT: `a5hash.hpp`, `grisu3.hpp`; Apache 2.0: the BSON headers `bson_decimal128.hpp` and `bson_oid.hpp`), and, for spdlog, the license of the fmt library it bundles (a file whose name holds `license` in `include/spdlog/fmt/bundled/`), each under its path in the sources. A dependency built in the tree without a `LICENSE` or `COPYING` file stops the configuration. Checked with the sources of jsoncons 1.10.0, nlohmann/json 3.12.0 and cpp-httplib 0.67.0 (`httplib/LICENSE`); not yet verified with fetched yaml-cpp and spdlog sources, nor the name of spdlog 1.17.0's fmt license file (`fmt.license.rst` is expected: a file named otherwise is not installed, and nothing says so). |
+| the entries of each directory of `PRAENORA_THIRD_PARTY_LICENSE_DIRS` | Its contents, as they are. A dependency bundle's `licenses/` directory holds `<component>/` with the license files of each library in the bundle (libRoadRunner, LLVM, libroadrunner-deps' libraries, libAntimony, nlohmann/json, and the json-schema-validator the runtime no longer uses) and `praenora-runtime-deps/LICENSE`. An entry that is not the absolute path of a directory stops the configuration. |
 | `python-environment/` | With `PRAENORA_WITH_PYTHON_ENVIRONMENT`, a copy of the Python environment's `licenses/` directory: the licenses of CPython, of each package of the environment and of the environment's build, as the environment ships them (they are in `lib/praenora/python-environment/licenses/` too). |
 
 The build cannot tell where an installed package keeps its license files, so a static or
 header-only library found with `find_package()` brings them into the installation only through
 `PRAENORA_THIRD_PARTY_LICENSE_DIRS`. The providers' engines (libRoadRunner, LLVM, libSBML,
-libAntimony), the json-schema-validator of a dependency bundle and an installed nlohmann/json or
-cpp-httplib (header-only, as in the `dev` build) are such libraries, and so is an installed spdlog
-used through its header-only target: when the prefixes come from a bundle, name its `licenses/`
-directory, for example in the hidden `dev-local` preset of `CMakeUserPresets.json`:
+libAntimony), an installed jsoncons and an installed nlohmann/json or cpp-httplib (all
+header-only, as in the `dev` build) are such libraries, and so is an installed spdlog used through
+its header-only target: when the prefixes come from a bundle, name its `licenses/` directory, for
+example in the hidden `dev-local` preset of `CMakeUserPresets.json`:
 
 ```json
 "PRAENORA_THIRD_PARTY_LICENSE_DIRS": "/path/to/bundle/licenses"
 ```
 
-A Python wheel build has no install rules: the wheel holds this repository's `LICENSE` only, which
+A Python wheel build has no install rules: the wheel holds this repository's `LICENSE` only (not
+that of ode-uq-spec either, whose schema the wheel's runtime library embeds), which
 scikit-build-core copies into its `.dist-info`, into `.dist-info/licenses/` with scikit-build-core
 1.1.2 (0.10 not yet verified) ([python.md](python.md#building-a-wheel)).
 
@@ -878,6 +879,62 @@ format is in [specs/observability.md](specs/observability.md#message-trace). For
 trace's last message records show what the failing step received; the lookup records after them
 show which services its failing call looked up, then those of the teardown's calls.
 
+## Timing profile
+
+Every run's status says where its time went: each step's `timings` (its load, its lifecycle calls,
+its invocations by part, from `prepare` and `library_wait` through `transport`, `module` and
+`services` to `check` and `validation`, and what it used of each service) and the workflow's
+(opening, starting, the ticks by part, the teardown), in the status file and in
+`praenora status --json` (its table prints none of them), the run record's
+`execution.final_status` and the metrics. For every tick and call on a timeline, `--trace-timings`
+(`outputs.trace_timings: true` in the configuration) writes the timing profile
+`trace/timings.json` into the output directory. A quick look without a viewer, the total time of
+each kind of span:
+
+```bash
+RUN="${TMPDIR:-/tmp}/praenora-timings"
+./build/dev/bin/praenora run examples/workflows/estimate-predict/workflow.yaml \
+    --module-path build/dev/modules --output-dir "$RUN" --overwrite --trace-timings
+python3 -c 'import collections, json, sys; t = collections.Counter(); [t.update({e["name"]: e["dur"]}) for e in json.load(open(sys.argv[1])) if e["ph"] == "X"]; [print(f"{n:12} {d / 1000:8.3f} ms") for n, d in t.most_common()]' "$RUN/trace/timings.json"
+```
+
+```text
+run            84.801 ms
+open           56.049 ms
+start          52.177 ms
+load           47.695 ms
+tick           31.798 ms
+invoke         21.961 ms
+check          10.219 ms
+call            8.880 ms
+module          8.625 ms
+validation      4.788 ms
+...
+```
+
+The spans nest (`run` holds `start`, the ticks and `teardown`, and `open` comes before it; an
+`invoke` holds its `prepare`, `library_wait`, `call` and `check`; a `check` its `validation`), so
+their totals overlap; `module` is on the steps' tracks, inside their `call` windows. Here the
+example's 12 ticks took about 32 of the run's 85 ms and the start most of the rest, nearly all of
+it loading the two module libraries; within the invocations, checking the results took a little
+more than the calls themselves, about half of it validation. The numbers are a Debug build's and
+differ from run to run. Open the file in Perfetto for the timeline itself
+([user-guide.md](user-guide.md#profiling-a-slow-run)); `--isolation process` adds a process per
+step, with the `module` spans that its module host measured. What the profile holds, and what each
+part means, is specified in [specs/observability.md](specs/observability.md#timing-profile).
+
+The performance probe writes a profile too: `praenora_perf --ticks N --validation strict
+--trace-timings` (CTest's `perf.timings`). Beside `perf.validation_strict`'s, its report shows what
+the profile costs within the ticks, whose durations then hold the formatting of each tick's spans
+into the writer's buffer in memory and a line of the workflow's output per tick (the output
+directory that the profile needs brings it). They do not hold the tick's own span or the write of
+the profile's lines of the tick, which the engine makes after it has measured the tick, nor the
+profile's start and end ([testing.md](testing.md#labels)). Three debug records of a step's
+logger say where a part of its time could not be measured: `service.untimed` (a provider's table
+of another build, whose calls count as the module's), `module_host.timing_dropped` and
+`module_host.timing_missing` (a module host's report of a call refused or missing, the call's
+module time unknown).
+
 ## Logging
 
 The runtime logs through its own spdlog loggers, never spdlog's default logger, so an application
@@ -947,11 +1004,9 @@ ctest --preset dev-tsan
 
 - GCC and Clang only; MSVC builds have no sanitizer presets.
 - The thread sanitizer cannot be combined with the address or leak sanitizers.
-- The third-party libraries are normally linked as installed, without the sanitizer flags;
-  json-schema-validator is built with them in a tree configured with
-  `PRAENORA_FETCH_JSON_SCHEMA_VALIDATOR=ON`, as is any library that `PRAENORA_FETCH_DEPENDENCIES`
-  downloads ([platforms.md](platforms.md#json-schema-validator),
-  [testing.md](testing.md#sanitizer-builds)).
+- The third-party libraries are normally linked as installed, without the sanitizer flags; the
+  header-only ones (jsoncons, nlohmann/json) are compiled with them in every tree, and so is any
+  library that `PRAENORA_FETCH_DEPENDENCIES` downloads ([testing.md](testing.md#sanitizer-builds)).
 - On macOS, AddressSanitizer test runs keep module libraries loaded
   (`PRAENORA_DEBUG_KEEP_LIBRARIES=1`): an unloaded instrumented library otherwise leaves its
   globals registered with the sanitizer, which then reports errors against a library loaded later
