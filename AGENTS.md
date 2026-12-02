@@ -214,8 +214,10 @@ of [docs/releasing.md](docs/releasing.md), run by hand on the change's branch in
 repository: on every platform key (`linux-x64-release`, `macos-arm64-release`,
 `windows-x64-release` and `windows-x64-debug`) it configured, built and passed every test, the
 Python bindings' tests of the descriptor among them (`tests/python/test_workflow.py`, in
-`python.unittest`). Not yet verified: the sanitizer builds, and a run of the workflow in this
-repository.
+`python.unittest`). Also verified on macOS arm64 with AppleClang 17: every test of a Debug build
+with both providers and the Python environment, and of the AddressSanitizer and ThreadSanitizer
+builds ([docs/platforms.md](docs/platforms.md#verification-status)). Not yet verified: the
+sanitizer builds on Linux, and a run of the workflow in this repository.
 
 ## Setup and commands
 

@@ -46,9 +46,13 @@ AddressSanitizer; in the `linux-x64-tsan` preset (Debug, ThreadSanitizer, run wi
 layout randomization off, which that ThreadSanitizer needs on a current kernel) the tests of the
 validator pass, and the 116 tests that fail are the ones that fail without this validator, each on
 the report "unlock of an unlocked mutex" that GCC 13's ThreadSanitizer makes for a
-`std::timed_mutex` locked with a timeout. Not yet verified with this validator: the sanitizer
-builds and the Debug configuration on macOS, a run of the workflow in this repository, and an
-installed jsoncons instead of a fetched one.
+`std::timed_mutex` locked with a timeout. On macOS arm64 with AppleClang 17, with jsoncons 1.10.0
+installed into a prefix of its own (not fetched) and warnings as errors, every test passes in a
+Debug build with both providers, the Python environment and the Python bindings (1780), and in the
+`dev-asan` and `dev-tsan` presets (1539 each, `python.unittest` disabled as in every sanitizer
+tree); in each, the comparison of the descriptor schema with a checkout of ode-uq-spec skips
+without `PRAENORA_ODE_UQ_SPEC_DIR`. Not yet verified with this validator: a run of the workflow in
+this repository.
 
 ## Common to every platform
 
