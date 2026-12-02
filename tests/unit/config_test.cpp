@@ -621,3 +621,117 @@ TEST(Config, UnusableDocumentGivesNoConfiguration) {
     ASSERT_EQ(missing.diagnostics.size(), 1u);
     EXPECT_EQ(missing.diagnostics[0].code, ErrorCode::IO_ERROR);
 }
+
+TEST(Config, AnInputMayNameADescriptorInsteadOfAPath) {
+    ScratchDir scratch;
+    ValidationReport report;
+    const WorkflowConfig config =
+        load_text(scratch.path(),
+                  "kind: workflow-config\n"
+                  "format_version: \"0.1.0\"\n"
+                  "workflow: { name: test.single, version: \"0.1.0\" }\n"
+                  "inputs:\n"
+                  "  source: { source: observation-csv, "
+                  "descriptor: meta/target.json }\n"
+                  "steps:\n"
+                  "  a: { module: { name: fx-echo, version: \"0.1.0\" } }\n",
+                  report);
+    ASSERT_TRUE(report.ok()) << report.to_text();
+    const auto& input = config.inputs.at("source");
+    // The descriptor resolves against the configuration's directory; the CSV is found later, from
+    // the descriptor's data.href.
+    EXPECT_EQ(input.descriptor, scratch.path() / "meta" / "target.json");
+    EXPECT_TRUE(input.path.empty());
+    EXPECT_TRUE(input.columns.empty());
+}
+
+TEST(Config, AnInputMayNameBothAPathAndADescriptor) {
+    ScratchDir scratch;
+    ValidationReport report;
+    const WorkflowConfig config =
+        load_text(scratch.path(),
+                  "kind: workflow-config\n"
+                  "format_version: \"0.1.0\"\n"
+                  "workflow: { name: test.single, version: \"0.1.0\" }\n"
+                  "inputs:\n"
+                  "  source: { source: observation-csv, path: data.csv, "
+                  "descriptor: target.json }\n"
+                  "steps:\n"
+                  "  a: { module: { name: fx-echo, version: \"0.1.0\" } }\n",
+                  report);
+    ASSERT_TRUE(report.ok()) << report.to_text();
+    EXPECT_EQ(config.inputs.at("source").path, scratch.path() / "data.csv");
+    EXPECT_EQ(config.inputs.at("source").descriptor, scratch.path() / "target.json");
+}
+
+// Validation collects every diagnostic: a descriptor on a json-document input is refused, and so
+// are the columns beside it, each at its own place.
+TEST(Config, AJsonDocumentInputWithADescriptorAndColumnsHasBothDiagnostics) {
+    ScratchDir scratch;
+    ValidationReport report;
+    const WorkflowConfig config =
+        load_text(scratch.path(),
+                  "kind: workflow-config\n"
+                  "format_version: \"0.1.0\"\n"
+                  "workflow: { name: test.single, version: \"0.1.0\" }\n"
+                  "run: { ticks: 1 }\n"
+                  "inputs:\n"
+                  "  source:\n"
+                  "    source: json-document\n"
+                  "    path: doc.json\n"
+                  "    descriptor: target.json\n"
+                  "    columns: { value: val }\n"
+                  "steps:\n"
+                  "  a: { module: { name: fx-echo, version: \"0.1.0\" } }\n",
+                  report);
+    ASSERT_EQ(report.diagnostics.size(), 2u) << report.to_text();
+    const auto& descriptor = report.diagnostics[0];
+    EXPECT_EQ(descriptor.code, ErrorCode::CONFIG_INVALID);
+    EXPECT_EQ(descriptor.location.pointer, "/inputs/source/descriptor");
+    EXPECT_EQ(descriptor.location.line, 9);
+    EXPECT_NE(descriptor.message.find("not a json-document input"), std::string::npos)
+        << descriptor.message;
+    const auto& columns = report.diagnostics[1];
+    EXPECT_EQ(columns.code, ErrorCode::CONFIG_INVALID);
+    EXPECT_EQ(columns.location.pointer, "/inputs/source/columns");
+    EXPECT_EQ(columns.location.line, 10);
+    EXPECT_NE(columns.message.find("columns can only be remapped for an observation-csv input"),
+              std::string::npos)
+        << columns.message;
+    EXPECT_TRUE(config.inputs.at("source").columns.empty());
+}
+
+// Beside an observation-csv input's descriptor the columns are refused once, as a whole: their
+// entries are not read, so a bad entry adds no second diagnostic.
+TEST(Config, ColumnsBesideADescriptorAreRefusedOnce) {
+    ScratchDir scratch;
+    ValidationReport report;
+    const WorkflowConfig config =
+        load_text(scratch.path(),
+                  "kind: workflow-config\n"
+                  "format_version: \"0.1.0\"\n"
+                  "workflow: { name: test.single, version: \"0.1.0\" }\n"
+                  "inputs:\n"
+                  "  source:\n"
+                  "    source: observation-csv\n"
+                  "    descriptor: target.json\n"
+                  "    columns: { no_such_column: val }\n"
+                  "steps:\n"
+                  "  a: { module: { name: fx-echo, version: \"0.1.0\" } }\n",
+                  report);
+    ASSERT_EQ(report.diagnostics.size(), 1u) << report.to_text();
+    EXPECT_EQ(report.diagnostics[0].code, ErrorCode::CONFIG_INVALID);
+    EXPECT_EQ(report.diagnostics[0].location.pointer, "/inputs/source/columns");
+    EXPECT_NE(report.diagnostics[0].message.find("columns cannot be given beside a descriptor"),
+              std::string::npos)
+        << report.diagnostics[0].message;
+    EXPECT_TRUE(config.inputs.at("source").columns.empty());
+}
+
+TEST(Config, AnInputWithoutADescriptorHasNone) {
+    ScratchDir scratch;
+    ValidationReport report;
+    const WorkflowConfig config = load_text(scratch.path(), kMinimal, report);
+    ASSERT_TRUE(report.ok()) << report.to_text();
+    EXPECT_TRUE(config.inputs.at("source").descriptor.empty());
+}

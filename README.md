@@ -196,7 +196,10 @@ developers ([ADR-0040](docs/adr/ADR-0040-mit-license.md)). The third-party code 
 links statically is not: the service providers link their engines (libRoadRunner with LLVM and
 libSBML, libAntimony) statically, and each keeps the license of its upstream project. Installations,
 and release archives made from them, hold the license files in `share/praenora/licenses/`: this
-repository's, those of the dependencies built in the tree, and those of the directories that
+repository's, that of `ode-uq-spec`, whose target descriptor schema is embedded in the runtime as
+published (MIT, copyright ODE-UQ Specification contributors;
+[spec/ode-uq/README.md](spec/ode-uq/README.md#license-and-attribution)), those of the dependencies
+built in the tree, and those of the directories that
 `PRAENORA_THIRD_PARTY_LICENSE_DIRS` names, such as the `licenses/` directory of a dependency bundle
 ([docs/developer-guide.md](docs/developer-guide.md#license-files)). Distributing the providers
 raises questions that are still open: the terms of the NLEQ solvers and the statically linked
