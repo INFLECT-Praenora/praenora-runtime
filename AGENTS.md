@@ -216,8 +216,10 @@ repository: on every platform key (`linux-x64-release`, `macos-arm64-release`,
 Python bindings' tests of the descriptor among them (`tests/python/test_workflow.py`, in
 `python.unittest`). Also verified on macOS arm64 with AppleClang 17: every test of a Debug build
 with both providers and the Python environment, and of the AddressSanitizer and ThreadSanitizer
-builds ([docs/platforms.md](docs/platforms.md#verification-status)). Not yet verified: the
-sanitizer builds on Linux, and a run of the workflow in this repository.
+builds, and on Linux x86-64 with GCC 13.3, without warnings as errors: every test of the
+`linux-x64-asan` preset ([docs/platforms.md](docs/platforms.md#verification-status)). Not yet
+verified: the `linux-x64-tsan` preset with this change, and a run of the workflow in this
+repository.
 
 ## Setup and commands
 

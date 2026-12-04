@@ -1112,6 +1112,10 @@ TEST(Schema, DynamicAnchorsAreScopedByResource) {
 // the threads that validation starts cut to half of what the formula gives (a test hook), and the
 // work that stays on the caller's thread runs on a caller with 256 KiB, half of the 512 KiB that a
 // secondary thread has on macOS: the formula and the inline budget therefore have a margin of two.
+// A sanitizer build checks that the work fits, not that margin. Under AddressSanitizer the runtime
+// doubles the stack of the threads it starts, so HalfStack runs them at the full size the formula
+// gives, and the caller has 1 MiB (kSmallStackBytes). Under ThreadSanitizer the threads keep half,
+// and the caller has 512 KiB, a whole secondary thread.
 
 namespace {
 
