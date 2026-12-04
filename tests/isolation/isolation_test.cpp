@@ -6,8 +6,11 @@
 // host that is missing, of another build, or whose runtime dies. Every test that ends a module
 // host checks that its process is gone.
 #include "core/paths.hpp"
+#include "core/semver.hpp"
 #include "discovery/manifest.hpp"
+#include "document/schema_registry.hpp"
 #include "instance/module_instance.hpp"
+#include "instance/service_timing.hpp"
 #include "isolation/child_module.hpp"
 #include "isolation/child_process.hpp"
 #include "loader/library_gate.hpp"
@@ -22,7 +25,10 @@
 #include "test_support.hpp"
 
 #include <praenora/runtime/error.hpp>
+#include <praenora/runtime/options.hpp>
+#include <praenora/runtime/runtime.hpp>
 #include <praenora/runtime/status.hpp>
+#include <praenora/runtime/workflow.hpp>
 #include <praenora/sdk/status.h>
 
 #include <gtest/gtest.h>
@@ -35,9 +41,12 @@
 #include <csignal>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -118,7 +127,7 @@ const char* mode_name(bool child) { return child ? "in a module host" : "in this
 json event_named(const CapturedLogs& logs, const std::string& name) {
     json found;
     for (const json& event : logs.events()) {
-        if (event.at("attributes").value("event", std::string()) == name) {
+        if (event.at("attributes").value("praenora.event", std::string()) == name) {
             found = event;
         }
     }
@@ -128,7 +137,7 @@ json event_named(const CapturedLogs& logs, const std::string& name) {
 // The pid of the last module host that `logs` saw start.
 std::int64_t started_pid(const CapturedLogs& logs) {
     const json started = event_named(logs, "module_host.started");
-    return started.is_null() ? 0 : started.at("attributes").at("pid").get<std::int64_t>();
+    return started.is_null() ? 0 : started.at("attributes").at("praenora.pid").get<std::int64_t>();
 }
 
 // Waits up to 10 s until `logs` hold a message starting with `prefix`.
@@ -226,7 +235,7 @@ void expect_crash(const std::string& when, const std::string& how) {
     const json event = event_named(logs, "module_host.crashed");
     ASSERT_FALSE(event.is_null());
     EXPECT_EQ(event.at("severity_text"), "ERROR");
-    EXPECT_EQ(event.at("attributes").at("pid"), pid);
+    EXPECT_EQ(event.at("attributes").at("praenora.pid"), pid);
     EXPECT_NE(event.at("body").get<std::string>().find("during " + when), std::string::npos)
         << event.at("body");
 
@@ -319,8 +328,8 @@ TEST(Isolation, LoadsAModuleInItsModuleHostOnly) {
     const json started = event_named(logs, "module_host.started");
     ASSERT_FALSE(started.is_null());
     EXPECT_EQ(started.at("severity_text"), "DEBUG");
-    EXPECT_EQ(started.at("attributes").at("pid"), pid);
-    EXPECT_EQ(started.at("attributes").at("module"), "fx-echo@0.1.0");
+    EXPECT_EQ(started.at("attributes").at("praenora.pid"), pid);
+    EXPECT_EQ(started.at("attributes").at("praenora.module"), "fx-echo@0.1.0");
 
     // This process never opens the library of a module that runs in a module host.
     const auto crash = load_in_child("fx-crash", logs);
@@ -400,13 +409,13 @@ TEST(Isolation, LogsArriveInOrderBeforeTheirCallReturns) {
         const json& attributes = event.at("attributes");
         EXPECT_EQ(event.at("severity_text"), "INFO");
         EXPECT_EQ(attributes.at("logger"), "module.s");
-        EXPECT_EQ(attributes.at("step"), "s");
-        EXPECT_EQ(attributes.at("module"), "fx-lifecycle@0.1.0");
-        EXPECT_EQ(attributes.at("run.fingerprint"), std::string(64, 'a'));
+        EXPECT_EQ(attributes.at("praenora.step"), "s");
+        EXPECT_EQ(attributes.at("praenora.module"), "fx-lifecycle@0.1.0");
+        EXPECT_EQ(attributes.at("praenora.run.fingerprint"), std::string(64, 'a'));
         if (body == "lifecycle:invoke") {
-            EXPECT_EQ(attributes.at("tick"), 7);
+            EXPECT_EQ(attributes.at("praenora.tick"), 7);
         } else {
-            EXPECT_FALSE(attributes.contains("tick")) << event;
+            EXPECT_FALSE(attributes.contains("praenora.tick")) << event;
         }
     }
 }
@@ -422,8 +431,8 @@ TEST(Isolation, ALogFromAModuleThreadBetweenCallsArrives) {
     ASSERT_TRUE(logged_within_10s(logs, "fx-crash: later"));
     for (const json& event : logs.events()) {
         if (event.value("body", std::string()) == "fx-crash: later") {
-            EXPECT_FALSE(event.at("attributes").contains("tick")) << event;
-            EXPECT_EQ(event.at("attributes").at("step"), "s");
+            EXPECT_FALSE(event.at("attributes").contains("praenora.tick")) << event;
+            EXPECT_EQ(event.at("attributes").at("praenora.step"), "s");
         }
     }
     EXPECT_EQ(instance.finalize().outcome, CallOutcome::succeeded);
@@ -625,7 +634,7 @@ TEST(Isolation, ASecondInstanceDoesNotTakeTheModuleHostOfTheFirst) {
     for (const json& event : logs.events()) {
         if (event.value("body", std::string()) == "lifecycle:invoke") {
             ++invokes;
-            EXPECT_EQ(event.at("attributes").at("step"), "a") << event;
+            EXPECT_EQ(event.at("attributes").at("praenora.step"), "a") << event;
         }
     }
     EXPECT_EQ(invokes, 1u);
@@ -858,13 +867,329 @@ TEST(Isolation, LookupsAreRecordedAsInTheRuntimesProcess) {
         recorded.push_back(lookups);
         std::size_t events = 0;
         for (const json& event : logs.events()) {
-            events += event.at("attributes").value("event", std::string()) == "service.lookup";
+            events +=
+                event.at("attributes").value("praenora.event", std::string()) == "service.lookup";
         }
         logged.push_back(events);
     }
     EXPECT_FALSE(recorded[0].empty());
     EXPECT_EQ(recorded[1], recorded[0]);
     EXPECT_EQ(logged[1], logged[0]);
+}
+
+// Each call's timing report comes before its result (the runtime takes none after it): the
+// module's instants, measured in the module host around its function, lie within the call's window
+// as the runtime saw it, on the same clock, and the call names the module host's process.
+TEST(Isolation, TimingFrameBeforeResult) {
+    CapturedLogs logs;
+    const auto module = load_in_child("fx-noop", logs);
+    const std::int64_t pid = module_host_pid(*module);
+    ModuleInstance instance(module, instance_options(logs));
+    const auto expect_measured = [pid](const CallResult& result, const char* name) {
+        SCOPED_TRACE(name);
+        EXPECT_EQ(result.outcome, CallOutcome::succeeded) << result.error_json;
+        const praenora::detail::CallTiming& timing = result.timing;
+        ASSERT_TRUE(timing.module_start.has_value());
+        ASSERT_TRUE(timing.module_end.has_value());
+        EXPECT_LE(result.posted, *timing.module_start);
+        EXPECT_LE(*timing.module_start, *timing.module_end);
+        EXPECT_LE(*timing.module_end, result.returned);
+        EXPECT_FALSE(timing.estimated);
+        EXPECT_EQ(timing.process_id, std::optional<std::int64_t>(pid));
+        EXPECT_TRUE(timing.services.empty());
+    };
+    expect_measured(instance.create(create_document("fx-noop")), "create");
+    expect_measured(instance.initialize(initialize_document()), "initialize");
+    expect_measured(instance.invoke(invocation_document(0), 0), "invoke");
+    expect_measured(instance.finalize(), "finalize");
+    EXPECT_EQ(instance.destroy(), CallOutcome::succeeded);
+    EXPECT_TRUE(event_named(logs, "module_host.timing_missing").is_null());
+    EXPECT_TRUE(event_named(logs, "module_host.timing_dropped").is_null());
+
+    // The lookups that the module makes in a module host are timed there, and reported with their
+    // call as they are counted in the runtime's process: test.echo@0, which each invoke of
+    // fx-service-optional looks up, and twice the service its parameters name.
+    CapturedLogs looked_up;
+    ModuleInstance looking(load_in_child("fx-service-optional", looked_up),
+                           instance_options(looked_up));
+    const json parameters = {
+        {"lookups", {"test.other@1"}}, {"lookup_in", {"invoke"}}, {"repeat", 2}};
+    ASSERT_EQ(looking.create(create_document("fx-service-optional", parameters)).outcome,
+              CallOutcome::succeeded);
+    ASSERT_EQ(looking.initialize(initialize_document()).outcome, CallOutcome::succeeded);
+    const CallResult invoked = looking.invoke(invocation_document(1), 1);
+    ASSERT_EQ(invoked.outcome, CallOutcome::succeeded) << invoked.error_json;
+    ASSERT_EQ(invoked.timing.services.size(), 2u);
+    EXPECT_EQ(invoked.timing.services[0].first, "test.echo@0");
+    EXPECT_EQ(invoked.timing.services[0].second.lookups, 1u);
+    EXPECT_EQ(invoked.timing.services[1].first, "test.other@1");
+    EXPECT_EQ(invoked.timing.services[1].second.lookups, 2u);
+    for (const auto& [key, used] : invoked.timing.services) {
+        EXPECT_EQ(used.calls, 0u) << key;
+        EXPECT_EQ(used.total_ns, 0) << key;
+        EXPECT_GE(used.lookup_ns, 0) << key;
+    }
+}
+
+namespace {
+
+// The fake module host (fake_module_host.cpp) in mode "timing-<variant>", where the runtime looks
+// for its module host, for as long as it exists.
+class TimingFakeHost {
+public:
+    explicit TimingFakeHost(const std::string& variant)
+        : link_(make_link()), hook_(directory_.path()),
+          mode_("PRAENORA_TEST_FAKE_MODULE_HOST", "timing-" + variant) {}
+
+private:
+    bool make_link() {
+        fs::create_symlink(praenora::test::utf8_path(PRAENORA_TEST_FAKE_MODULE_HOST),
+                           directory_.path() / "praenora-module-host");
+        return true;
+    }
+
+    ScratchDir directory_;
+    bool link_;
+    praenora::test::ModuleHostDirectory hook_;
+    praenora::test::ScopedEnvironment mode_;
+};
+
+// Runs create, initialize, invoke, finalize and destroy of an instance in the fake module host in
+// mode "timing-<variant>" (fake_module_host.cpp), which answers each call as a module that
+// succeeds would, with the timing report `variant` says: each call succeeds, without the module's
+// instants (its module time is unknown), and `logs` hold what was logged.
+void expect_unknown_module_time(const std::string& variant, CapturedLogs& logs) {
+    const TimingFakeHost fake(variant);
+    const auto module = load_in_child("fx-noop", logs);
+    const std::int64_t pid = module_host_pid(*module);
+    {
+        ModuleInstance instance(module, instance_options(logs));
+        for (const CallResult& result :
+             {instance.create(create_document("fx-noop")),
+              instance.initialize(initialize_document()),
+              instance.invoke(invocation_document(0), 0), instance.finalize()}) {
+            EXPECT_EQ(result.outcome, CallOutcome::succeeded) << result.error_json;
+            EXPECT_EQ(result.status, PRAENORA_STATUS_OK);
+            EXPECT_FALSE(result.timing.module_start.has_value());
+            EXPECT_FALSE(result.timing.module_end.has_value());
+            EXPECT_TRUE(result.timing.services.empty());
+            EXPECT_TRUE(result.timing.events.empty());
+            EXPECT_EQ(result.timing.process_id, std::optional<std::int64_t>(pid));
+        }
+        EXPECT_EQ(instance.destroy(), CallOutcome::succeeded);
+    }
+    EXPECT_TRUE(gone_within(pid, std::chrono::seconds(5))) << pid;
+    EXPECT_TRUE(event_named(logs, "module_host.crashed").is_null());
+}
+
+// The debug records of `logs` whose event is `name`.
+std::size_t records_of(const CapturedLogs& logs, const std::string& name) {
+    std::size_t count = 0;
+    for (const json& event : logs.events()) {
+        if (event.at("attributes").value("praenora.event", std::string()) == name) {
+            EXPECT_EQ(event.at("severity_text"), "DEBUG") << event;
+            ++count;
+        }
+    }
+    return count;
+}
+
+} // namespace
+
+// A timing report is untrusted input that is never worth a call: one that is not a report, that
+// comes twice, after its result or for no call, or whose module span does not fit the call's
+// window, is dropped with a debug record (module_host.timing_dropped) and the call goes on, its
+// module time unknown; the module host is not taken for a crash.
+TEST(Isolation, MalformedTimingFrameIsDropped) {
+    // Five calls, each with its report: all of them dropped, but for the last late one, which
+    // may come after the runtime has let go of the module host.
+    struct Case {
+        const char* variant;
+        std::size_t dropped; // module_host.timing_dropped records, at least
+        bool missing;        // whether module_host.timing_missing records come too
+    };
+    for (const Case& c : {Case{"reversed", 5, false}, Case{"not-json", 5, false},
+                          Case{"twice", 5, false}, Case{"long", 5, false}, Case{"events", 5, false},
+                          Case{"late", 4, true}, Case{"stray", 5, true}}) {
+        SCOPED_TRACE(c.variant);
+        CapturedLogs logs;
+        expect_unknown_module_time(c.variant, logs);
+        EXPECT_GE(records_of(logs, "module_host.timing_dropped"), c.dropped);
+        EXPECT_EQ(records_of(logs, "module_host.timing_missing") > 0, c.missing);
+        const json dropped = event_named(logs, "module_host.timing_dropped");
+        ASSERT_FALSE(dropped.is_null());
+        EXPECT_NE(dropped.at("body").get<std::string>().find("dropped"), std::string::npos)
+            << dropped;
+        EXPECT_EQ(dropped.at("attributes").at("praenora.module"), "fx-noop@0.1.0");
+    }
+}
+
+// A call answered without its timing report succeeds as it would with one; its module time is
+// unknown, and a debug record (module_host.timing_missing) says so.
+TEST(Isolation, TimingFrameMissingIsTolerated) {
+    CapturedLogs logs;
+    expect_unknown_module_time("missing", logs);
+    EXPECT_EQ(records_of(logs, "module_host.timing_missing"), 5u);
+    EXPECT_EQ(records_of(logs, "module_host.timing_dropped"), 0u);
+    const json missing = event_named(logs, "module_host.timing_missing");
+    ASSERT_FALSE(missing.is_null());
+    EXPECT_NE(missing.at("body").get<std::string>().find("without its timing report"),
+              std::string::npos)
+        << missing;
+
+    // A good report from the same fake module host is taken: the module's instants are known.
+    CapturedLogs good;
+    const TimingFakeHost fake("good");
+    ModuleInstance instance(load_in_child("fx-noop", good), instance_options(good));
+    const CallResult created = instance.create(create_document("fx-noop"));
+    EXPECT_EQ(created.outcome, CallOutcome::succeeded);
+    EXPECT_TRUE(created.timing.module_start.has_value());
+    EXPECT_EQ(records_of(good, "module_host.timing_missing"), 0u);
+    EXPECT_EQ(records_of(good, "module_host.timing_dropped"), 0u);
+}
+
+namespace {
+
+// The largest amounts a module host's report may hold, and the largest totals of them: a duration
+// in nanoseconds, and a count, the largest the status snapshot and the run record hold.
+constexpr std::int64_t kLargest = std::numeric_limits<std::int64_t>::max();
+constexpr std::uint64_t kLargestCount = (std::uint64_t{1} << 53) - 1;
+
+// The issues of `document` against the built-in schema of `kind` at `version`.
+void expect_valid(const json& document, const char* kind, const char* version) {
+    const auto& schema = praenora::detail::SchemaRegistry::builtin().for_kind(
+        kind, praenora::detail::parse_semver(version));
+    for (const auto& issue : schema.validate(document)) {
+        ADD_FAILURE() << kind << " " << issue.pointer << ": " << issue.message;
+    }
+}
+
+bool is_timed_key(const std::string& key) {
+    return key == "praenora.simulation@0" || key == "praenora.python@0" ||
+           key == "praenora.model-conversion@0";
+}
+
+} // namespace
+
+// A module host's reports count only under the step's caps, which its lookups and all its reports
+// share, as a lookup in the runtime's process does: the fake module host reports 60 fresh keys in
+// each call (30 in it, 30 between calls), and the instance counts 64 of them in all, the first
+// ones; the lookup events of the keys left out are gone. Every amount of its reports is the
+// largest a report may hold, and the instance's totals of them stop there.
+TEST(Isolation, ReportedKeysShareTheStepsCap) {
+    CapturedLogs logs;
+    const TimingFakeHost fake("keys");
+    ModuleInstance instance(load_in_child("fx-noop", logs), instance_options(logs));
+    const std::vector<CallResult> results = {
+        instance.create(create_document("fx-noop")), instance.initialize(initialize_document()),
+        instance.invoke(invocation_document(0), 0), instance.invoke(invocation_document(1), 1),
+        instance.finalize()};
+    std::set<std::string> counted;
+    std::vector<std::size_t> fresh;
+    for (const CallResult& result : results) {
+        ASSERT_EQ(result.outcome, CallOutcome::succeeded) << result.error_json;
+        EXPECT_TRUE(result.timing.module_start.has_value());
+        std::size_t keys = 0;
+        std::set<std::string> services;
+        for (const auto& [key, used] : result.timing.services) {
+            services.insert(key);
+            if (is_timed_key(key)) {
+                EXPECT_EQ(used.calls, kLargestCount) << key;
+                EXPECT_EQ(used.total_ns, kLargest) << key;
+                continue;
+            }
+            ++keys;
+            EXPECT_EQ(key.rfind("test.k", 0), 0u) << key;
+            EXPECT_TRUE(counted.insert(key).second) << key;
+        }
+        fresh.push_back(keys);
+        // The lookup events left are those of keys counted.
+        EXPECT_EQ(result.timing.events.size(), keys);
+        for (const auto& event : result.timing.events) {
+            EXPECT_EQ(services.count(event.service), 1u) << event.service;
+        }
+    }
+    // create: 30 in it, and its 30 between calls; initialize: the 4 that still fit.
+    EXPECT_EQ(fresh, (std::vector<std::size_t>{30, 4, 0, 0, 0}));
+    const std::map<std::string, praenora::ServiceTimings> between =
+        instance.take_services_between_calls();
+    for (const auto& [key, used] : between) {
+        if (is_timed_key(key)) {
+            // Five reports of the largest calls and nanoseconds each.
+            EXPECT_EQ(used.calls, kLargestCount) << key;
+            EXPECT_EQ(used.total_ns, kLargest) << key;
+            continue;
+        }
+        EXPECT_EQ(key.rfind("test.b0-", 0), 0u) << key;
+        EXPECT_EQ(used.lookups, kLargestCount) << key;
+        EXPECT_TRUE(counted.insert(key).second) << key;
+    }
+    EXPECT_EQ(between.size(), 2u + 30u);
+    EXPECT_EQ(counted.size(), praenora::detail::kMaxLookupKeys);
+    EXPECT_EQ(instance.destroy(), CallOutcome::succeeded);
+}
+
+// The same in a run: the step's status and run record list the timed services and 64 other keys,
+// however many its module host reports, and the totals of the reports' amounts (each the largest a
+// report may hold) saturate: the services' time and calls, the invocations' services part, and the
+// module's part, what is left of the module's span then, is 0. Both documents keep their schemas:
+// no count beyond 2^53 - 1.
+TEST(Isolation, ReportedKeysAndTotalsAreBoundedInARun) {
+    const TimingFakeHost fake("keys");
+    const ScratchDir dir;
+    praenora::test::write_text_file(dir.path() / "source.json", R"({"values": [1, 2]})");
+    const fs::path config = dir.path() / "workflow.yaml";
+    praenora::test::write_text_file(config,
+                                    "kind: workflow-config\n"
+                                    "format_version: \"0.1.0\"\n"
+                                    "workflow: { name: test.single, version: \"0.1.0\" }\n"
+                                    "run: { ticks: 3, isolation: { mode: process } }\n"
+                                    "inputs:\n"
+                                    "  source: { source: json-document, path: source.json }\n"
+                                    "steps:\n"
+                                    "  a:\n"
+                                    "    module: { name: fx-noop, version: \"0.1.0\" }\n");
+    praenora::RuntimeOptions options;
+    options.module_paths = {PRAENORA_TEST_MODULES_DIR};
+    options.catalog_paths = {PRAENORA_TEST_CATALOG_DIR};
+    options.use_environment = false;
+    options.logging.to_stderr = false;
+    const praenora::Runtime runtime(options);
+    praenora::WorkflowOptions overrides;
+    overrides.output_dir = praenora::detail::path_to_utf8(dir.path() / "out");
+    const auto workflow = runtime.open(praenora::detail::path_to_utf8(config), overrides);
+    const praenora::RunSummary summary = workflow->run();
+    ASSERT_EQ(summary.final_state, praenora::WorkflowState::completed)
+        << (summary.error ? summary.error->message : std::string());
+    workflow->close();
+
+    const praenora::StatusSnapshot status = workflow->status();
+    ASSERT_EQ(status.steps.size(), 1u);
+    const praenora::StepTimings& timings = status.steps[0].timings;
+    EXPECT_EQ(timings.services.size(), 2u + praenora::detail::kMaxLookupKeys);
+    for (const auto& [key, used] : timings.services) {
+        if (is_timed_key(key)) {
+            EXPECT_EQ(used.calls, kLargestCount) << key;
+            EXPECT_EQ(used.total_ns, kLargest) << key;
+        } else {
+            EXPECT_EQ(used.lookups, kLargestCount) << key;
+            EXPECT_EQ(used.lookup_ns, kLargest) << key;
+        }
+    }
+    EXPECT_EQ(timings.invocations.services_ns, kLargest);
+    EXPECT_EQ(timings.invocations.module_ns, 0);
+    EXPECT_GE(timings.invocations.transport_ns, 0);
+    ASSERT_TRUE(timings.create.has_value());
+    EXPECT_EQ(timings.create->services_ns, kLargest);
+    EXPECT_EQ(timings.create->module_ns, 0);
+
+    const json record = json::parse(workflow->run_record_json());
+    const json& step = record.at("execution").at("final_status").at("steps").at(0);
+    EXPECT_EQ(step.at("timings").at("services").size(), 2u + praenora::detail::kMaxLookupKeys);
+    EXPECT_EQ(step.at("timings").at("services").at("praenora.simulation@0").at("calls"),
+              kLargestCount);
+    expect_valid(record, "run-record", "0.2.0");
+    expect_valid(json::parse(status.to_json()), "status-snapshot", "0.1.0");
 }
 
 TEST(Isolation, SelfTestStaysInTheRuntimesProcess) {
@@ -1118,8 +1443,8 @@ TEST(Isolation, AStopEndsTheHandshake) {
     // Killed as a stop during the load kills it, and said so; it was never announced as started.
     const json terminated = event_named(logs, "module_host.terminated");
     ASSERT_FALSE(terminated.is_null());
-    EXPECT_EQ(terminated.at("attributes").at("module"), "fx-echo@0.1.0");
-    EXPECT_GT(terminated.at("attributes").at("pid").get<std::int64_t>(), 0);
+    EXPECT_EQ(terminated.at("attributes").at("praenora.module"), "fx-echo@0.1.0");
+    EXPECT_GT(terminated.at("attributes").at("praenora.pid").get<std::int64_t>(), 0);
     EXPECT_TRUE(event_named(logs, "module_host.started").is_null());
     EXPECT_TRUE(event_named(logs, "module_host.crashed").is_null());
 }

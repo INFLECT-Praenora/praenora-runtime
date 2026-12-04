@@ -11,11 +11,14 @@ its predictions current. The modules are developed in their own, separately vers
 runtime library (`Praenora::Runtime`), which validates a workflow configuration, discovers and
 loads modules, and runs the workflow deterministically; the module SDK (`Praenora::ModuleSDK`)
 with its stable C ABI; the Praenora Module Protocol (PMP) and Praenora Module Manifest (PMM)
-formats; the `praenora` command-line tool; and Python bindings (`praenora.runtime`). Heavy engines
+formats; the `praenora` command-line tool, which also serves a control and status API over HTTP;
+and Python bindings (`praenora.runtime`). The runtime can export its metrics and logs to an
+OpenTelemetry collector over OTLP. Heavy engines
 come from service providers that the runtime loads on demand: modules simulate models through the
 simulation service `praenora.simulation@0`, and translate them from one format to another, such as
 Antimony to SBML, through the model conversion service `praenora.model-conversion@0`, without
-linking an engine themselves.
+linking an engine themselves. A module can also be written in Python, against the packages of a
+pinned Python environment that the runtime embeds and its installations carry.
 
 ## Status
 
@@ -32,11 +35,12 @@ service `praenora.model-conversion@0`
 ([docs/specs/model-conversion-service.md](docs/specs/model-conversion-service.md)). Their
 providers are optional. `roadrunner`, which simulates SBML models with libRoadRunner, is built only
 with `-DPRAENORA_WITH_ROADRUNNER=ON` and an installed libRoadRunner 2.11 with its LLVM
-([docs/platforms.md](docs/platforms.md#the-roadrunner-provider)), and is verified on macOS arm64
-with libRoadRunner 2.11.0 and LLVM 13.0.1. `antimony`, which translates Antimony to SBML and back
-with libAntimony, is built only with `-DPRAENORA_WITH_ANTIMONY=ON` and libAntimony 3.3 built from
-source ([docs/platforms.md](docs/platforms.md#the-antimony-provider)), and is verified on macOS
-arm64 with libAntimony 3.3.0.
+([docs/platforms.md](docs/platforms.md#the-roadrunner-provider)), and is verified with
+libRoadRunner 2.11.0 and LLVM 13.0.1 on macOS arm64 and, by CI, on Linux x86-64 and Windows x86-64.
+`antimony`, which translates Antimony to SBML and back with libAntimony, is built only with
+`-DPRAENORA_WITH_ANTIMONY=ON` and libAntimony 3.3 built from source
+([docs/platforms.md](docs/platforms.md#the-antimony-provider)), and is verified with libAntimony
+3.3.0 on the same platforms.
 
 Then process isolation: a step's module instance can run in a module host
 (`praenora-module-host`), a process of its own with the service providers its module uses, so that
@@ -45,24 +49,60 @@ module host. Steps in module hosts can share compiled models through a store in 
 process, and on macOS a module host can apply a restricted sandbox profile to itself: no network,
 no new processes and no writes outside its own temporary directory
 ([docs/specs/process-isolation.md](docs/specs/process-isolation.md)). Modules do not change, and
-neither do the results. It is verified on macOS arm64; Windows does not have it in this version.
+neither do the results. It is verified on macOS arm64 and, by CI, on Linux x86-64; Windows does
+not have it in this version.
 
 | Platform | Status |
 |---|---|
-| macOS arm64 (AppleClang) | verified |
-| Linux x86-64 (GCC, Clang) | presets and portable code; not yet verified |
-| Windows x86-64 (Visual Studio 2022) | presets and portable code; not yet verified |
+| macOS arm64 (AppleClang) | verified, locally and by CI |
+| Linux x86-64 (GCC, Clang) | verified by CI with GCC 13.3 in a Release build; the other presets and Clang not yet verified |
+| Windows x86-64 (Visual Studio 2022) | verified by CI in Release and Debug builds; libraries from vcpkg or conda-forge not yet verified |
 
-Not yet verified anywhere: downloading dependencies in fetch mode, and a Python wheel build that
-downloads its build requirements (a wheel built offline is verified on macOS arm64).
+Fetch mode is verified by CI for yaml-cpp, spdlog, GoogleTest and cpp-httplib
+([docs/releasing.md](docs/releasing.md#what-the-runs-verified)). Not yet verified anywhere:
+downloading nlohmann/json and json-schema-validator in fetch mode (CI takes them from the bundle)
+and a Python wheel
+build that downloads its build requirements (a wheel built offline is verified on macOS arm64).
 WebAssembly and compiling module code through libRoadRunner are designs only
 ([feasibility designs](docs/index.md#feasibility-designs)).
 
 A GitHub Actions workflow builds and tests every pull request to `main` on the four platform keys
 of the dependency bundles (Linux x86-64, macOS arm64, Windows x86-64 Release and Debug), against
 the pinned bundles of praenora-runtime-deps, and drafts the releases, with an archive per platform
-([docs/releasing.md](docs/releasing.md)). It is written but has not run yet, so its Linux and
-Windows builds are not yet verified, and no release has been made.
+([docs/releasing.md](docs/releasing.md)). It first passed on every platform key on 2026-11-22,
+and the first release, v0.2.0, was published from it the same day.
+
+Since that release: a control and status API over HTTP and an OTLP export, both accepted
+([ADR-0042](docs/adr/ADR-0042-control-and-status-api-over-http.md),
+[ADR-0043](docs/adr/ADR-0043-otlp-export-of-metrics-and-logs.md)). The `praenora` tool serves the
+API on a Unix socket or a TCP address, for the run it runs (`praenora run --listen`) or for runs
+it opens on request from an operator's configuration directory (`praenora serve`), and
+`praenora status --server` reads it: another process can watch a run, stop it, and read its
+metrics, run record and latest outputs, with tokens and scopes, an OpenAPI 3.1 document and
+Prometheus text ([docs/specs/control-api.md](docs/specs/control-api.md)). The runtime exports its
+metrics and logs to an OpenTelemetry collector over OTLP/HTTP with JSON, configured by the
+standard `OTEL_*` variables, from C++, the CLI and Python
+([docs/specs/observability.md](docs/specs/observability.md#otlp-export)); every attribute key of
+the logs and the metrics now carries the prefix `praenora.` (but `logger`). Neither changes a
+run's results. They need cpp-httplib 0.67, header-only
+([docs/platforms.md](docs/platforms.md#cpp-httplib)), and are verified on macOS arm64 locally and
+by CI on every platform key, with cpp-httplib downloaded in fetch mode.
+
+Then modules and service providers in Python, proposed
+([ADR-0044](docs/adr/ADR-0044-python-modules-and-providers-through-an-embedded-environment.md),
+[ADR-0045](docs/adr/ADR-0045-python-environment-pinned-in-ci-and-installation.md)). A build with
+`-DPRAENORA_WITH_PYTHON_ENVIRONMENT=ON` and a Python environment bundle of praenora-runtime-pyenv
+(CPython 3.12 with the packages its lock pins) has the provider `python`, which offers the service
+`praenora.python@0`: Python objects of that environment, called with JSON documents
+([docs/specs/python-service.md](docs/specs/python-service.md)). A Python module is a class derived
+from `praenora.sdk.Module`, with a native library that `praenora_add_python_module()` generates and
+that needs no Python to build; its sources' digest is in the run fingerprint, what it prints
+becomes log records of its step, and it runs in the runtime's process or in a module host
+([docs/module-developer-guide.md](docs/module-developer-guide.md#modules-in-python)). The
+installation carries the environment unchanged and can still be moved, and CI is set up to fetch
+the pinned environment as it fetches the dependency bundles. The example predictor exists as a
+Python module too, which gives the same predictions. Verified on macOS arm64 locally; not yet
+verified on Linux, on Windows or by CI.
 
 ## Quick start
 
@@ -95,8 +135,10 @@ ctest --preset dev
 ./build/dev/bin/praenora version
 ```
 
-**Linux** (not yet verified) runs the same commands. **Windows** (not yet verified) builds with
-Visual Studio, whose builds are multi-configuration:
+**Linux** runs the same commands (CI verifies the `ci-linux-x64-release` preset; a `dev` preset
+on Linux is not yet verified). **Windows** builds with Visual Studio, whose builds are
+multi-configuration (CI verifies the `ci-windows-x64-*` presets; a `dev` preset on Windows is not
+yet verified):
 
 ```bat
 cmake --preset dev
@@ -132,14 +174,16 @@ failed, 2 usage, 3 validation, 4 load, 5 timeout, 70 internal, 74 I/O, 130 inter
 ## Where to go next
 
 - [docs/user-guide.md](docs/user-guide.md): the `praenora` tool, the example workflow, outputs,
-  status and troubleshooting.
+  status, profiling a slow run, watching and running over HTTP, the OTLP export, and
+  troubleshooting.
 - [docs/configuration.md](docs/configuration.md): writing a workflow configuration.
-- [docs/module-developer-guide.md](docs/module-developer-guide.md): writing a module.
+- [docs/module-developer-guide.md](docs/module-developer-guide.md): writing a module, in C++ or in
+  Python.
 - [docs/python.md](docs/python.md): the Python API.
 - [docs/developer-guide.md](docs/developer-guide.md) and [docs/testing.md](docs/testing.md):
   working on the runtime.
-- [docs/releasing.md](docs/releasing.md): the CI workflow, the dependency bundles it builds
-  against, and making a release.
+- [docs/releasing.md](docs/releasing.md): the CI workflow, the dependency bundles and Python
+  environment bundles it builds against, and making a release.
 - [docs/architecture.md](docs/architecture.md): how it fits together.
 - [docs/index.md](docs/index.md): every document, the specifications included.
 - [AGENTS.md](AGENTS.md): guide for contributors and coding agents (commands, layout, conventions,
@@ -157,4 +201,6 @@ repository's, those of the dependencies built in the tree, and those of the dire
 ([docs/developer-guide.md](docs/developer-guide.md#license-files)). Distributing the providers
 raises questions that are still open: the terms of the NLEQ solvers and the statically linked
 LGPL-2.1 libSBML (OQ-27), and libAntimony's license and those of its dependencies (OQ-29)
-([docs/open-questions.md](docs/open-questions.md)).
+([docs/open-questions.md](docs/open-questions.md)). With the Python environment, installations
+and archives also hold the environment, CPython and the packages its lock pins, each under its own
+license, with their license files in `share/praenora/licenses/python-environment/`.

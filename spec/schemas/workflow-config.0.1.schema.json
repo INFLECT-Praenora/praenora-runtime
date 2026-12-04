@@ -162,6 +162,11 @@
         "trace_messages": {
           "type": "boolean",
           "default": false
+        },
+        "trace_timings": {
+          "type": "boolean",
+          "default": false,
+          "description": "Write the run's timing profile to trace/timings.json (the Chrome trace event format), when the run has an output directory."
         }
       }
     },

@@ -1,6 +1,6 @@
 # ADR-0037: Process isolation of module instances
 
-- Status: Proposed
+- Status: Accepted (scope noted in Decision)
 - Date: 2026-11-19
 - Supersedes: none (amends [ADR-0006](ADR-0006-threading-model.md))
 - Superseded by: none
@@ -21,6 +21,15 @@ Modules must not change: ABI v0, the SDK, the protocol and every document a modu
 they are, and results must not depend on where a module runs.
 
 ## Decision
+
+Status split: the answer to OQ-5 is Accepted, by the maintainer on 2026-11-22; it resolves OQ-5.
+That answer is: a module instance can run in a module host, a process of its own that serves
+exactly one instance (the first sentence of **Isolation at the level of the module instance**);
+**Crashes become data**; **A call that never returns is killed**; **Chosen per step**; **Providers
+with their module**; and **Amendment of ADR-0006**. Proposed: how the runtime starts a module host
+(the rest of that first bullet), **Where it is**, **The channel**, **A code seam in the loader**,
+**No module host is left behind**, **A module host that cannot be used**, **Platforms** (OQ-31),
+and the builder notes.
 
 - **Isolation at the level of the module instance.** A module instance can run in a process of its
   own, a *module host*: the executable `praenora-module-host`, which holds the runtime's own code
@@ -135,16 +144,16 @@ The specification is [process-isolation.md](../specs/process-isolation.md).
   is not one atomic step, and a process that sees a member of its group die first could still exit
   on its own.
 - The module host's calls all run on one thread, made as the runtime makes an instance's worker
-  thread (a `std::thread` with the platform's default stack), not on the main thread, whose stack
-  is larger: a module has the same stack in either place. Its load (static initializers,
-  `describe()`, the providers' `start()`) runs on a thread of its own, which that thread starts
-  and waits for, with a main thread's stack: the soft limit of `RLIMIT_STACK`, at least 1 MiB and
-  at most 1 GiB in whole pages, or 8 MiB when the limit is unlimited or cannot be read. In the
-  runtime's process a load runs on its caller's thread, the main thread of the tool and of Python;
-  on macOS a thread's default stack is 512 KiB, so a static initializer that needs more crashed
-  only in a module host before. A reader thread takes the runtime's frames, raises the
-  cancellation flag of a call, and ends the process on the request to exit or at the end of the
-  channel.
+  thread, not on the main thread: a module has the same thread and the same stack in either place.
+  Both have a main thread's stack (`ModuleThread`, `src/runtime/platform/platform.hpp`), and so
+  does the thread of its own on which the module host's load (static initializers, `describe()`,
+  the providers' `start()`) runs, which the call thread starts and waits for: the soft limit of
+  `RLIMIT_STACK`, at least 1 MiB and at most 1 GiB in whole pages, or 8 MiB when the limit is
+  unlimited or cannot be read. In the runtime's process a load runs on its caller's thread, the
+  main thread of the tool and of Python; on macOS a thread's default stack is 512 KiB, on which a
+  static initializer or Python code that needs more crashes. A reader thread takes the runtime's
+  frames, raises the cancellation flag of a call, and ends the process on the request to exit or
+  at the end of the channel.
 - An executable that exists but cannot be run is reported with `details.reason` `spawn` ("is not
   executable", with the system's text).
 - The digest check of "the library changed after validation" is one check with one message in
@@ -342,6 +351,10 @@ The specification is [process-isolation.md](../specs/process-isolation.md).
   that does not exit after `destroy` waits 1 s instead of 200 ms; and the margins of the tests of
   a crash as the grace ends (a grace of 1.5 s, with the crash's record held 4 s) and of stops and
   deadlines (5 s, with the module sleeping 20 s) are wider.
+- Later: [ADR-0043](ADR-0043-otlp-export-of-metrics-and-logs.md) gives the attribute keys of the
+  logs the prefix `praenora.`; a provider's records cross the channel with the keys its module
+  host's provider host wrote (`praenora.provider`, and for `provider.loaded` `praenora.event` and
+  `praenora.library_sha256`), and a module host's events carry `praenora.module` and `praenora.pid`.
 
 ## Alternatives considered
 
@@ -374,8 +387,10 @@ The specification is [process-isolation.md](../specs/process-isolation.md).
   its module host. Each module host loads and starts its own providers, so each pays an engine's
   start, and compiles its own models unless its step shares them with other steps' module hosts
   ([ADR-0038](ADR-0038-shared-compiled-models-between-module-hosts.md)).
-- Open: process isolation on Linux (verification) and Windows, with a profile of their own there
-  (OQ-31); the contract checks in a module host (OQ-32).
+- Open: process isolation on Windows, and a profile of their own on Linux and Windows (OQ-31); the
+  contract checks in a module host (OQ-32). Process isolation on Linux, then still to be verified,
+  is verified on x86-64 by CI since 2026-11-22
+  ([releasing.md](../releasing.md#what-the-runs-verified)).
 
 ## References
 

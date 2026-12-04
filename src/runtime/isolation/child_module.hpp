@@ -20,7 +20,22 @@
 //
 // Untrusted input. Every frame from the module host is checked (kind, limits, fields, the call it
 // belongs to); a violation ends the connection and kills the module host, and counts as a crash
-// with reason "protocol".
+// with reason "protocol". But for a timing report (FrameKind::timing, within its frame's limit),
+// which is never worth a call: one that is not a report (isolation/timing_report.hpp), that comes
+// twice for a call, that belongs to no call in flight or whose module span does not fit the call's
+// window is dropped, and so is the call's report then; a call answered without one, or whose
+// report was dropped, has its module time unknown (CodeStatus::timing without instants). Each is
+// logged at debug: module_host.timing_dropped, module_host.timing_missing.
+//
+// Timing. A call's report gives CodeStatus::timing: the module's instants, placed on this
+// process's clock within the call's window (place_timing_report()), what it used of its services,
+// its timed events (ChildSettings::timing_events) and the module host's process id; what the module
+// used of its services between its calls goes to the instance's timing state
+// (timing_state_of(), instance/service_timing.hpp), as the between-calls totals of an instance in
+// this process do. The report's service keys count only under that state's caps, which the
+// instance's lookups and all its reports share (admit_reported_keys()): at most kMaxLookupKeys
+// keys besides the timed services' per instance, as in this process; what a key left out holds is
+// dropped. Its amounts, each up to 2^63 - 1, are added up with saturating sums.
 //
 // Shared compiled models. The reader answers the store requests of a module host whose step shares
 // compiled models (ChildSettings::share_compiled_models) at any time, during the load and between
@@ -44,6 +59,7 @@
 #include "isolation/child_process.hpp"
 #include "isolation/child_settings.hpp"
 #include "isolation/sandbox.hpp"
+#include "isolation/timing_report.hpp"
 #include "loader/module_code.hpp"
 
 #include <nlohmann/json.hpp>
@@ -144,6 +160,10 @@ private:
         praenora_status status = PRAENORA_STATUS_OK;
         bool created = false;
         Frame reply; // of a load
+        // The call's timing report, read and checked; or why it was dropped (`timing_problem`);
+        // neither when none came.
+        std::optional<TimingReport> timing;
+        std::string timing_problem;
     };
 
     // How the module host crashed.
@@ -180,13 +200,22 @@ private:
     bool dispatch(Frame& frame, std::string& problem);
     // Handles a store frame (store_load, store_save, store_refused) as dispatch() does.
     bool dispatch_store(Frame& frame, std::string& problem);
+    // Handles a timing frame: keeps its report for the call in flight, or drops it. Never a
+    // protocol violation.
+    void dispatch_timing(const Frame& frame) noexcept;
+    // Gives `status`, of the call `name` answered with `report` (or why it was dropped, `problem`)
+    // within the window from `sent` to `answered`, its timing (see above), with the module
+    // host's process id; and hands what the module used between calls to `host`'s timing state.
+    void take_timing(CodeStatus& status, const char* name, std::optional<TimingReport> report,
+                     std::string problem, Clock::time_point sent, Clock::time_point answered,
+                     const InstanceHost* host) noexcept;
     // The provider of a store request that names `index`, with a key of `key_size` bytes, or
     // nullptr with the reason in `problem`: a module host of a step that does not share, an index
     // out of range and a key over the limit break the protocol.
     const ChildProvider* store_provider(std::uint32_t index, std::uint64_t key_size,
                                         std::string& problem) const;
     // Logs one store request of `provider` at debug on the step's logger: `event`, `message` and,
-    // after the provider and `key`, the attributes `extra`.
+    // after the provider and `key`, the attributes `extra` (keys with the prefix praenora.).
     void log_store(const char* event, const ChildProvider& provider, std::string_view key,
                    const std::string& message,
                    std::vector<std::pair<const char*, std::uint64_t>> extra) const noexcept;

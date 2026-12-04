@@ -7,6 +7,7 @@ support.py describes. Configurations of the test workflows are written to tempor
 and so is everything a run writes.
 """
 
+import hashlib
 import json
 import os
 import pathlib
@@ -32,9 +33,10 @@ def step(name, module, parameters="{}"):
             f"    parameters: {parameters}\n")
 
 
-def write_config(directory, workflow, run, steps):
+def write_config(directory, workflow, run, steps, extra=""):
     """Writes <directory>/source.json and <directory>/workflow.yaml, a configuration of the test
-    workflow `workflow` with the YAML blocks `run` and `steps`, and returns its path."""
+    workflow `workflow` with the YAML blocks `run` and `steps`, then `extra`, and returns its
+    path."""
     directory = pathlib.Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "source.json").write_text('{"value": 42}\n', encoding="utf-8", newline="\n")
@@ -45,7 +47,7 @@ def write_config(directory, workflow, run, steps):
                       f"{run}"
                       "inputs:\n"
                       "  source: { source: json-document, path: source.json }\n"
-                      f"steps:\n{steps}",
+                      f"steps:\n{steps}{extra}",
                       encoding="utf-8", newline="\n")
     return config
 
@@ -124,12 +126,29 @@ class ExampleWorkflowTest(WorkflowTestCase):
             self.assertEqual(set(metrics), {"metrics"})
             for point in metrics["metrics"]:
                 self.assertTrue({"name", "unit", "kind", "attributes"} <= set(point), point)
+                # Every attribute key carries the prefix praenora.
+                self.assertTrue(all(key.startswith("praenora.") for key in point["attributes"]),
+                                point)
             values = {point["name"]: point["value"] for point in metrics["metrics"]
-                      if point["kind"] == "counter" and "outcome" not in point["attributes"]}
+                      if point["name"] == "praenora.workflow.ticks"}
             self.assertEqual(values, {"praenora.workflow.ticks": 2})
-            succeeded = sorted((point["attributes"]["step"], point["value"])
+            # The ticks' durations are a summary, and where their time went has four parts.
+            ticks = [point for point in metrics["metrics"]
+                     if point["name"] == "praenora.workflow.tick.duration"]
+            self.assertEqual([point["kind"] for point in ticks], ["summary"])
+            self.assertEqual(ticks[0]["summary"]["count"], 2)
+            self.assertEqual(set(ticks[0]["summary"]), {"count", "sum", "min", "max", "last"})
+            parts = [point["attributes"]["praenora.part"] for point in metrics["metrics"]
+                     if point["name"] == "praenora.workflow.tick.time"]
+            self.assertEqual(parts, ["inputs", "steps", "outputs", "other"])
+            parts = [point["attributes"]["praenora.part"] for point in metrics["metrics"]
+                     if point["name"] == "praenora.step.invocation.time"
+                     and point["attributes"]["praenora.step"] == "estimate"]
+            self.assertEqual(parts, ["prepare", "library_wait", "transport", "module", "services",
+                                     "check", "validation"])
+            succeeded = sorted((point["attributes"]["praenora.step"], point["value"])
                                for point in metrics["metrics"]
-                               if point["attributes"].get("outcome") == "succeeded")
+                               if point["attributes"].get("praenora.outcome") == "succeeded")
             self.assertEqual(succeeded, [("estimate", 2), ("predict", 2)])
 
             summary = workflow.run()
@@ -184,7 +203,7 @@ class ExampleWorkflowTest(WorkflowTestCase):
                    if line.startswith("{")]
         self.assertIn(("DEBUG", "praenora.engine", "tick.completed"),
                       {(record["severity_text"], record["attributes"].get("logger"),
-                        record["attributes"].get("event")) for record in records})
+                        record["attributes"].get("praenora.event")) for record in records})
 
         # An output directory that holds an earlier run is refused, unless the run may
         # overwrite it.
@@ -390,6 +409,161 @@ class WorkflowErrorTest(WorkflowTestCase):
             self.assertEqual(json.load(file)["execution"]["error"], recorded)
         # So does the status file, written for the last time when the workflow was closed.
         self.assertEqual(pr.read_status(status_file)["workflow"]["last_error"], recorded)
+
+
+class WorkflowTest(WorkflowTestCase):
+    """The status in either path form, the run number and the empty status-file override."""
+
+    def test_status_path_forms(self):
+        # A file where the run's outputs directory goes: the run fails with an error that names
+        # the output directory.
+        out = self.directory / "out"
+        out.mkdir()
+        (out / "outputs").write_text("a file, not a directory\n", encoding="utf-8")
+        status_file = self.directory / "status.json"
+        config = write_config(self.directory / "config", "test.single", "run: { ticks: 1 }\n",
+                              step("a", "fx-echo"))
+        outputs = str(out / "outputs")
+        named = "<output>" + outputs[len(str(out)):]
+        with pr.Workflow(config, **FIXTURE_PATHS, output_dir=out,
+                         status_file=status_file) as workflow:
+            with self.assertRaises(pr.PraenoraError) as caught:
+                workflow.run()
+            self.assertEqual(caught.exception.name, "IO_ERROR")
+        # Closed: the status file was written for the last time, and the snapshots show the same
+        # final state; they differ from it only in when they were generated.
+        from_file = pr.read_status(status_file)
+        placeholders = workflow.status(path_form="placeholders")
+        absolute = workflow.status(path_form="absolute")
+        plain = workflow.status()
+        for document in (from_file, placeholders, absolute, plain):
+            del document["generated_at"]
+        self.assertEqual(placeholders, from_file)
+        self.assertEqual(plain, absolute)
+        self.assertEqual(placeholders["workflow"]["last_error"]["location"]["file"], named)
+        self.assertEqual(absolute["workflow"]["last_error"]["location"]["file"], outputs)
+        self.assertNotIn(str(self.directory), json.dumps(placeholders))
+
+        # Another name raises PraenoraError INVALID_ARGUMENT, naming the forms; another type
+        # TypeError.
+        for name in ("relative", "Placeholders", ""):
+            with self.subTest(path_form=name):
+                with self.assertRaises(pr.PraenoraError) as caught:
+                    workflow.status(path_form=name)
+                self.assertEqual((caught.exception.name, caught.exception.category),
+                                 ("INVALID_ARGUMENT", "usage"))
+                self.assertIn("absolute or placeholders", caught.exception.message)
+        with self.assertRaises(TypeError):
+            workflow.status(path_form=1)
+
+    def test_run_number(self):
+        config = write_config(self.directory, "test.single", "run: { ticks: 1 }\n",
+                              step("a", "fx-echo"))
+        # Each Workflow opens its run with a runtime of its own: the first, and only, run of that
+        # runtime.
+        with pr.Workflow(config, **FIXTURE_PATHS) as first:
+            with pr.Workflow(config, **FIXTURE_PATHS) as second:
+                self.assertEqual((first.run_number, second.run_number), (1, 1))
+            self.assertIs(type(first.run_number), int)
+            with self.assertRaises(AttributeError):
+                first.run_number = 2
+            first.run()
+        self.assertEqual(first.run_number, 1)
+
+    def test_empty_status_file(self):
+        directory = self.directory / "config"
+        config = write_config(directory, "test.single", "run: { ticks: 1 }\n",
+                              step("a", "fx-echo"), "observability: { status_file: status.json }\n")
+        status_file = directory / "status.json"
+        # Without the argument, the configuration's status file is kept.
+        with pr.Workflow(config, **FIXTURE_PATHS) as workflow:
+            self.assertEqual(workflow.run()["state"], "completed")
+        self.assertEqual(pr.read_status(status_file)["workflow"]["state"], "completed")
+        status_file.unlink()
+        # status_file="" means none, in place of the configuration's.
+        with pr.Workflow(config, **FIXTURE_PATHS, status_file="") as workflow:
+            self.assertEqual(workflow.run()["state"], "completed")
+        self.assertEqual(sorted(path.name for path in directory.iterdir()),
+                         ["source.json", "workflow.yaml"])
+
+
+class WorkflowTimingsTest(WorkflowTestCase):
+    """Where a run's time goes: the summary in its status, and the timing profile it writes when
+    asked to (trace_timings)."""
+
+    def noop_chain(self, ticks):
+        return write_config(self.directory / "config", "test.chain", f"run: {{ ticks: {ticks} }}\n",
+                            step("a", "fx-noop") + step("b", "fx-noop"))
+
+    def test_trace_timings_writes_the_file(self):
+        config = self.noop_chain(3)
+        out = self.directory / "out"
+        with pr.Workflow(config, **FIXTURE_PATHS, output_dir=out,
+                         trace_timings=True) as workflow:
+            self.assertEqual(workflow.run()["state"], "completed")
+            pid = workflow.status()["pid"]
+        profile = out / "trace" / "timings.json"
+        data = profile.read_bytes()
+        self.assertTrue(data.startswith(b"[\n"), data[:20])
+        self.assertTrue(data.endswith(b"}\n]\n"), data[-20:])
+        events = json.loads(data.decode("utf-8"))
+        timings = json.loads((out / "run-record.json").read_text(encoding="utf-8"))[
+            "execution"]["timings"]
+        self.assertEqual(timings, {"file": "trace/timings.json",
+                                   "sha256": hashlib.sha256(data).hexdigest(),
+                                   "events": len(events)})
+        self.assertEqual({event["pid"] for event in events}, {pid})
+        names = [event["name"] for event in events if event["ph"] == "X"]
+        self.assertEqual(names[0], "open")
+        self.assertEqual(names[-1], "run")
+        self.assertEqual(names.count("tick"), 3)
+        self.assertEqual(names.count("invoke"), 6)
+        threads = {event["tid"]: event["args"]["name"] for event in events
+                   if event["name"] == "thread_name"}
+        self.assertEqual(threads, {1: "praenora:run", 2: "praenora:a", 3: "praenora:b"})
+
+        # Without it, or with False, there is no profile, and the run record says so; the
+        # option is a boolean.
+        with pr.Workflow(config, **FIXTURE_PATHS, output_dir=out, overwrite=True,
+                         trace_timings=False) as workflow:
+            workflow.run()
+        self.assertFalse(profile.exists())
+        record = json.loads((out / "run-record.json").read_text(encoding="utf-8"))
+        self.assertIsNone(record["execution"]["timings"])
+        with self.assertRaises(RuntimeError):
+            pr._bindings.WorkflowHandle(str(config), json.dumps({**FIXTURE_PATHS,
+                                                                 "trace_timings": "yes"}))
+
+    def test_status_has_timings(self):
+        with pr.Workflow(self.noop_chain(2), **FIXTURE_PATHS) as workflow:
+            opened = workflow.status()["workflow"]["timings"]
+            self.assertGreater(opened["open_ns"], 0)
+            self.assertIsNone(opened["start_ns"])
+            workflow.run()
+            status = workflow.status()
+        timings = status["workflow"]["timings"]
+        self.assertEqual(set(timings), {"open_ns", "start_ns", "providers_ns", "teardown_ns",
+                                        "tick_inputs_ns", "tick_steps_ns", "tick_outputs_ns",
+                                        "tick_other_ns"})
+        self.assertGreater(timings["start_ns"], 0)
+        self.assertGreater(timings["tick_steps_ns"], 0)
+        self.assertEqual(sum(timings[f"tick_{part}_ns"]
+                             for part in ("inputs", "steps", "outputs", "other")),
+                         status["workflow"]["total_tick_duration_ns"])
+        for key in ("min", "max", "mean", "total", "last"):
+            self.assertIn(f"{key}_tick_duration_ns", status["workflow"])
+        step_timings = {step["step"]: step["timings"] for step in status["steps"]}
+        self.assertEqual(sorted(step_timings), ["a", "b"])
+        for name, timing in step_timings.items():
+            with self.subTest(step=name):
+                self.assertEqual(set(timing), {"load_ns", "calls", "invocations", "services"})
+                self.assertEqual(set(timing["calls"]),
+                                 {"create", "initialize", "finalize", "destroy"})
+                self.assertEqual(timing["calls"]["create"]["outcome"], "succeeded")
+                self.assertEqual(set(timing["invocations"]),
+                                 {"prepare_ns", "library_wait_ns", "transport_ns", "module_ns",
+                                  "services_ns", "check_ns", "validation_ns"})
+                self.assertGreater(timing["invocations"]["module_ns"], 0)
 
 
 class SecondThreadTest(WorkflowTestCase):

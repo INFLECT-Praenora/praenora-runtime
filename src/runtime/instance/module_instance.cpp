@@ -1,6 +1,7 @@
 #include "instance/module_instance.hpp"
 
 #include "core/deadline.hpp"
+#include "instance/service_timing.hpp"
 #include "instance/worker.hpp"
 #include "loader/module_code.hpp"
 #include "loader/output_sink.hpp"
@@ -12,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <condition_variable>
 #include <iterator>
 #include <limits>
@@ -26,8 +28,6 @@
 namespace praenora::detail {
 
 namespace {
-
-using Clock = std::chrono::steady_clock;
 
 // HostContext::tick when no invocation is running.
 constexpr std::uint64_t kNoTick = std::numeric_limits<std::uint64_t>::max();
@@ -47,6 +47,10 @@ static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
 // that is running, set just before the call is posted and cleared once its result is collected,
 // 0 between calls. A passed deadline or a stop request marks one call by its number, so the next
 // call always starts with cancel_requested() clear.
+//
+// `timing` is what the module used of its services (instance/service_timing.hpp), shared with the
+// handles the forwarding tables made for it; the worker names it as the calling thread's call
+// around each of the module's functions, and the instance begins and ends its calls there.
 struct HostContext final : InstanceHost {
     const praenora_host_api* host_api() const noexcept override { return &api; }
     void log(std::int32_t level, std::string_view message) noexcept override;
@@ -75,6 +79,11 @@ struct HostContext final : InstanceHost {
     std::optional<std::uint64_t> recording_tick;
     std::vector<ServiceLookup> lookups;
     std::map<std::tuple<std::string, std::uint32_t, bool>, std::size_t> recorded;
+    std::shared_ptr<TimingState> timing = std::make_shared<TimingState>();
+    bool time_services = false; // fixed: whether get_service() hands out the forwarding tables
+    // The timed services whose provider's table get_service() handed out as it is (guarded): each
+    // is said once (event service.untimed).
+    std::array<bool, kTimedServices> untimed{};
 };
 
 // One call into the module, shared by the caller and the task on the worker thread. The task sets
@@ -92,6 +101,7 @@ struct ModuleInstance::Call {
     bool done = false;
     praenora_status status = PRAENORA_STATUS_OK;
     std::optional<std::string> crash; // the crash of the module's module host, if it crashed
+    CallTiming timing;                // where the call's time went, as the module's code saw it
     Clock::time_point end{};
 };
 
@@ -125,19 +135,19 @@ praenora_bytes bytes(const std::string& text) noexcept {
     return praenora_bytes{text.data(), text.size()};
 }
 
-// The attributes of an event about this instance: run.fingerprint (when known), tick (during an
-// invocation), step and module.
+// The attributes of an event about this instance: praenora.run.fingerprint (when known),
+// praenora.tick (during an invocation), praenora.step and praenora.module.
 std::vector<LogAttribute> attributes_of(const HostContext& host) {
     std::vector<LogAttribute> attributes;
     if (!host.run_fingerprint.empty()) {
-        attributes.push_back({"run.fingerprint", host.run_fingerprint});
+        attributes.push_back({"praenora.run.fingerprint", host.run_fingerprint});
     }
     const std::uint64_t tick = host.tick.load();
     if (tick != kNoTick) {
-        attributes.push_back({"tick", tick});
+        attributes.push_back({"praenora.tick", tick});
     }
-    attributes.push_back({"step", host.step});
-    attributes.push_back({"module", host.module});
+    attributes.push_back({"praenora.step", host.step});
+    attributes.push_back({"praenora.module", host.module});
     return attributes;
 }
 
@@ -227,12 +237,39 @@ void log_lookup(const HostContext& host, std::string_view service, std::uint32_t
                 bool provided) {
     if (host.logger != nullptr && host.logger->should_log(spdlog::level::debug)) {
         auto attributes = attributes_of(host);
-        attributes.push_back({"event", "service.lookup"});
+        attributes.push_back({"praenora.event", "service.lookup"});
         log_event(*host.logger, LogLevel::debug,
                   "runtime service " + std::string(service) + "@" + std::to_string(major) +
                       (provided ? " provided" : " is not available"),
                   attributes);
     }
+}
+
+// Logs, once per instance and service, that a timed service's provider table is handed out as it
+// is, so that its calls count as the module's own time (event service.untimed, debug). May throw
+// (out of memory).
+void log_untimed(HostContext& host, TimedService service, const void* table) {
+    if (host.logger == nullptr || !host.logger->should_log(spdlog::level::debug)) {
+        return;
+    }
+    {
+        const std::lock_guard<std::mutex> lock(host.services_mutex);
+        bool& said = host.untimed[static_cast<std::size_t>(service)];
+        if (said) {
+            return;
+        }
+        said = true;
+    }
+    const auto& header = *static_cast<const praenora_api_header*>(table);
+    auto attributes = attributes_of(host);
+    attributes.push_back({"praenora.event", "service.untimed"});
+    log_event(*host.logger, LogLevel::debug,
+              std::string("runtime service ") + timed_service_key(service) +
+                  " is not timed: its provider's table (minor " +
+                  std::to_string(header.abi_minor) + ", " + std::to_string(header.struct_size) +
+                  " bytes) is not the one this runtime was built with; its calls count as the "
+                  "module's own time",
+              attributes);
 }
 
 const void* PRAENORA_CALL host_get_service(void* context, const char* name, std::size_t name_size,
@@ -241,6 +278,7 @@ const void* PRAENORA_CALL host_get_service(void* context, const char* name, std:
     if (host == nullptr || name == nullptr) {
         return nullptr;
     }
+    const Clock::time_point start = Clock::now();
     const std::string_view service(name, name_size);
     try {
         const void* table = nullptr;
@@ -257,7 +295,19 @@ const void* PRAENORA_CALL host_get_service(void* context, const char* name, std:
                 record_lookup(*host, service, major, table != nullptr);
             }
         }
+        const std::optional<TimedService> timed = timed_service_of(service, major);
+        if (table != nullptr && host->time_services && timed) {
+            // The forwarding table, which times the provider's functions; the provider's own when
+            // its header is another build's.
+            const void* const forwarding = timed_service_table(service, major, table);
+            if (forwarding == table) {
+                log_untimed(*host, *timed, table);
+            }
+            table = forwarding;
+        }
         log_lookup(*host, service, major, table != nullptr);
+        host->timing->add_lookup(service, major, start, Clock::now(), table != nullptr,
+                                 CurrentCall::current() != host->timing.get());
         return table;
     } catch (...) {
         return nullptr;
@@ -384,6 +434,7 @@ ModuleInstance::ModuleInstance(std::shared_ptr<LoadedModule> module, InstanceOpt
     host_->logger = options_.logger;
     host_->services = options_.services;
     host_->provider_services = options_.provider_services;
+    host_->time_services = options_.time_services;
     praenora_host_api& api = host_->api;
     api.struct_size = static_cast<std::uint32_t>(sizeof(praenora_host_api));
     api.abi_major = PRAENORA_ABI_MAJOR;
@@ -393,8 +444,15 @@ ModuleInstance::ModuleInstance(std::shared_ptr<LoadedModule> module, InstanceOpt
     api.log_enabled = &host_log_enabled;
     api.cancel_requested = &host_cancel_requested;
     api.get_service = &host_get_service;
-
-    worker_ = std::make_unique<InstanceWorker>("praenora:" + options_.step);
+    // The forwarding tables charge the calls whose host argument is this host API to this
+    // instance (instance/service_timing.hpp), until it is gone.
+    register_timing_state(&host_->api, host_->timing);
+    try {
+        worker_ = std::make_unique<InstanceWorker>("praenora:" + options_.step);
+    } catch (...) {
+        forget_timing_state(&host_->api);
+        throw;
+    }
 }
 
 ModuleInstance::~ModuleInstance() {
@@ -417,6 +475,10 @@ ModuleInstance::~ModuleInstance() {
     if (worker_ != nullptr) {
         worker_->join(); // nothing to join once abandoned: the worker is detached
     }
+    // Nothing is charged to the instance any more, also through the handles it made, which keep
+    // its timing state; an abandoned or kept module's calls go on uncounted.
+    host_->timing->retire();
+    forget_timing_state(&host_->api);
 }
 
 StepState ModuleInstance::begin(const char* call, std::initializer_list<StepState> allowed) {
@@ -445,11 +507,18 @@ CallResult ModuleInstance::run(Claim& claim, const char* call_name,
     // The library first (loader/library_gate.hpp): the call waits for its turn, which is not
     // part of its deadline, and is refused when it would have to wait for an abandoned call. The
     // caller's stop flag ends the wait of a call it applies to.
+    LibraryCall library_call{identity_, call_name, caller_};
+    const Clock::time_point waiting = Clock::now();
     LibraryGate::Grant grant =
-        module_->gate().acquire(access, LibraryCall{identity_, call_name, caller_},
+        module_->gate().acquire(access, std::move(library_call),
                                 stop_flag == StopFlag::applies ? options_.stop_flag : nullptr);
+    const Clock::time_point waited = Clock::now();
+    const std::chrono::nanoseconds library_wait = waited - waiting;
     if (grant.lease == nullptr) {
-        return not_called(call_name, std::move(grant.refused_by));
+        CallResult result = not_called(call_name, std::move(grant.refused_by));
+        result.library_wait = library_wait;
+        result.waited = waited;
+        return result;
     }
     const std::shared_ptr<LibraryGate::Lease> lease = std::move(grant.lease);
 
@@ -457,6 +526,9 @@ CallResult ModuleInstance::run(Claim& claim, const char* call_name,
     const std::uint64_t number = ++calls_;
     host_->in_flight.store(number);
     start_recording(number, call_name, tick);
+    // What the module uses of its services from now on is the call's, until the call ends here
+    // (end_timing()).
+    host_->timing->begin_call(options_.timing_events);
     // In flight first, the flag second: a stop set after this read finds the call in flight
     // through request_cancel(), and one set before it is seen here.
     if (stop_flag == StopFlag::applies && options_.stop_flag != nullptr &&
@@ -469,19 +541,23 @@ CallResult ModuleInstance::run(Claim& claim, const char* call_name,
         // for as long as the module runs, even if this instance is abandoned and destroyed
         // meanwhile. The lease goes back as soon as the module returns, abandoned or not.
         worker_->post([call, host = host_, module = module_, lease, body = std::move(body)] {
-            static_cast<void>(host);
             static_cast<void>(module);
-            CodeStatus status{PRAENORA_STATUS_INTERNAL, {}};
-            try {
-                status = body(*call);
-            } catch (...) {
-                status = CodeStatus{PRAENORA_STATUS_INTERNAL, {}};
+            CodeStatus status = code_status(PRAENORA_STATUS_INTERNAL);
+            {
+                // The services' calls on this thread are this instance's call's.
+                const CurrentCall current(*host->timing);
+                try {
+                    status = body(*call);
+                } catch (...) {
+                    status = code_status(PRAENORA_STATUS_INTERNAL);
+                }
             }
             lease->release();
             {
                 const std::lock_guard<std::mutex> lock(call->mutex);
                 call->status = status.status;
                 call->crash = std::move(status.crash);
+                call->timing = std::move(status.timing);
                 call->end = Clock::now();
                 call->done = true;
             }
@@ -490,11 +566,15 @@ CallResult ModuleInstance::run(Claim& claim, const char* call_name,
     } catch (...) {
         host_->in_flight.store(0);
         finish_recording(false); // never posted: what its module's threads looked up is not its
-        throw;                   // the claim restores the state
+        host_->timing->add_between_calls(host_->timing->end_call()); // nor what they used
+        throw; // the claim restores the state
     }
     claim.reached();
     CallResult result;
     result.called = true;
+    result.library_wait = library_wait;
+    result.waited = waited;
+    result.posted = start;
 
     // Wait until the deadline; then raise the cancel flag and wait the grace period too.
     const auto deadline = time_after(start, timeout);
@@ -530,18 +610,21 @@ CallResult ModuleInstance::run(Claim& claim, const char* call_name,
         }
         host_->in_flight.store(0);
         finish_recording(true);
+        end_timing(result.timing);
         if (call->crash) {
             // It crashed before it could be killed: a crash, not an unresponsive call.
             result.outcome = CallOutcome::crashed;
             result.status = PRAENORA_STATUS_INTERNAL;
             result.details_json = *call->crash;
-            result.duration = call->end - start;
+            result.returned = call->end;
+            result.duration = result.returned - start;
             state_.store(StepState::crashed);
             return result;
         }
         result.outcome = CallOutcome::unresponsive;
         result.status = PRAENORA_STATUS_TIMEOUT;
-        result.duration = Clock::now() - start;
+        result.returned = Clock::now();
+        result.duration = result.returned - start;
         result.details_json = R"({"terminated":true})";
         state_.store(StepState::unresponsive);
         try {
@@ -560,29 +643,38 @@ CallResult ModuleInstance::run(Claim& claim, const char* call_name,
     if (!returned) {
         result.outcome = CallOutcome::unresponsive;
         result.status = PRAENORA_STATUS_TIMEOUT;
-        result.duration = Clock::now() - start;
+        result.returned = Clock::now();
+        result.duration = result.returned - start;
         lease->abandon(); // the library refuses what would wait for this call, until it returns
-        // The lookups the call made so far; the rest are not recorded.
+        // The lookups the call made so far; the rest are not recorded. Its services so far; the
+        // rest go to the between-calls totals.
         finish_recording(true);
+        end_timing(result.timing);
         abandon(call_name); // the call stays in flight for good
         return result;
     }
     // The call is over: a stop requested from now on reaches no call. What the task wrote is ours.
     host_->in_flight.store(0);
     finish_recording(true);
+    if (!call->crash) {
+        result.timing = std::move(call->timing);
+    }
+    end_timing(result.timing);
     if (call->crash) {
         // The module host ended or broke its channel: the call never returned.
         result.outcome = CallOutcome::crashed;
         result.status = PRAENORA_STATUS_INTERNAL;
         result.details_json = *call->crash;
-        result.duration = call->end - start;
+        result.returned = call->end;
+        result.duration = result.returned - start;
         state_.store(StepState::crashed);
         return result;
     }
     result.status = call->status;
     result.output = call->output.take();
     result.error_json = call->error.take();
-    result.duration = call->end - start;
+    result.returned = call->end;
+    result.duration = result.returned - start;
     if (created != nullptr) {
         *created = call->created;
     }
@@ -752,7 +844,7 @@ CallResult ModuleInstance::finalize() {
     return result;
 }
 
-CallOutcome ModuleInstance::destroy(std::string* details_json) noexcept {
+CallOutcome ModuleInstance::destroy(CallResult* call) noexcept {
     StepState current = state_.load();
     for (;;) {
         if (current == StepState::unresponsive) {
@@ -784,14 +876,14 @@ CallOutcome ModuleInstance::destroy(std::string* details_json) noexcept {
         CallResult result = run(claim, "destroy", options_.lifecycle_timeout, StopFlag::ignored,
                                 module_->call_access(), std::string(),
                                 [code, instance](Call&) { return code->destroy(instance); });
-        if (details_json != nullptr && (result.outcome == CallOutcome::crashed ||
-                                        result.outcome == CallOutcome::unresponsive)) {
+        const CallOutcome outcome = result.outcome;
+        if (call != nullptr) {
             // Moved, not copied: a copy could throw once the call was made, and the handler below
             // would then report the call as one that was never made.
-            *details_json = std::move(result.details_json);
+            *call = std::move(result);
         }
-        if (claim.called() && result.outcome != CallOutcome::unresponsive &&
-            result.outcome != CallOutcome::crashed) {
+        if (claim.called() && outcome != CallOutcome::unresponsive &&
+            outcome != CallOutcome::crashed) {
             instance_ = nullptr;
             state_.store(StepState::destroyed);
             // A module host serves this one instance: it is asked to exit now, and killed after
@@ -801,7 +893,7 @@ CallOutcome ModuleInstance::destroy(std::string* details_json) noexcept {
                           ? options_.lifecycle_timeout
                           : std::chrono::nanoseconds::max());
         }
-        return result.outcome;
+        return outcome;
     } catch (...) {
         // destroy() could not even be posted; the instance stays, and a later destroy() may
         // succeed. The claim restores the state.
@@ -833,6 +925,8 @@ std::optional<std::string> ModuleInstance::diagnostics() {
                             module_->call_access(), std::string(), [code, instance](Call& call) {
                                 return code->diagnostics(instance, call.output);
                             });
+    // Nobody reports this call's timing: what it used of the services is between calls.
+    host_->timing->add_between_calls(result.timing);
     if (!claim.called() || result.outcome == CallOutcome::unresponsive ||
         result.outcome == CallOutcome::crashed) {
         return std::nullopt;
@@ -938,6 +1032,31 @@ std::vector<ServiceLookup> ModuleInstance::take_lookups() noexcept {
     return taken;
 }
 
+std::map<std::string, ServiceTimings> ModuleInstance::take_services_between_calls() noexcept {
+    try {
+        return host_->timing->take_between_calls();
+    } catch (...) {
+        return {}; // out of memory: kept for the next take
+    }
+}
+
+void ModuleInstance::end_timing(CallTiming& timing) noexcept {
+    CallTiming used = host_->timing->end_call();
+    try {
+        for (const auto& [key, service] : used.services) {
+            add_service_timings(timing, key, service);
+        }
+        if (timing.events.empty()) {
+            timing.events = std::move(used.events);
+        } else {
+            std::move(used.events.begin(), used.events.end(), std::back_inserter(timing.events));
+        }
+    } catch (...) {
+        // Out of memory: what the call used of its services is lost, as far as it was not added.
+    }
+    timing.dropped += used.dropped;
+}
+
 void ModuleInstance::stop_serving() noexcept {
     // The lock that get_service() takes: a lookup running now finishes with the registry first.
     const std::lock_guard<std::mutex> lock(host_->services_mutex);
@@ -960,7 +1079,7 @@ void ModuleInstance::log(LogLevel level, std::string_view message,
     }
     try {
         auto attributes = attributes_of(*host_);
-        attributes.push_back({"event", event});
+        attributes.push_back({"praenora.event", event});
         log_event(*options_.logger, level, message, attributes);
     } catch (...) {
         // The message is lost.

@@ -35,6 +35,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -163,8 +164,8 @@ struct EngineFixture {
         for (const json& event : logs.events()) {
             const std::string body = event.value("body", std::string());
             if (body.rfind("lifecycle:", 0) == 0) {
-                calls.push_back(event.at("attributes").at("step").get<std::string>() + ":" +
-                                body.substr(10));
+                calls.push_back(event.at("attributes").at("praenora.step").get<std::string>() +
+                                ":" + body.substr(10));
             }
         }
         return calls;
@@ -226,9 +227,10 @@ std::map<std::string, std::string> skipped_in_teardown(const EngineFixture& fixt
     std::map<std::string, std::string> skipped;
     for (const json& event : fixture.logs.events()) {
         const json& attributes = event.at("attributes");
-        if (attributes.value("event", std::string()) == "teardown.skipped") {
+        if (attributes.value("praenora.event", std::string()) == "teardown.skipped") {
             EXPECT_EQ(event.at("severity_text"), "WARN") << event.dump();
-            skipped[attributes.value("step", std::string())] = event.value("body", std::string());
+            skipped[attributes.value("praenora.step", std::string())] =
+                event.value("body", std::string());
         }
     }
     return skipped;
@@ -467,6 +469,179 @@ TEST(Engine, OutputValidationOffAcceptsSchemaViolatingData) {
     EXPECT_EQ(json::parse(engine.latest_outputs_json()).at("result").at("data"),
               "fx-fail: not an object");
     EXPECT_EQ(engine.run_record().at("execution").at("validation"), "off");
+}
+
+TEST(Engine, ValidationOffMeansNoValidationTime) {
+    // The validation part is the time spent validating the outputs' data and envelopes; checking
+    // the result's structure is the check's, so it is there without validation too.
+    for (const bool validate : {true, false}) {
+        SCOPED_TRACE(validate ? "strict" : "off");
+        EngineFixture fixture;
+        Engine& engine = fixture.open(single("fx-echo"), {}, nullptr, validate);
+        engine.start();
+        while (!engine.finished()) {
+            engine.run_tick();
+        }
+        const praenora::InvocationTimings parts =
+            fixture.step_status(fixture.metrics.snapshot(), "a").timings.invocations;
+        if (validate) {
+            EXPECT_GT(parts.validation_ns, 0);
+        } else {
+            EXPECT_EQ(parts.validation_ns, 0);
+        }
+        EXPECT_GT(parts.check_ns, 0);
+        EXPECT_GT(parts.prepare_ns, 0);
+        EXPECT_GT(parts.module_ns, 0);
+    }
+}
+
+TEST(Engine, FailedInvocationsAreTimed) {
+    // An invocation that fails, and one whose result is invalid, are counted with their parts.
+    for (const char* parameters : {"{}", "{ mode: schema_violation }"}) {
+        SCOPED_TRACE(parameters);
+        EngineFixture fixture;
+        Engine& engine = fixture.open(single("fx-fail", parameters));
+        engine.start();
+        EXPECT_NE(error_of([&] { engine.run_tick(); }).code(), ErrorCode::OK);
+        const StepStatus a = fixture.step_status(fixture.metrics.snapshot(), "a");
+        EXPECT_EQ(a.failed, 1u);
+        EXPECT_GT(a.timings.invocations.prepare_ns, 0);
+        EXPECT_GT(a.timings.invocations.module_ns, 0);
+        EXPECT_GT(a.timings.invocations.transport_ns, 0);
+        // Only the invalid data was validated (and found invalid).
+        EXPECT_EQ(a.timings.invocations.validation_ns > 0, std::string(parameters) != "{}");
+        // The teardown still finalized and destroyed the instance, and timed both.
+        ASSERT_TRUE(a.timings.finalize.has_value());
+        EXPECT_EQ(a.timings.finalize->outcome, "succeeded");
+        ASSERT_TRUE(a.timings.destroy.has_value());
+        EXPECT_EQ(a.timings.destroy->outcome, "succeeded");
+    }
+}
+
+TEST(Engine, CallPartsSaturateTheServicesTime) {
+    // A module host's report may give each service up to 2^63 - 1 ns: the call's services part
+    // stops at the largest value instead of overflowing, and the module's part is then 0.
+    using praenora::detail::add_service_timings;
+    using praenora::detail::call_parts;
+    using praenora::detail::CallOutcome;
+    using praenora::detail::CallResult;
+    const Clock::time_point waited = Clock::now();
+    CallResult result;
+    result.outcome = CallOutcome::succeeded;
+    result.called = true;
+    result.waited = waited;
+    result.posted = waited;
+    result.returned = waited + std::chrono::nanoseconds(1000);
+    result.timing.module_start = waited + std::chrono::nanoseconds(100);
+    result.timing.module_end = waited + std::chrono::nanoseconds(900);
+    praenora::ServiceTimings huge;
+    huge.total_ns = std::numeric_limits<std::int64_t>::max();
+    add_service_timings(result.timing, "praenora.python@0", huge);
+    add_service_timings(result.timing, "praenora.simulation@0", huge);
+    const praenora::InvocationTimings parts = call_parts(result, result.returned);
+    EXPECT_EQ(parts.services_ns, std::numeric_limits<std::int64_t>::max());
+    EXPECT_EQ(parts.module_ns, 0);
+    EXPECT_EQ(parts.transport_ns, 200);
+}
+
+TEST(Engine, CallPartsFollowTheModulesOwnTime) {
+    using praenora::detail::add_service_timings;
+    using praenora::detail::call_parts;
+    using praenora::detail::CallOutcome;
+    using praenora::detail::CallResult;
+    using praenora::detail::lifecycle_timings;
+    using std::chrono::nanoseconds;
+    const Clock::time_point waited = Clock::now();
+
+    // The module's own time is known: transport is the rest of the run's thread's window, from the
+    // end of the wait until the call came back, and module the module's time less the services'.
+    CallResult result;
+    result.outcome = CallOutcome::failed;
+    result.called = true;
+    result.library_wait = nanoseconds(7);
+    result.waited = waited;
+    result.posted = waited + nanoseconds(30);
+    result.duration = nanoseconds(1000);
+    result.returned = result.posted + result.duration;
+    result.timing.module_start = result.posted + nanoseconds(100);
+    result.timing.module_end = result.posted + nanoseconds(900);
+    praenora::ServiceTimings simulation;
+    simulation.total_ns = 300;
+    praenora::ServiceTimings gate;
+    gate.total_ns = 50;
+    add_service_timings(result.timing, "test.gate@0", gate);
+    add_service_timings(result.timing, "praenora.simulation@0", simulation);
+    const Clock::time_point back = result.returned + nanoseconds(20);
+    praenora::InvocationTimings parts = call_parts(result, back);
+    EXPECT_EQ(parts.library_wait_ns, 7);
+    EXPECT_EQ(parts.transport_ns, 250); // 30 before the call was posted, 200 in it, 20 after
+    EXPECT_EQ(parts.services_ns, 350);
+    EXPECT_EQ(parts.module_ns, 450);
+    EXPECT_EQ(parts.prepare_ns, 0);
+    EXPECT_EQ(parts.check_ns, 0);
+    EXPECT_EQ(parts.validation_ns, 0);
+    EXPECT_EQ(parts.transport_ns + parts.module_ns + parts.services_ns, 1050); // the window
+    const praenora::CallTimings call = lifecycle_timings(result, back);
+    EXPECT_EQ(call.outcome, "failed");
+    EXPECT_EQ(call.duration_ns, 1057); // the wait and the window: more than CallResult::duration
+    EXPECT_EQ(call.library_wait_ns, 7);
+    EXPECT_EQ(call.transport_ns, 250);
+    EXPECT_EQ(call.module_ns, 450);
+    EXPECT_EQ(call.services_ns, 350);
+    EXPECT_EQ(call.library_wait_ns + call.transport_ns + call.module_ns + call.services_ns,
+              call.duration_ns);
+
+    // The services are kept sorted by key, one entry for each.
+    add_service_timings(result.timing, "praenora.simulation@0", simulation);
+    ASSERT_EQ(result.timing.services.size(), 2u);
+    EXPECT_EQ(result.timing.services[0].first, "praenora.simulation@0");
+    EXPECT_EQ(result.timing.services[0].second.total_ns, 600);
+    EXPECT_EQ(result.timing.services[1].first, "test.gate@0");
+    EXPECT_EQ(result.timing.services[1].second.total_ns, 50);
+
+    // Services on several threads at once can take longer than the module's time: module is 0.
+    simulation.total_ns = 1400;
+    add_service_timings(result.timing, "praenora.simulation@0", simulation);
+    parts = call_parts(result, back);
+    EXPECT_EQ(parts.module_ns, 0);
+    EXPECT_EQ(parts.services_ns, 2050);
+    EXPECT_EQ(parts.transport_ns, 250);
+
+    // The module's own time unknown (an unresponsive or crashed call, a module host's): the whole
+    // window is the module's.
+    CallResult unknown;
+    unknown.outcome = CallOutcome::unresponsive;
+    unknown.called = true;
+    unknown.waited = waited;
+    unknown.duration = nanoseconds(5000);
+    const Clock::time_point abandoned = waited + nanoseconds(5040);
+    parts = call_parts(unknown, abandoned);
+    EXPECT_EQ(parts.module_ns, 5040);
+    EXPECT_EQ(parts.transport_ns, 0);
+    EXPECT_EQ(parts.services_ns, 0);
+    const praenora::CallTimings unresponsive = lifecycle_timings(unknown, abandoned);
+    EXPECT_EQ(unresponsive.outcome, "unresponsive");
+    EXPECT_EQ(unresponsive.duration_ns, 5040);
+    EXPECT_EQ(unresponsive.module_ns, unresponsive.duration_ns);
+
+    // A call that was refused, or stopped while it waited for its library, has the wait, and the
+    // hand-back of its refusal as its transport; the module was not called.
+    CallResult refused;
+    refused.outcome = CallOutcome::refused;
+    refused.library_wait = nanoseconds(40);
+    refused.waited = waited;
+    const praenora::CallTimings wait = lifecycle_timings(refused, waited + nanoseconds(3));
+    EXPECT_EQ(wait.outcome, "refused");
+    EXPECT_EQ(wait.duration_ns, 43);
+    EXPECT_EQ(wait.library_wait_ns, 40);
+    EXPECT_EQ(wait.transport_ns, 3);
+    EXPECT_EQ(wait.module_ns + wait.services_ns, 0);
+
+    // A call that never came to the library's gate has no window.
+    CallResult never;
+    const praenora::CallTimings none = lifecycle_timings(never, waited);
+    EXPECT_EQ(none.duration_ns, 0);
+    EXPECT_EQ(none.library_wait_ns + none.transport_ns + none.module_ns + none.services_ns, 0);
 }
 
 TEST(Engine, UnknownPortIsOutputInvalid) {
@@ -1188,8 +1363,8 @@ TEST(Engine, RunStopsCallingALibraryThatAnotherRunAbandoned) {
     int refusals = 0;
     for (const json& event : first.logs.events()) {
         const json& attributes = event.at("attributes");
-        if (attributes.value("event", std::string()) == "library.refused" &&
-            attributes.value("step", std::string()) == "a") {
+        if (attributes.value("praenora.event", std::string()) == "library.refused" &&
+            attributes.value("praenora.step", std::string()) == "a") {
             ++refusals;
         }
     }
@@ -1353,7 +1528,8 @@ TEST(Engine, InstanceConcurrencyTearsDownOtherInstances) {
     EXPECT_EQ(fixture.step_status(status, "a").state, StepState::unresponsive);
     EXPECT_EQ(fixture.step_status(status, "b").state, StepState::destroyed);
     for (const json& event : fixture.logs.events()) {
-        EXPECT_NE(event.at("attributes").value("event", std::string()), "teardown.skipped");
+        EXPECT_NE(event.at("attributes").value("praenora.event", std::string()),
+                  "teardown.skipped");
     }
     // Let the abandoned call end before the test does.
     std::this_thread::sleep_until(start + milliseconds(500));
@@ -1467,11 +1643,11 @@ TEST(Engine, ADestroyThatNeverReturnsIsItsStepsLastError) {
     std::vector<std::string> warnings;
     for (const json& event : fixture.logs.events()) {
         const json& attributes = event.at("attributes");
-        EXPECT_NE(attributes.value("event", std::string()), "teardown.finalize_failed")
+        EXPECT_NE(attributes.value("praenora.event", std::string()), "teardown.finalize_failed")
             << event.dump();
-        if (attributes.value("event", std::string()) == "teardown.destroy_failed") {
+        if (attributes.value("praenora.event", std::string()) == "teardown.destroy_failed") {
             EXPECT_EQ(event.at("severity_text"), "WARN") << event.dump();
-            EXPECT_EQ(attributes.value("step", std::string()), "a") << event.dump();
+            EXPECT_EQ(attributes.value("praenora.step", std::string()), "a") << event.dump();
             warnings.push_back(event.value("body", std::string()));
         }
     }
@@ -1512,7 +1688,7 @@ TEST(Engine, ADestroyThatReturnsWithinTheGraceLeavesOnlyItsWarning) {
                                   {}, &services);
     const auto destroy_is_late = [&fixture] {
         for (const json& event : fixture.logs.events()) {
-            if (event.at("attributes").value("event", std::string()) == "call.deadline" &&
+            if (event.at("attributes").value("praenora.event", std::string()) == "call.deadline" &&
                 contains(event.value("body", std::string()), "destroy did not return")) {
                 return true;
             }
@@ -1544,7 +1720,7 @@ TEST(Engine, ADestroyThatReturnsWithinTheGraceLeavesOnlyItsWarning) {
     EXPECT_FALSE(a.last_error.has_value()) << a.last_error->message;
     std::size_t deadlines = 0;
     for (const json& event : fixture.logs.events()) {
-        const std::string name = event.at("attributes").value("event", std::string());
+        const std::string name = event.at("attributes").value("praenora.event", std::string());
         EXPECT_NE(name, "teardown.finalize_failed") << event.dump();
         EXPECT_NE(name, "teardown.destroy_failed") << event.dump();
         EXPECT_NE(name, "instance.unresponsive") << event.dump();

@@ -11,6 +11,10 @@ include(GenerateExportHeader)
 # json-schema-validator comes before nlohmann/json, so its include directory comes first too: when
 # the runtime links a validator built in the tree (PRAENORA_FETCH_JSON_SCHEMA_VALIDATOR), it must
 # not compile against an installed nlohmann/json-schema.hpp in nlohmann/json's include directory.
+# cpp-httplib comes through praenora_httplib, its include directory (header-only), ws2_32 on
+# Windows and, on other POSIX systems than macOS, CPPHTTPLIB_SEND_FLAGS (MSG_NOSIGNAL): the OTLP
+# exporter's HTTP client (observability/otlp/http_client.cpp) is the only source of the runtime
+# that includes httplib.h.
 find_package(Threads REQUIRED)
 add_library(praenora_runtime_deps INTERFACE)
 target_link_libraries(praenora_runtime_deps INTERFACE
@@ -18,6 +22,7 @@ target_link_libraries(praenora_runtime_deps INTERFACE
     nlohmann_json::nlohmann_json
     yaml-cpp::yaml-cpp
     ${PRAENORA_SPDLOG_TARGET}
+    praenora_httplib
     Threads::Threads
     ${CMAKE_DL_LIBS})
 
@@ -41,18 +46,21 @@ add_library(praenora_runtime_objects OBJECT
     engine/result_check.cpp
     graph/graph.cpp
     instance/module_instance.cpp
+    instance/service_timing.cpp
     instance/services.cpp
     instance/worker.cpp
     isolation/channel.cpp
     isolation/child_module.cpp
     isolation/compiled_model_store.cpp
     isolation/sandbox.cpp
+    isolation/timing_report.cpp
     io/csv.cpp
     io/input_source.cpp
     io/json_document_source.cpp
     io/observation_csv_source.cpp
     io/output_recorder.cpp
     io/run_record.cpp
+    io/timing_writer.cpp
     io/trace_writer.cpp
     loader/library_file.cpp
     loader/library_gate.cpp
@@ -63,6 +71,7 @@ add_library(praenora_runtime_objects OBJECT
     core/seed.cpp
     core/semver.cpp
     core/sha256.cpp
+    core/sha256_file.cpp
     core/status_names.cpp
     core/time.cpp
     document/json_util.cpp
@@ -75,6 +84,11 @@ add_library(praenora_runtime_objects OBJECT
     observability/path_anchors.cpp
     observability/status_file.cpp
     observability/status_json.cpp
+    observability/otlp/exporter.cpp
+    observability/otlp/http_client.cpp
+    observability/otlp/log_sink.cpp
+    observability/otlp/otlp_json.cpp
+    observability/otlp/otlp_settings.cpp
     provider/provider_index.cpp
     provider/provider_loader.cpp
     provider/provider_manifest.cpp)

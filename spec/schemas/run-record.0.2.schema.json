@@ -438,6 +438,34 @@
               "$ref": "#/definitions/count"
             }
           }
+        },
+        "timings": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "file",
+                "sha256",
+                "events"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "const": "trace/timings.json"
+                },
+                "sha256": {
+                  "$ref": "#/definitions/sha256"
+                },
+                "events": {
+                  "$ref": "#/definitions/count"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's timing profile, written at the end: its file in the output directory (the Chrome trace event format), the SHA-256 of its bytes and its number of events; null when the run wrote none. Outside the hashed section: it does not change the fingerprint."
         }
       }
     }

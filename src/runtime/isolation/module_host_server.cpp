@@ -2,10 +2,13 @@
 
 #include "core/paths.hpp"
 #include "discovery/manifest.hpp"
+#include "instance/call_timing.hpp"
+#include "instance/service_timing.hpp"
 #include "instance/services.hpp"
 #include "isolation/channel.hpp"
 #include "isolation/compiled_model_store.hpp"
 #include "isolation/sandbox.hpp"
+#include "isolation/timing_report.hpp"
 #include "loader/loaded_module.hpp"
 #include "loader/output_sink.hpp"
 #include "observability/logging.hpp"
@@ -26,7 +29,6 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -95,6 +97,15 @@ struct Server {
     std::deque<Frame> requests;            // guarded by mutex
     std::shared_ptr<LoadedModule> module;  // the call thread's
     praenora_instance* instance = nullptr; // the call thread's
+    // What the module uses of its services (instance/service_timing.hpp), through the forwarding
+    // tables that get_service hands out and the lookups themselves: the call thread names it as the
+    // thread's call around each of the module's functions, and begins and ends each call there,
+    // whose timing report goes to the runtime just before its result. It is registered for `api`,
+    // so that a function whose host argument is the module's host API is charged to it.
+    std::shared_ptr<TimingState> timing = std::make_shared<TimingState>();
+    // Whether each call keeps the timed events of its service calls and lookups (the load's
+    // "timing_events": the run writes a timing profile). Set by the load, before any call.
+    std::atomic<bool> timing_events{false};
     // The shared compiled models: whether the load shares them (set before any provider starts),
     // and the providers' access to them, by index (never destroyed: providers keep their hosts).
     bool share = false;
@@ -161,11 +172,18 @@ const void* PRAENORA_CALL host_get_service(void*, const char* name, std::size_t 
     if (name == nullptr) {
         return nullptr;
     }
+    Server& state = server();
+    const Clock::time_point start = Clock::now();
     const std::string_view service(name, name_size);
-    const void* table = server().services.find(service, major);
+    const void* table = state.services.find(service, major);
+    if (table != nullptr && is_timed_service(service, major)) {
+        // The forwarding table, which times the provider's functions, as in the runtime's process;
+        // the provider's own when its header is another build's.
+        table = timed_service_table(service, major, table);
+    }
     try {
         static_cast<void>(
-            send(FrameKind::lookup, server().call.load(),
+            send(FrameKind::lookup, state.call.load(),
                  PayloadWriter()
                      .u32(major)
                      .u8(table != nullptr ? 1 : 0)
@@ -174,6 +192,9 @@ const void* PRAENORA_CALL host_get_service(void*, const char* name, std::size_t 
     } catch (...) {
         // The lookup goes unreported.
     }
+    // Timed with its report to the runtime, which the module waits for.
+    state.timing->add_lookup(service, major, start, Clock::now(), table != nullptr,
+                             CurrentCall::current() != state.timing.get());
     return table;
 }
 
@@ -495,6 +516,7 @@ void serve_load(const Frame& frame) {
             expected = request.at("library_sha256").get<std::string>();
         }
         state.share = request.at("share_compiled_models").get<bool>();
+        state.timing_events.store(request.at("timing_events").get<bool>());
         // The providers of the module's services first, as a run loads them before any module.
         const json& providers = request.at("providers");
         for (std::uint32_t i = 0; i < providers.size(); ++i) {
@@ -551,6 +573,24 @@ void serve_load(const Frame& frame) {
     }
 }
 
+// Sends the timing report of the call `id`, which `timing` describes, with what the module used
+// of its services between its calls since the last report
+// (docs/specs/process-isolation.md#timing-reports). Out of memory, no report is sent (the runtime
+// then takes the module's time as unknown) and what was used between calls is lost; a report that
+// cannot be written is the runtime gone, which the result's write then finds.
+void send_timing(std::uint64_t id, const CallTiming& timing) noexcept {
+    Server& state = server();
+    try {
+        const std::map<std::string, ServiceTimings> between = state.timing->take_between_calls();
+        std::string payload = encode_timing_report(timing, between, max_payload(FrameKind::timing));
+        if (!payload.empty()) {
+            static_cast<void>(send(FrameKind::timing, id, std::move(payload)));
+        }
+    } catch (...) {
+        // Out of memory: no report.
+    }
+}
+
 void serve_call(const Frame& frame) {
     Server& state = server();
     PayloadReader reader(frame.payload);
@@ -567,6 +607,8 @@ void serve_call(const Frame& frame) {
     if (cancelled != 0) {
         mark_cancelled(frame.id);
     }
+    // What the module uses of its services from now on is the call's, until it ends below.
+    state.timing->begin_call(state.timing_events.load());
     OutputSink output(static_cast<std::size_t>(output_limit), forward_to(0, frame.id));
     OutputSink error(static_cast<std::size_t>(error_limit), forward_to(1, frame.id));
     const praenora_bytes input{document.data(), document.size()};
@@ -577,47 +619,69 @@ void serve_call(const Frame& frame) {
         status = PRAENORA_STATUS_INVALID_STATE;
         write_error(error, status, message);
     };
-    if (api == nullptr) {
-        refuse("the module host has no module loaded");
-    } else if (frame.kind == FrameKind::create) {
-        if (state.instance != nullptr) {
-            refuse("the module host serves one instance, and it exists already");
+    // The instants the module's function was entered and left, read just before and just after
+    // it, as in the runtime's process; unset when the module host refuses the call.
+    std::optional<Clock::time_point> entered, left;
+    const auto timed = [&entered, &left](const auto& function) {
+        entered = Clock::now();
+        function();
+        left = Clock::now();
+    };
+    {
+        // The services' calls on this thread are this call's.
+        const CurrentCall current(*state.timing);
+        if (api == nullptr) {
+            refuse("the module host has no module loaded");
+        } else if (frame.kind == FrameKind::create) {
+            if (state.instance != nullptr) {
+                refuse("the module host serves one instance, and it exists already");
+            } else {
+                praenora_instance* instance = nullptr;
+                timed([&] { status = api->create(&state.api, input, &instance, error.sink()); });
+                created = instance != nullptr;
+                if (status == PRAENORA_STATUS_OK) {
+                    state.instance = instance;
+                }
+            }
+        } else if (state.instance == nullptr) {
+            if (frame.kind != FrameKind::destroy) {
+                refuse("the module host has no instance");
+            }
         } else {
-            praenora_instance* instance = nullptr;
-            status = api->create(&state.api, input, &instance, error.sink());
-            created = instance != nullptr;
-            if (status == PRAENORA_STATUS_OK) {
-                state.instance = instance;
+            switch (frame.kind) {
+            case FrameKind::initialize:
+                timed([&] { status = api->initialize(state.instance, input, error.sink()); });
+                break;
+            case FrameKind::invoke:
+                timed([&] {
+                    status = api->invoke(state.instance, input, output.sink(), error.sink());
+                });
+                break;
+            case FrameKind::finalize:
+                timed([&] { status = api->finalize(state.instance, error.sink()); });
+                break;
+            case FrameKind::destroy:
+                timed([&] { api->destroy(state.instance); });
+                state.instance = nullptr;
+                break;
+            case FrameKind::diagnostics:
+                if (api->diagnostics != nullptr) {
+                    timed([&] { status = api->diagnostics(state.instance, output.sink()); });
+                } else {
+                    status = PRAENORA_STATUS_UNSUPPORTED;
+                }
+                break;
+            default:
+                std::_Exit(kExitBroken);
             }
         }
-    } else if (state.instance == nullptr) {
-        if (frame.kind != FrameKind::destroy) {
-            refuse("the module host has no instance");
-        }
-    } else {
-        switch (frame.kind) {
-        case FrameKind::initialize:
-            status = api->initialize(state.instance, input, error.sink());
-            break;
-        case FrameKind::invoke:
-            status = api->invoke(state.instance, input, output.sink(), error.sink());
-            break;
-        case FrameKind::finalize:
-            status = api->finalize(state.instance, error.sink());
-            break;
-        case FrameKind::destroy:
-            api->destroy(state.instance);
-            state.instance = nullptr;
-            break;
-        case FrameKind::diagnostics:
-            status = api->diagnostics != nullptr ? api->diagnostics(state.instance, output.sink())
-                                                 : PRAENORA_STATUS_UNSUPPORTED;
-            break;
-        default:
-            std::_Exit(kExitBroken);
-        }
     }
+    CallTiming timing = state.timing->end_call();
+    timing.module_start = entered;
+    timing.module_end = left;
     state.call.store(0);
+    // The call's timing report, then its result: the runtime has the report when the call ends.
+    send_timing(frame.id, timing);
     if (!send(FrameKind::result, frame.id,
               PayloadWriter().i32(status).u8(created ? 1 : 0).take())) {
         std::_Exit(kExitDone); // the runtime is gone
@@ -665,27 +729,6 @@ void read_requests() {
     }
 }
 
-// The stack of the thread that serves a load: a program's main thread's, as a load in the
-// runtime's process runs on its caller's thread (the main thread of the tool and of Python): the
-// soft limit of RLIMIT_STACK, at least 1 MiB and at most 1 GiB, in whole pages; 8 MiB when the
-// limit is unlimited or cannot be read.
-std::size_t load_stack_size() noexcept {
-    constexpr rlim_t kFallback = rlim_t{8} << 20;
-    constexpr rlim_t kLeast = rlim_t{1} << 20;
-    constexpr rlim_t kMost = rlim_t{1} << 30;
-    rlim_t size = kFallback;
-    rlimit limit{};
-    if (::getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY) {
-        size = std::clamp(limit.rlim_cur, kLeast, kMost);
-    }
-    const long page = ::sysconf(_SC_PAGESIZE);
-    if (page > 0) {
-        const auto unit = static_cast<rlim_t>(page);
-        size = (size + unit - 1) / unit * unit;
-    }
-    return static_cast<std::size_t>(size);
-}
-
 // The thread that serves a load (`frame`, a const Frame*). An exception that escapes ends the
 // process, as one that escapes the call thread does.
 void* serve_load_thread(void* frame) noexcept {
@@ -694,14 +737,16 @@ void* serve_load_thread(void* frame) noexcept {
     return nullptr;
 }
 
-// Serves a load (static initializers, describe(), the providers' start()) on a thread with
-// load_stack_size() of stack, and waits for it; on this thread when no such thread can be made.
+// Serves a load (static initializers, describe(), the providers' start()) on a thread with a
+// main thread's stack (module_thread_stack_size(), platform/platform.hpp), as a load in the
+// runtime's process runs on its caller's thread (the main thread of the tool and of Python), and
+// waits for it; on this thread when no such thread can be made.
 void serve_load_on_a_main_stack(const Frame& frame) {
     pthread_attr_t attributes;
     if (::pthread_attr_init(&attributes) == 0) {
         pthread_t thread{};
         const bool made =
-            ::pthread_attr_setstacksize(&attributes, load_stack_size()) == 0 &&
+            ::pthread_attr_setstacksize(&attributes, module_thread_stack_size()) == 0 &&
             ::pthread_create(&thread, &attributes, &serve_load_thread,
                              const_cast<void*>(static_cast<const void*>(&frame))) == 0;
         static_cast<void>(::pthread_attr_destroy(&attributes));
@@ -714,7 +759,7 @@ void serve_load_on_a_main_stack(const Frame& frame) {
 }
 
 // The call thread: loads and calls, one at a time, in the order they came; a load on a thread of
-// its own, with a main thread's stack (serve_load_on_a_main_stack()).
+// its own (serve_load_on_a_main_stack()). Both have a main thread's stack.
 void serve_requests() {
     set_current_thread_name("praenora:module");
     Server& state = server();
@@ -833,6 +878,13 @@ int run_module_host(int argc, char** argv) {
     state.api.log_enabled = &host_log_enabled;
     state.api.cancel_requested = &host_cancel_requested;
     state.api.get_service = &host_get_service;
+    // The forwarding tables charge the calls whose host argument is this host API to the module's
+    // instance (instance/service_timing.hpp); without the registration (out of memory), such a
+    // call from a thread of the module's own is not counted.
+    try {
+        register_timing_state(&state.api, state.timing);
+    } catch (...) {
+    }
 
     // The handshake: the runtime's protocol and version, then this build's.
     const Channel::ReadResult hello = state.channel.read();
@@ -853,10 +905,10 @@ int run_module_host(int argc, char** argv) {
 
     std::thread(&read_requests).detach();
     // The module's calls run on a thread of their own, made as the runtime makes an instance's
-    // worker (instance/worker.cpp: a std::thread with the platform's default stack), so that a
-    // module has the stack it has in the runtime's process, not the main thread's; its load runs
-    // on a thread with a main thread's stack, as it does in the runtime's process.
-    std::thread calls(&serve_requests);
+    // worker (instance/worker.cpp: a ModuleThread, with a main thread's stack), so that a module
+    // has the thread and the stack it has in the runtime's process; its load runs on another
+    // thread with a main thread's stack, as it runs on its caller's thread there.
+    ModuleThread calls(&serve_requests);
     calls.join(); // never returns: the process ends from the reader thread
     return kExitDone;
 }

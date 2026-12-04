@@ -32,9 +32,13 @@ and catalog, and the license files in `share/praenora/licenses/`: this repositor
 directories that `PRAENORA_THIRD_PARTY_LICENSE_DIRS` names. A static or header-only library found
 installed brings its license files only through that variable, so the installation of a `dev`
 build holds `praenora-runtime/LICENSE` alone unless the variable is set
-([developer-guide.md](developer-guide.md#license-files)). The example modules are installed only
-on request, as the component `Examples`, into the installation's module directory, where the tool
-finds them without a search path. An installation can be moved:
+([developer-guide.md](developer-guide.md#license-files)). The service providers built in the tree
+are installed too, and a build with the Python environment installs the environment with the
+provider `python`
+([The Python environment in an installation](#the-python-environment-in-an-installation)). The
+example modules are installed only on request, as the component `Examples`, into the
+installation's module directory, where the tool finds them without a search path. An installation
+can be moved:
 
 ```bash
 cmake --install build/dev --prefix "${TMPDIR:-/tmp}/praenora-install"
@@ -45,17 +49,21 @@ cmake --install build/dev --prefix "${TMPDIR:-/tmp}/praenora-install" --componen
 A release archive holds such an installation, without the example modules, below one directory of
 its own name, `praenora-runtime-<version>-<os>-<arch>-<compiler>-<config>`
 ([developer-guide.md](developer-guide.md#archiving-an-installation)); the Python package is built
-as a wheel instead ([python.md](python.md#building-a-wheel)). It holds both service
-providers, `roadrunner` and `antimony`, and the license files of the third-party libraries that
-they and the runtime link statically, in `share/praenora/licenses/`. Beside it, a `.sha256` file
-holds its SHA-256. Check it, unpack it anywhere and run the tool where it is (`<name>` stands for
-the archive's name):
+as a wheel instead ([python.md](python.md#building-a-wheel)). It holds the three service
+providers that the CI presets build, `roadrunner`, `antimony` and `python` (those of v0.2.0, made
+before the provider `python`, hold the first two), the Python environment that `python` runs, in
+`lib/praenora/python-environment/` (about a gigabyte unpacked;
+[The Python environment in an installation](#the-python-environment-in-an-installation)), and the
+license files of the third-party libraries that the providers and the runtime link statically and
+of the environment, in `share/praenora/licenses/` (the environment's in `python-environment/`
+there). Beside it, a `.sha256` file holds its SHA-256. Check it, unpack it anywhere and run the
+tool where it is (`<name>` stands for the archive's name):
 
 ```bash
 shasum -a 256 -c <name>.tar.xz.sha256          # sha256sum -c on Linux
 tar -xJf <name>.tar.xz
 ./<name>/bin/praenora version
-./<name>/bin/praenora providers list           # both providers, usable
+./<name>/bin/praenora providers list           # the three providers, usable
 ```
 
 On macOS, a browser marks what it downloads as quarantined, and Gatekeeper may then refuse to run
@@ -69,8 +77,9 @@ xattr -dr com.apple.quarantine <name>
 ```
 
 On Windows the archive is a `.zip` and the tool `<name>\bin\praenora.exe`. In PowerShell, compare
-the archive's SHA-256 with the first word of its `.sha256` file, then unpack it (not yet
-verified):
+the archive's SHA-256 with the first word of its `.sha256` file, then unpack it into a short
+directory, since the Python environment's paths are long
+([Long paths on Windows](#the-python-environment-in-an-installation)) (not yet verified):
 
 ```powershell
 $expected = (-split (Get-Content <name>.zip.sha256))[0]
@@ -88,10 +97,12 @@ Each archive needs:
 | `linux-x86_64` | A glibc and a libstdc++ at least as new as those of Ubuntu 24.04, on which it is built (not yet verified). |
 | `windows-x86_64` | Windows 10 or newer and the Microsoft Visual C++ runtime of Visual Studio 2022 (the Visual C++ Redistributable for Visual Studio 2015–2022, x64), whose DLLs the runtime loads; the `debug` archive needs the debug runtime, which comes with Visual Studio, not with the Redistributable (not yet verified). |
 
-Such an archive was made and run on macOS arm64 from a local build; the archives of Linux and
-Windows are not yet verified. The releases `v<version>` of the repository on GitHub are to hold one
-archive per platform key with its `.sha256` file, made by the workflow of
-[releasing.md](releasing.md); no release has been made yet.
+Such an archive was made and run on macOS arm64 from a local build. The workflow of
+[releasing.md](releasing.md) makes one per platform key and checks that it needs only the system's
+libraries, and its release job runs the Linux archive's tool
+([releasing.md](releasing.md#what-the-runs-verified)). The releases `v<version>` of the repository
+on GitHub hold one archive per platform key with its `.sha256` file; the first, v0.2.0, was
+published on 2026-11-22.
 
 ## Commands
 
@@ -105,8 +116,10 @@ archive per platform key with its `.sha256` file, made by the workflow of
 | `praenora modules check <manifest>` | The contract checks of a module ([module-developer-guide.md](module-developer-guide.md#contract-checks)), with the services its manifest declares served by their providers. `--vectors F` uses other test vectors. |
 | `praenora providers list` | Every service provider manifest on the provider search paths: the services each offers and whether the runtime can use it ([Finding service providers](#finding-service-providers)). |
 | `praenora graph <config>` or `--workflow <name>@<version>` | A workflow definition's schedule and connections: `--format text` (default), `json`, `dot` or `asyncapi`. |
-| `praenora run <config>` | Validates and runs a workflow. Options: `--ticks N`, `--seed S`, `--output-dir D`, `--overwrite`, `--trace`, `--status-file F`, `--isolation in-process\|process`. |
+| `praenora run <config>` | Validates and runs a workflow. Options: `--ticks N`, `--seed S`, `--output-dir D`, `--overwrite`, `--trace`, `--trace-timings` ([Profiling a slow run](#profiling-a-slow-run)), `--status-file F`, `--isolation in-process\|process`; `--listen ADDR` serves the run through the control API while it runs ([Watching and running over HTTP](#watching-and-running-over-http)). |
+| `praenora serve --listen ADDR --config-root D --output-root D` | A long-running server of the control API that opens runs on request ([Watching and running over HTTP](#watching-and-running-over-http)). |
 | `praenora status <file>` | Prints the status file a run keeps. |
+| `praenora status --server ADDR` | The runs of a server of the control API, or with `--run ID` one run's status. |
 | `praenora catalog list` / `catalog show <id>@<version>` | The protocol catalog's entries (`--kind workflows`, `capabilities` or `messages`), or one entry's document. |
 | `praenora schema list` / `schema show <kind>` | The embedded JSON Schemas; `--format-version V` picks a version. |
 | `praenora help [<command>]` | The usage of the tool or of a command, as `--help` does. |
@@ -212,7 +225,8 @@ traces every message and runs only three ticks:
 ```
 
 Overrides such as `--ticks` and `--seed` are recorded in the run record, and change the
-fingerprint; `--output-dir`, `--trace`, `--status-file` and the logging options do not.
+fingerprint; `--output-dir`, `--trace`, `--trace-timings`, `--status-file` and the logging options
+do not.
 
 `--isolation process` runs each step's module in a module host, a process of its own, instead of
 the tool's process ([Process isolation](#process-isolation)). The outputs and the fingerprint are
@@ -221,6 +235,18 @@ the same; the run record says where each step ran:
 ```bash
 ./build/dev/bin/praenora run examples/workflows/estimate-predict/workflow.yaml \
     --module-path build/dev/modules --output-dir "$RUN" --overwrite --isolation process
+```
+
+A build with the Python environment (the local preset `dev-python`) also builds
+`example-predictor-python`, the predictor as a Python module
+([module-developer-guide.md](module-developer-guide.md#modules-in-python)), and the configuration
+`workflow-python.yaml` binds the `predict` step to it. Its outputs are those of `workflow.yaml`,
+byte for byte, but for the start of each message's `id`, which names the run: the module differs,
+and so does the fingerprint. Python steps are best run in module hosts:
+
+```bash
+./build/dev-python/bin/praenora run examples/workflows/estimate-predict/workflow-python.yaml \
+    --module-path build/dev-python/modules --output-dir "$RUN-python" --isolation process
 ```
 
 ## Process isolation
@@ -345,6 +371,108 @@ antimony    0.2.0  macos-arm64  praenora.model-conversion@0.0  .../build/dev-eng
 roadrunner  0.2.0  macos-arm64  praenora.simulation@0.0        .../build/dev-engines/lib/praenora/providers/roadrunner/roadrunner.provider.json  usable
 ```
 
+A build with `-DPRAENORA_WITH_PYTHON_ENVIRONMENT=ON` holds the provider `python` in its build tree
+and in its installation, with the Python environment it runs
+([The Python environment in an installation](#the-python-environment-in-an-installation)), where
+the tool finds it without a provider path. It offers
+`praenora.python@0.0`, objects of the runtime's Python environment called with JSON documents
+([specs/python-service.md](specs/python-service.md)). Its engine names the interpreter and the
+environment (package and lock), so a run's fingerprint names the environment it used. With the
+local preset `dev-python`:
+
+```bash
+./build/dev-python/bin/praenora providers list
+```
+
+```text
+python  0.2.0  macos-arm64  praenora.python@0.0  .../build/dev-python/lib/praenora/providers/python/python.provider.json  usable
+```
+
+The provider loads the environment's Python interpreter into the process when it starts, and a
+process holds one interpreter: in a process that runs another one, such as a Python interpreter
+that imported `praenora.runtime`, its start fails (`LIBRARY_LOAD_FAILED`, with a cause of status
+`UNSUPPORTED` that says so), and such a step runs in a module host instead (`isolation: process`,
+[Process isolation](#process-isolation)). A start fails too, saying which file, when the provider's
+environment file (`python-environment.json`, beside its library), the environment it names or its
+Python core is missing or of another build
+([specs/python-service.md](specs/python-service.md#loading-and-starting-the-core)).
+
+**Python steps.** A step bound to a Python module
+([module-developer-guide.md](module-developer-guide.md#modules-in-python)) runs like any other,
+given a provider of `praenora.python@0`: without one, validation refuses it with
+`SERVICE_UNAVAILABLE` at `/requires/services/0` of the module's manifest. What the module prints,
+and what it logs with `logging`, become log records of its step, and nothing reaches the tool's
+standard output; what a child process of the module prints goes to the tool's standard error. An
+exception fails the step with the module's error `INTERNAL`, whose details hold the traceback
+(`praenora run --json` shows it in `error.details.cause.details.traceback`). Run Python steps in
+module hosts (`isolation: { mode: process }`, [Process isolation](#process-isolation)): a crash then
+fails only its step, a call that never returns is ended at its deadline, and each step imports its
+module's code in a process of its own, so two modules that ship a package of one name can share a
+run. A Python step that simulates with the environment's `roadrunner` package and a step that the
+roadrunner provider serves each bring a libRoadRunner and an LLVM of their own; they run in one
+process too (verified on macOS arm64, where the run loads the provider before the Python step
+imports the package; not yet verified on Linux and Windows), and module hosts keep them apart. In
+the runtime's process, a call that ignores its deadline is abandoned and keeps running until the
+process exits; `praenora run` exits all the same, at the deadline plus the
+cancellation grace, with `MODULE_UNRESPONSIVE`. A module's Python sources changed after it was built
+are refused (`STEP_FAILED`, the module's error `DATA_INVALID`): build the module again.
+
+**The Python environment's variables.** The packages of the environment, and the Python processes
+that its code starts with `subprocess` and the process's environment, without `-I` or `-E`, read
+some variables of the process's environment: each directory variable the environment's manifest
+lists (`environment.paths`, but `PYTHONHOME`), and `PYTHONHASHSEED` (the children of
+`multiprocessing` run isolated and read none of them). The `praenora` tool and the module host set
+them first thing, each only when it is unset, when their tree has the provider `python`; a value
+you set stays. A program that embeds the runtime, through the C++ API or the Python package, sets
+them itself before it starts threads, to the absolute paths below the environment's directory and
+`PYTHONHASHSEED` to `0`; otherwise the provider's start logs a warning for each that is unset or
+differs, and the run goes on
+([specs/python-service.md](specs/python-service.md#the-processs-environment)). A step of such a
+program that runs in a module host gets them all the same: the module host sets them.
+
+### The Python environment in an installation
+
+The installation of a build with `PRAENORA_WITH_PYTHON_ENVIRONMENT=ON` holds, below its prefix
+(with `lib` the library directory, or `lib64` and the like where the build named another):
+
+| Path | Content |
+|---|---|
+| `lib/praenora/python-environment/` | The Python environment the build used, unchanged: its manifest `praenora-runtime-pyenv.json`, the interpreter and its packages in `python/`, its license files in `licenses/` and its CMake package. About a gigabyte. |
+| `lib/praenora/providers/python/` | The provider `python`: its library and manifest, the Python core (the one library that embeds the interpreter), the environment file `python-environment.json`, which names the environment and the core relative to itself (`../../python-environment`), and `python/praenora/sdk/`, the package `praenora.sdk` that Python modules import. |
+| `share/praenora/licenses/python-environment/` | A copy of the environment's license files. |
+
+Nothing there names a directory outside the installation: the core finds the environment's
+interpreter library relative to itself, and the tool and the module host find the provider's
+environment file below the installation's library directory, so the installation can be moved,
+also to a directory whose name holds spaces or characters that are not ASCII. A spawn pool that a
+module opens starts its children with the environment's interpreter, `python/bin/python3.12`, of
+the installation where it now is (on Windows `python/python.exe`, not yet verified). The installed
+tool lists the provider without a provider path:
+
+```bash
+cmake --install build/dev-python --prefix "${TMPDIR:-/tmp}/praenora-python"
+"${TMPDIR:-/tmp}/praenora-python/bin/praenora" providers list
+```
+
+```text
+python  0.2.0  macos-arm64  praenora.python@0.0  .../praenora-python/lib/praenora/providers/python/python.provider.json  usable
+```
+
+An archive of such a build, made by the target `package`
+([developer-guide.md](developer-guide.md#archiving-an-installation)), holds the same. A Python
+module installed elsewhere, with `praenora_add_python_module()`'s `INSTALL_DESTINATION`, keeps its
+sources in `<name>.python/` beside its manifest and library, and the installed tool runs it with
+the installation's provider and environment
+([module-developer-guide.md](module-developer-guide.md#modules-in-python)).
+
+**Long paths on Windows.** The environment's deepest files lie about 140 characters below its
+directory, so an installation in a deep directory holds paths longer than the 260 characters that
+Windows allows by default. `praenora.exe` declares in its application manifest that it handles
+long paths; Windows honors that only where long paths are enabled, with the setting
+`LongPathsEnabled` (`HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`, a DWORD of 1) or the group
+policy "Enable Win32 long paths". Where they are not, install into a short directory, such as
+`C:\praenora` (not yet verified on Windows).
+
 ## What a run writes
 
 Without an output directory (`--output-dir`, or `outputs.directory` in the configuration) a run
@@ -355,9 +483,11 @@ writes nothing to disk. With one, it writes:
 | `run-record.json` | The run record: the `reproducibility` section that the fingerprint hashes (versions, workflow and catalog digests, time base, seed, ticks, timeouts, input digests, the runtime services of providers with each provider's identity, digests and engine, and per step the module, its manifest and library digests, parameters, seed and the services it may use), and the `execution` section (start and finish times, status, ticks completed, the error of a failed run (naming the run's directories by placeholders such as `<output>` and `<home>`), overrides, platform, where each module and provider manifest was found (relative to its search path, never as an absolute path), where each step's module instance ran, whether it shared compiled models, and its sandbox profile (`isolation`), each output file's digest and message count, the final status snapshot). It is written when the run starts and rewritten when it ends. |
 | `outputs/<output>.jsonl` | One envelope per line for each recorded workflow output (`outputs.record`, by default all of them). |
 | `trace/messages.jsonl` | With `--trace` (or `outputs.trace_messages: true`): every envelope into and out of a step, as `{"tick", "step", "direction", "port", "envelope"}`, plus the result's `diagnostics` when it has them, and the runtime services each call into a step's module looked up, as `{"tick", "step", "phase", "service", "major", "provided", "count"}`. |
+| `trace/timings.json` | With `--trace-timings` (or `outputs.trace_timings: true`): the timing profile, where the run's time went, as a timeline ([Profiling a slow run](#profiling-a-slow-run)). The run record's `execution.timings` gives its SHA-256 and number of events. |
 | `status.json` | The status file, when it is configured inside the directory. |
 
-Every file is UTF-8 with `\n` line endings, and the outputs and the trace are byte-deterministic.
+Every file is UTF-8 with `\n` line endings, and the outputs and the trace are byte-deterministic;
+the timing profile is not (it holds instants), and changes none of the others.
 An envelope carries the data of one output and where it came from:
 
 ```bash
@@ -378,9 +508,10 @@ directory is fine. The formats are specified in
 
 ## Status and health
 
-A status file (`--status-file`, or `observability.status_file`) holds a status snapshot that the run
-rewrites atomically at each state change and every `status_interval` (1 s by default), so another
-process can read it at any time:
+A status file (`--status-file`, or `observability.status_file`; `--status-file ""` keeps none, in
+place of the configuration's) holds a status snapshot that the run rewrites atomically at each
+state change and every `status_interval` (1 s by default), so another process can read it at any
+time:
 
 ```bash
 ./build/dev/bin/praenora status "$RUN/status.json"
@@ -413,8 +544,50 @@ The status file and the run record are written for others to read, so their erro
 directories the run knows by placeholders: `<output>`, `<configuration>`, `<modules:caller:0>` and
 the other search paths, and `<home>`. `praenora status` then shows, for example, the last error
 `IO_ERROR: cannot create directory '<output>/outputs': File exists`. The tool's own error output and
-the logs keep the absolute paths. The placeholders and the rules are in
+the logs keep the absolute paths. A program that runs the workflow itself gets the snapshot in
+either form: `Workflow::status_json(PathForm::placeholders)` in C++ and
+`Workflow.status(path_form="placeholders")` in Python give the status file's, `status_json()` and
+`status()` the absolute paths. The placeholders and the rules are in
 [specs/observability.md](specs/observability.md#known-directories-in-the-files-of-a-run).
+
+## Profiling a slow run
+
+Every run keeps a summary of where its time went, in its status (each step's `timings`: the time
+of its load and its lifecycle calls, and of its invocations by part, from preparing the inputs and
+waiting for the library to the module's own time and checking the result; the workflow's
+`timings`: opening, starting, the ticks by part and the teardown) and in its metrics. For the
+detail, ask the run for its timing profile, a timeline of every tick, invocation and call:
+
+```bash
+./build/dev/bin/praenora run examples/workflows/estimate-predict/workflow.yaml \
+    --module-path build/dev/modules --output-dir "$RUN" --overwrite --trace-timings
+```
+
+The run writes `$RUN/trace/timings.json` in the Chrome trace event format. Open it in Perfetto: go
+to [ui.perfetto.dev](https://ui.perfetto.dev), choose *Open trace file* and pick the file (it is
+read in the browser, not uploaded). The process `praenora example.estimate-predict@0.1.0` has a
+track for the run's thread, `praenora:run`, with the spans `open`, `start` (with each step's
+`load`, `create` and `initialize`), one `tick` after the other (each with its `inputs`, an `invoke`
+per step and its `outputs`) and `teardown`, inside `run`; and a track for each step's worker,
+`praenora:<step>`, with a `module` span for each call: the module's own time. Within an `invoke`,
+`prepare`, `library_wait`, `call` and `check` follow one another, so a long `call` with a short
+`module` inside it is time spent handing the call over, a long `check` or its `validation` spans
+are the runtime's checks of the result, and a long `library_wait` is a wait for another run's call
+into the same library. A step in a module host (`--isolation process`) has its track in a process
+of its own, `praenora-module-host <step>`, whose `module` spans the module host measured; its
+`call` spans then also hold the round trip to the module host. Selecting a span shows its args
+(the step, the tick and the outcome).
+Perfetto's SQL (*Query*) answers questions over the whole file, such as the slowest invocations:
+
+```sql
+select extract_arg(arg_set_id, 'args.step') as step,
+       extract_arg(arg_set_id, 'args.tick') as tick, dur / 1e6 as ms
+from slice where name = 'invoke' order by dur desc limit 10
+```
+
+The profile changes no output, trace or fingerprint, and is kept only where the run writes its
+files: without an output directory no profile is written, and a warning says so. What it holds is
+specified in [specs/observability.md](specs/observability.md#timing-profile).
 
 ## Stopping a run
 
@@ -422,6 +595,70 @@ Ctrl+C or SIGTERM asks a run to stop: the module call in progress is asked to ca
 call starts, the modules are finalized and destroyed, the run record is written with status
 `stopped`, and the tool exits with 130. A second signal ends the tool at once. A tool started with
 SIGINT ignored, as a shell starts a background command, keeps ignoring it.
+
+## Watching and running over HTTP
+
+The control API lets another process watch a run and stop it, over a Unix socket or a TCP
+address; `praenora serve` also opens runs on request. Its routes, rules and answers are specified
+in [specs/control-api.md](specs/control-api.md).
+
+`praenora run --listen ADDR` serves the one run of the process, as run `1`, from before it starts
+until it is over; then the tool prints its summary and exits as it would without a listener:
+
+```bash
+rm -f "$RUN/address"
+./build/dev/bin/praenora run examples/workflows/estimate-predict/workflow.yaml \
+    --module-path build/dev/modules --listen "unix:$HOME/.praenora.sock" \
+    --address-file "$RUN/address" &
+while [ ! -s "$RUN/address" ]; do sleep 0.1; done
+curl --unix-socket "$HOME/.praenora.sock" http://localhost/v0/runs/1
+curl --unix-socket "$HOME/.praenora.sock" -X POST -H 'Content-Type: application/json' \
+    http://localhost/v0/runs/1/stop
+```
+
+`praenora serve` runs until SIGINT or SIGTERM (Ctrl+C) and opens a run for each `POST /v0/runs`,
+from a configuration under its configuration root; run `k` writes to `<output-root>/run-<k>/` and
+logs to `<output-root>/run-<k>.log`:
+
+```bash
+rm -f "$RUN/address"
+./build/dev/bin/praenora serve --listen 127.0.0.1:0 --address-file "$RUN/address" \
+    --config-root examples/workflows/estimate-predict --output-root "$RUN/served" \
+    --module-path build/dev/modules --token-file "$HOME/.praenora.token" &
+while [ ! -s "$RUN/address" ]; do sleep 0.1; done
+./build/dev/bin/praenora status --server "$(cat "$RUN/address")" \
+    --token-file "$HOME/.praenora.token"
+```
+
+- **Addresses.** `unix:<path>` (POSIX), `<IPv4>:<port>` or `[<IPv6>]:<port>`; port 0 lets the
+  system choose. Host names, `localhost` included, are refused, and so is an IPv4-mapped IPv6
+  address such as `[::ffff:127.0.0.1]:8080` (give `127.0.0.1:8080`). The tool prints
+  `praenora: listening on <address>` with the real port, and `--address-file F` writes the address
+  to `F` before the first request is answered, so a script can wait for that file (remove it
+  first: the tool leaves it in place when it ends).
+- **Who may do what.** A Unix socket is created with mode 0600: whoever may connect may also
+  stop and open runs. Over TCP without tokens, only loopback addresses are allowed and only the
+  queries are answered; `--token-file F` (both scopes) and `--read-token-file F` (queries only)
+  name files that hold a token of at least 32 characters on their first line, readable by their
+  owner only (`chmod 600`), which clients send as `Authorization: Bearer <token>`. A TCP request's
+  `Host` header must name the listener's address, `localhost` on a loopback listener, or a name
+  given with `--allow-host`.
+- **Socket files.** A path that exists is refused, unless it is a socket that nobody listens on,
+  as a crashed server leaves it, which is replaced; the tool removes its socket when it stops
+  listening.
+- **Shutting down.** On SIGINT or SIGTERM, `serve` stops listening, asks every run to stop, waits
+  for each one to end (a run in a call that does not return ends at its own deadline, or when its
+  module host is killed) and exits with 0. A second signal ends it at once with 130, leaving its
+  socket file behind, which the next server replaces.
+- **Isolation.** In serve mode a crash in an in-process module ends every run of the server:
+  `--isolation process` (POSIX) is recommended.
+- **Errors.** A wrong address, token file or `--allow-host` is a usage error (exit 2); a listener
+  the system refuses (an address in use, a path that is not a socket) is `IO_ERROR` (exit 74).
+  `praenora status --server` reports the server's errors with their own codes and exit codes, and
+  a connection that fails as `IO_ERROR` (exit 74).
+
+No listener and no request changes a run: its outputs, run record and fingerprint are those of the
+same configuration and seed run without one.
 
 ## Logging
 
@@ -432,13 +669,35 @@ configuration's `observability` section; which source wins is specified in
 object per record, with OpenTelemetry field names:
 
 ```text
-{"timestamp":"2026-11-11T18:34:17.178992000Z","severity_text":"INFO","severity_number":9,"body":"run started","attributes":{"logger":"praenora.engine","run.fingerprint":"a4d251a5be737c49fe7cc73b30aa65367f3bc8e55cb2818ebb12bbafed93f46d","event":"run.started","workflow":"example.estimate-predict@0.1.0"}}
+{"timestamp":"2026-11-11T18:34:17.178992000Z","severity_text":"INFO","severity_number":9,"body":"run started","attributes":{"logger":"praenora.engine","praenora.run.fingerprint":"a4d251a5be737c49fe7cc73b30aa65367f3bc8e55cb2818ebb12bbafed93f46d","praenora.event":"run.started","praenora.workflow":"example.estimate-predict@0.1.0"}}
 ```
 
 A step whose configuration sets its own `log_level` keeps that level whatever the run's level: the
 example's `predict` step logs at `debug` even with `--log-level warn`. Logging never changes the
 fingerprint. The loggers, events and formats are in
-[specs/observability.md](specs/observability.md#logs).
+[specs/observability.md](specs/observability.md#logs). Every attribute key of a record carries the
+prefix `praenora.`, except `logger`.
+
+**Exporting to an OpenTelemetry collector.** With an endpoint in the environment, the tool also
+sends its log records and metrics to a collector over OTLP/HTTP with JSON, whatever it logs to
+standard error or a file:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_SERVICE_NAME=forecast \
+    ./build/dev/bin/praenora run examples/workflows/estimate-predict/workflow.yaml \
+    --module-path build/dev/modules
+```
+
+Metrics go to `<endpoint>/v1/metrics` every minute (`OTEL_METRIC_EXPORT_INTERVAL`, in
+milliseconds) and when the run ends, log records to `<endpoint>/v1/logs` within a second; each
+carries the run's number and fingerprint (`praenora.run.number`, `praenora.run.fingerprint`). Only
+`http://` endpoints and the protocol `http/json` are supported: a value the export cannot use is
+ignored with a warning (`telemetry.setting_ignored`), and the run goes on. A collector that is
+down or refuses the export does not change the run, its health or its exit code: the failure is
+logged as a warning (`telemetry.export_failed`) at most once a minute, and the tool waits for the
+export at its end at most about the export timeout (10 s by default, `OTEL_EXPORTER_OTLP_TIMEOUT`).
+`OTEL_SDK_DISABLED=true` turns it off. Every variable, and what is exported, is in
+[specs/observability.md](specs/observability.md#otlp-export).
 
 ## Troubleshooting
 
@@ -482,6 +741,8 @@ step, module and `details` (for example the service, the search paths and the pr
 | `MODULE_HOST_UNAVAILABLE`, exit 4 | No module host could be started for a step in process mode: `details.reason` says why (`missing`: no `libexec/praenora/praenora-module-host` beside the runtime library, as in an installation from the Python wheel; `spawn`, `handshake`, `build`; `sandbox`: the restricted profile cannot be applied, as when the runtime itself runs in a sandbox). Run the step in process mode from a build tree or a full installation, or set it to `in-process`; run a restricted step outside any other sandbox, or set its `sandbox` to `none`. |
 | `UNSUPPORTED`, exit 3 | A step in process mode on Windows: set its `isolation.mode` to `in-process`. A step with `sandbox: restricted` anywhere but on macOS (located at its `isolation.sandbox`): set it to `none`. |
 | `RUN_STOPPED`, exit 130 | The run was stopped on request. |
+| `cannot listen on <address>`, `IO_ERROR`, exit 74 | `run --listen` or `serve` could not open its listener: the message gives the system's error (`bind()`: an address in use, or listeners refused, as some sandboxes refuse them all), or says that a Unix socket's path is a file that is not a socket, or a socket that another process listens on. |
+| `UNAUTHENTICATED`, `PERMISSION_DENIED`, exit 2 | `praenora status --server` (or another client) sent no valid token (`--token-file`), a read token where control is needed, or, over TCP, a `Host` header that names neither the listener's address nor a name of `--allow-host` ([Watching and running over HTTP](#watching-and-running-over-http)). |
 
 The [error taxonomy's triage table](specs/error-taxonomy.md#triage) says where to look for every
 code. For problems with a module itself, `praenora modules check <manifest>` runs its contract

@@ -46,8 +46,8 @@ struct ChildSettings {
     // only the manifest's own library.sha256, if it pins one, is checked.
     std::optional<std::string> library_sha256;
     // Receives the module host's events: module_host.started and module_host.exited (debug),
-    // module_host.terminated (warn) and module_host.crashed (error), with the attributes module
-    // and pid. None: they are dropped.
+    // module_host.terminated (warn) and module_host.crashed (error), with the attributes
+    // praenora.module and praenora.pid. None: they are dropped.
     std::shared_ptr<spdlog::logger> logger;
     // How long the module host may take to answer the handshake.
     std::chrono::nanoseconds start_timeout{std::chrono::seconds(30)};
@@ -80,6 +80,11 @@ struct ChildSettings {
     // requests (it may be up to 128 MiB): a module host that does not, because it stopped reading
     // its channel, breaks the channel's protocol, and is killed.
     std::chrono::nanoseconds store_reply_wait{std::chrono::seconds(30)};
+    // Whether the module host keeps the timed events of each call's service calls and lookups and
+    // sends them with the call's timing report (docs/specs/process-isolation.md#timing-reports):
+    // the engine sets it when the run writes a timing profile. The report's totals are sent either
+    // way.
+    bool timing_events = false;
 };
 
 // How a module host crashed, from the details of a MODULE_CRASHED: "was ended by signal 11
