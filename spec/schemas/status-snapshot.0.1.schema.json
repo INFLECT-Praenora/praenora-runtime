@@ -38,7 +38,12 @@
         "state",
         "health",
         "uptime_ns",
-        "ticks_completed"
+        "ticks_completed",
+        "total_tick_duration_ns",
+        "min_tick_duration_ns",
+        "max_tick_duration_ns",
+        "mean_tick_duration_ns",
+        "timings"
       ],
       "additionalProperties": false,
       "properties": {
@@ -107,6 +112,22 @@
         "last_tick_duration_ns": {
           "$ref": "#/definitions/duration_ns"
         },
+        "total_tick_duration_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "min_tick_duration_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "max_tick_duration_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "mean_tick_duration_ns": {
+          "type": "number",
+          "minimum": 0
+        },
+        "timings": {
+          "$ref": "#/definitions/workflow_timings"
+        },
         "last_error": {
           "anyOf": [
             {
@@ -132,7 +153,8 @@
           "succeeded",
           "failed",
           "timed_out",
-          "cancelled"
+          "cancelled",
+          "timings"
         ],
         "additionalProperties": false,
         "properties": {
@@ -209,6 +231,9 @@
               }
             ]
           },
+          "timings": {
+            "$ref": "#/definitions/step_timings"
+          },
           "last_error": {
             "anyOf": [
               {
@@ -228,6 +253,47 @@
   },
   "additionalProperties": false,
   "definitions": {
+    "call_timings": {
+      "type": "object",
+      "required": [
+        "outcome",
+        "duration_ns",
+        "library_wait_ns",
+        "transport_ns",
+        "module_ns",
+        "services_ns"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "outcome": {
+          "enum": [
+            "succeeded",
+            "failed",
+            "timed_out",
+            "cancelled",
+            "unresponsive",
+            "refused",
+            "crashed"
+          ]
+        },
+        "duration_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "library_wait_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "transport_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "module_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "services_ns": {
+          "$ref": "#/definitions/duration_ns"
+        }
+      },
+      "description": "Where the time of one lifecycle call went: duration_ns is the whole time the caller spent on it, the wait for the library's gate included; the other durations are its parts."
+    },
     "catalog_id": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$"
@@ -310,6 +376,43 @@
         }
       }
     },
+    "invocation_timings": {
+      "type": "object",
+      "required": [
+        "prepare_ns",
+        "library_wait_ns",
+        "transport_ns",
+        "module_ns",
+        "services_ns",
+        "check_ns",
+        "validation_ns"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "prepare_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "library_wait_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "transport_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "module_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "services_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "check_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "validation_ns": {
+          "$ref": "#/definitions/duration_ns"
+        }
+      },
+      "description": "Where the time of a step's invocations went, added up over the run."
+    },
     "module_name": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$"
@@ -318,9 +421,45 @@
       "type": "string",
       "pattern": "^(?!(inputs|outputs)$)[a-z][a-z0-9_]*$"
     },
+    "optional_duration_ns": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/duration_ns"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "A duration in nanoseconds on the steady clock, or null until it is measured."
+    },
     "semver": {
       "type": "string",
       "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$"
+    },
+    "service_timings": {
+      "type": "object",
+      "required": [
+        "calls",
+        "total_ns",
+        "lookups",
+        "lookup_ns"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "calls": {
+          "$ref": "#/definitions/count"
+        },
+        "total_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "lookups": {
+          "$ref": "#/definitions/count"
+        },
+        "lookup_ns": {
+          "$ref": "#/definitions/duration_ns"
+        }
+      },
+      "description": "What a step used of one service: the calls through the service's functions and the lookups of the service, with their time."
     },
     "source_location": {
       "type": "object",
@@ -351,10 +490,130 @@
       },
       "description": "A file (UTF-8 path), a 1-based line and column (columns count bytes; a column only with a line) and a JSON pointer into the document."
     },
+    "step_timings": {
+      "type": "object",
+      "required": [
+        "load_ns",
+        "calls",
+        "invocations",
+        "services"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "load_ns": {
+          "$ref": "#/definitions/optional_duration_ns"
+        },
+        "calls": {
+          "type": "object",
+          "required": [
+            "create",
+            "initialize",
+            "finalize",
+            "destroy"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "create": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/call_timings"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "initialize": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/call_timings"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "finalize": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/call_timings"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "destroy": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/call_timings"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "description": "The step's lifecycle calls; null for a call not made."
+        },
+        "invocations": {
+          "$ref": "#/definitions/invocation_timings"
+        },
+        "services": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/service_timings"
+          },
+          "description": "By service key (<name>@<major>), sorted."
+        }
+      },
+      "description": "Where the time of a step went, in nanoseconds on the steady clock."
+    },
     "timestamp": {
       "type": "string",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{9}Z$",
       "description": "RFC 3339 UTC time with exactly 9 fractional digits."
+    },
+    "workflow_timings": {
+      "type": "object",
+      "required": [
+        "open_ns",
+        "start_ns",
+        "providers_ns",
+        "teardown_ns",
+        "tick_inputs_ns",
+        "tick_steps_ns",
+        "tick_outputs_ns",
+        "tick_other_ns"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "open_ns": {
+          "$ref": "#/definitions/optional_duration_ns"
+        },
+        "start_ns": {
+          "$ref": "#/definitions/optional_duration_ns"
+        },
+        "providers_ns": {
+          "$ref": "#/definitions/optional_duration_ns"
+        },
+        "teardown_ns": {
+          "$ref": "#/definitions/optional_duration_ns"
+        },
+        "tick_inputs_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "tick_steps_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "tick_outputs_ns": {
+          "$ref": "#/definitions/duration_ns"
+        },
+        "tick_other_ns": {
+          "$ref": "#/definitions/duration_ns"
+        }
+      },
+      "description": "Where the time of the run went, in nanoseconds on the steady clock: the parts of the run (null until measured) and, as totals over the ticks, what the ticks spent on the workflow's inputs, the steps, the workflow's outputs and the rest."
     }
   }
 }

@@ -6,6 +6,7 @@
 
 #include "config/workflow_config.hpp"
 #include "io/output_recorder.hpp"
+#include "io/timing_writer.hpp"
 #include "observability/path_anchors.hpp"
 
 #include <praenora/runtime/status.hpp>
@@ -30,7 +31,8 @@ namespace praenora::detail {
 void check_output_dir(const std::filesystem::path& dir, bool overwrite);
 
 // The paths in output directory `dir` that Praenora manages and that an overwrite removes
-// (prepare_output_dir()): outputs/, trace/, status.json and run-record.json, in that order.
+// (prepare_output_dir()): outputs/, trace/ (trace/messages.jsonl and trace/timings.json),
+// status.json and run-record.json, in that order.
 std::vector<std::filesystem::path> managed_output_paths(const std::filesystem::path& dir);
 
 // Makes `dir` ready to receive a run's files: check_output_dir() first, then it creates `dir` (and
@@ -52,8 +54,8 @@ void prepare_output_dir(const std::filesystem::path& dir, bool overwrite);
 //                  "manifests": {"steps", "services"} (where each manifest was found),
 //                  "isolation": {<step>: {"mode", "share_compiled_models"}} (how each step's
 //                  instance was isolated), and
-//                  at the end "final_status" (the final status snapshot), "outputs" and
-//                  "trace"}}.
+//                  at the end "final_status" (the final status snapshot), "outputs", "trace"
+//                  and "timings" (null without a timing profile)}}.
 // Wall-clock instants are RFC 3339 UTC with nine fractional digits. Nothing names the machine or
 // its user. In the error records (execution.error and the last errors of final_status), every
 // directory of the writer's anchors is named by its placeholder (PathAnchors), in the record kept
@@ -81,13 +83,15 @@ public:
 
     // The record of a run that has ended: its status (summary.final_state: completed, stopped or
     // failed; anything else is INVALID_ARGUMENT), ticks completed and error from `summary`, the
-    // end time, the recorded output files and, when given, the message trace, and the final
+    // end time, the recorded output files and, when given, the message trace, the timing profile
+    // (`timings`: execution.timings {file, sha256, events}; null without one), and the final
     // status snapshot `final_status_json` (INVALID_ARGUMENT unless a JSON object). Throws
     // praenora::Error(IO_ERROR) when the file cannot be written (current() is updated anyway).
     void write_final(const RunSummary& summary, std::int64_t finished_unix_ns,
                      const std::vector<OutputRecorder::FileInfo>& outputs,
                      const std::string& final_status_json,
-                     const std::optional<OutputRecorder::FileInfo>& trace = std::nullopt);
+                     const std::optional<OutputRecorder::FileInfo>& trace = std::nullopt,
+                     const std::optional<TimingFileSummary>& timings = std::nullopt);
 
     // The record as last written (or as it would have been, if the write failed).
     const nlohmann::json& current() const;

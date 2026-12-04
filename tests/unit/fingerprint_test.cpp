@@ -102,7 +102,8 @@ TEST(Fingerprint, IgnoresObservabilityAndOutputs) {
     const auto dressed = validated(
         chain_config("run: { seed: 7 }\n", "{}",
                      "    log_level: trace\n"
-                     "outputs: { directory: out, record: [result], trace_messages: true }\n"
+                     "outputs: { directory: out, record: [result], trace_messages: true,\n"
+                     "           trace_timings: true }\n"
                      "observability:\n"
                      "  log_level: debug\n"
                      "  log_format: json\n"
@@ -115,6 +116,7 @@ TEST(Fingerprint, IgnoresObservabilityAndOutputs) {
     options.output_dir = "elsewhere";
     options.status_file = "status.json";
     options.trace_messages = true;
+    options.trace_timings = true;
     EXPECT_EQ(validated(chain_config(), options).fingerprint, plain.fingerprint);
 }
 

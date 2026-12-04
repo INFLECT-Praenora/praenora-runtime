@@ -265,6 +265,15 @@ observability: { status_file: status.json }
     ASSERT_TRUE(config.status_file.has_value());
     EXPECT_EQ(*config.status_file, (cwd / "st.json").lexically_normal());
 
+    // An empty status file means none, in place of the configuration's.
+    WorkflowOptions no_status_file;
+    no_status_file.ticks = 1;
+    no_status_file.status_file = "";
+    ValidationReport without;
+    const WorkflowConfig unwritten = load_text(scratch.path(), yaml, without, no_status_file);
+    ASSERT_TRUE(without.ok()) << without.to_text();
+    EXPECT_FALSE(unwritten.status_file.has_value());
+
     // A seed beyond 2^53 - 1 is refused.
     WorkflowOptions too_large;
     too_large.seed = 9007199254740992ULL;
@@ -273,6 +282,44 @@ observability: { status_file: status.json }
     (void)load_text(scratch.path(), yaml, refused, too_large);
     ASSERT_FALSE(refused.ok());
     EXPECT_EQ(refused.diagnostics.at(0).code, ErrorCode::INVALID_ARGUMENT) << refused.to_text();
+}
+
+TEST(Config, TraceTimingsDefaultsToFalse) {
+    ScratchDir scratch;
+    {
+        ValidationReport report;
+        const WorkflowConfig config = load_text(scratch.path(), kMinimal, report);
+        ASSERT_TRUE(report.ok()) << report.to_text();
+        EXPECT_FALSE(config.trace_timings);
+    }
+    const std::string traced = std::string(kMinimal) + "outputs: { trace_timings: true }\n";
+    {
+        ValidationReport report;
+        const WorkflowConfig config = load_text(scratch.path(), traced, report);
+        ASSERT_TRUE(report.ok()) << report.to_text();
+        EXPECT_TRUE(config.trace_timings);
+        EXPECT_FALSE(config.trace_messages); // the two traces are set apart
+    }
+    // The caller's setting wins, either way.
+    for (const bool wanted : {false, true}) {
+        SCOPED_TRACE(wanted);
+        WorkflowOptions overrides;
+        overrides.trace_timings = wanted;
+        ValidationReport report;
+        const WorkflowConfig config =
+            load_text(scratch.path(), wanted ? std::string(kMinimal) : traced, report, overrides);
+        ASSERT_TRUE(report.ok()) << report.to_text();
+        EXPECT_EQ(config.trace_timings, wanted);
+    }
+    // Only a boolean.
+    write_text_file(scratch.path() / "workflow.yaml",
+                    std::string(kMinimal) + "outputs: { trace_timings: yes please }\n");
+    ValidationReport report;
+    (void)read_workflow_config(scratch.path() / "workflow.yaml", report);
+    ASSERT_FALSE(report.ok());
+    EXPECT_EQ(report.diagnostics.at(0).code, ErrorCode::SCHEMA_VIOLATION) << report.to_text();
+    EXPECT_EQ(report.diagnostics.at(0).location.pointer, "/outputs/trace_timings")
+        << report.to_text();
 }
 
 namespace {

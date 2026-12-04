@@ -175,6 +175,57 @@ TEST(Schemas, InvalidFixturesFailAtExpectedPointer) {
     }
 }
 
+// A status snapshot holds every timing key: a step without `timings`, a workflow without
+// `timings`, and a duration below 0 are refused, each at the place that breaks the rule.
+TEST(Schemas, StatusSnapshotRequiresTimings) {
+    const auto& schema =
+        SchemaRegistry::builtin().for_kind("status-snapshot", parse_semver("0.1.0"));
+    const fs::path valid_path =
+        praenora::test::fixture_path("documents/valid/status-snapshot/running.json");
+    const json valid = load_document_file(valid_path).json;
+    ASSERT_TRUE(schema.validate(valid).empty()) << describe(schema.validate(valid));
+    const auto refused_at = [&](const json& document, const std::string& pointer) {
+        const auto issues = schema.validate(document);
+        const bool found = std::any_of(issues.begin(), issues.end(), [&](const SchemaIssue& issue) {
+            return issue.pointer == pointer;
+        });
+        EXPECT_TRUE(found) << "expected a problem at '" << pointer << "'; got:" << describe(issues);
+    };
+
+    json no_step_timings = valid;
+    no_step_timings.at("steps").at(0).erase("timings");
+    refused_at(no_step_timings, "/steps/0");
+
+    json no_workflow_timings = valid;
+    no_workflow_timings.at("workflow").erase("timings");
+    refused_at(no_workflow_timings, "/workflow");
+
+    json no_tick_total = valid;
+    no_tick_total.at("workflow").erase("total_tick_duration_ns");
+    refused_at(no_tick_total, "/workflow");
+
+    json no_part = valid;
+    no_part.at("steps").at(0).at("timings").at("invocations").erase("validation_ns");
+    refused_at(no_part, "/steps/0/timings/invocations");
+
+    json negative = valid;
+    negative.at("steps").at(0).at("timings").at("invocations").at("module_ns") = -1;
+    refused_at(negative, "/steps/0/timings/invocations/module_ns");
+
+    json negative_run_part = valid;
+    negative_run_part.at("workflow").at("timings").at("start_ns") = -1;
+    refused_at(negative_run_part, "/workflow/timings/start_ns");
+
+    json unknown_outcome = valid;
+    unknown_outcome.at("steps").at(0).at("timings").at("calls").at("create").at("outcome") = "done";
+    refused_at(unknown_outcome, "/steps/0/timings/calls/create/outcome");
+
+    json bad_service = valid;
+    bad_service.at("steps").at(0).at("timings").at("services")["praenora.simulation@0"].erase(
+        "lookup_ns");
+    refused_at(bad_service, "/steps/0/timings/services/praenora.simulation@0");
+}
+
 // The manifests praenora_add_module() generates for the fixture modules are valid manifests, of
 // the format the SDK writes unless their template names another.
 TEST(Schemas, GeneratedFixtureManifestsAreValid) {

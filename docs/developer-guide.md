@@ -21,6 +21,7 @@ with `find_package` in CONFIG mode:
 | json-schema-validator (pboettch) | 2.3 | the runtime |
 | yaml-cpp | 0.8 (0.7 through a target shim) | the runtime |
 | spdlog (with fmt) | 1.10 | the runtime |
+| cpp-httplib, header-only | 0.67 (0.67.x only) | the runtime's OTLP export, the control API, and the tests that open local listeners ([platforms.md](platforms.md#cpp-httplib)) |
 | GoogleTest | 1.11 | the tests |
 | SWIG | 4.0 | the Python bindings |
 | Python, with its headers | 3.10 | the Python bindings |
@@ -30,7 +31,9 @@ with `find_package` in CONFIG mode:
 The third-party libraries link privately into the runtime, so neither the installed headers nor the
 installed CMake package mention them. The commands that install them on each platform are in
 [platforms.md](platforms.md); json-schema-validator, which Homebrew, apt and dnf do not package, is
-built from source as [platforms.md](platforms.md#json-schema-validator) shows.
+built from source as [platforms.md](platforms.md#json-schema-validator) shows, and cpp-httplib is
+installed header-only into a local prefix as [platforms.md](platforms.md#cpp-httplib) shows (a
+package whose header is compiled into a library is refused).
 
 **Offline by default.** A default configuration uses installed packages only and never touches the
 network. With `PRAENORA_FETCH_DEPENDENCIES=ON`, CMake's FetchContent still tries `find_package`
@@ -43,7 +46,10 @@ cmake --preset dev -DPRAENORA_FETCH_DEPENDENCIES=ON
 ```
 
 With every package installed, as where this was run, that configuration finds them all and downloads
-nothing; an actual download is not yet verified. `PRAENORA_FETCH_JSON_SCHEMA_VALIDATOR=ON` is the
+nothing. An actual download is verified by CI for yaml-cpp, spdlog and GoogleTest, which the CI
+presets download ([CI presets](#ci-presets)), and not yet for nlohmann/json, json-schema-validator
+and cpp-httplib (whose fetched sources were checked from a local copy of the pinned commit,
+[platforms.md](platforms.md#cpp-httplib)). `PRAENORA_FETCH_JSON_SCHEMA_VALIDATOR=ON` is the
 one option that builds a dependency even when it is installed: json-schema-validator, from its
 pinned sources, downloaded unless a local copy is named, so that sanitizer builds instrument it
 ([Sanitizer builds](#sanitizer-builds)). Configuring prints one line per dependency, saying where it
@@ -52,6 +58,7 @@ came from:
 ```text
 -- Praenora: dependency nlohmann_json 3.12.0 (found at /opt/homebrew/share/cmake/nlohmann_json)
 -- Praenora: dependency yaml-cpp 0.9.0 (found at /opt/homebrew/lib/cmake/yaml-cpp)
+-- Praenora: dependency cpp-httplib 0.67.0 (found at <prefix>/lib/cmake/httplib; header-only)
 ```
 
 ## Local presets
@@ -74,7 +81,8 @@ Then edit its hidden `dev-local` preset:
 
 | Cache variable | Set it to |
 |---|---|
-| `CMAKE_PREFIX_PATH` | Your dependency prefixes, separated by `;` (for example Homebrew's prefix and the prefix of json-schema-validator). |
+| `CMAKE_PREFIX_PATH` | Your dependency prefixes, separated by `;` (for example Homebrew's prefix and the prefixes of json-schema-validator and cpp-httplib). |
+| `httplib_DIR` | Only instead of cpp-httplib's prefix in `CMAKE_PREFIX_PATH`: its `<prefix>/lib/cmake/httplib`, so that the prefix's other packages are not found there. |
 | `Python3_EXECUTABLE` | The interpreter to build the Python bindings for. |
 | `PRAENORA_BUILD_PYTHON` | `ON` to build the bindings (needs SWIG and Python), `OFF` otherwise. |
 | `PRAENORA_FETCH_DEPENDENCIES` | `OFF`, or `ON` to download missing dependencies. |
@@ -134,7 +142,8 @@ version (otherwise it unpacks it again). What a stopped run leaves (a partial do
 directory `.u-<id>/`) is removed by the next run. `-DBASE_URL=<url>` downloads `<url>/<archive>`
 instead of the archive in the release, for a mirror, and `-DPIN_FILE=<file>` reads another pin
 file. The test `ci.fetch_runtime_deps` ([testing.md](testing.md#labels)) runs the script on local
-archives; a download from the release is not yet verified.
+archives; a download from the release is verified by CI, whose jobs download their bundles with it
+([releasing.md](releasing.md#what-the-runs-verified)).
 
 **The bundle's compiler.** A bundle is built with one compiler, which its name gives (such as
 `appleclang21`; the manifest's `compiler` member gives its full version). Build the runtime with
@@ -181,7 +190,8 @@ directories and `<bundle>/llvm`, with `LLVM_INSTALL_PREFIX`
 ([The roadrunner provider](#the-roadrunner-provider)), and `dev-antimony-local`
 `<bundle>/roadrunner`, `<bundle>/roadrunner/lib/cmake` and `<bundle>/antimony`
 ([The antimony provider](#the-antimony-provider)). On Windows the list also holds
-`<bundle>/roadrunner/cmake` (not yet verified); the manifest's `consumer.cmake_prefix_path` lists
+`<bundle>/roadrunner/cmake` (not yet verified in a `dev-local` preset; the Windows CI presets'
+list holds it too); the manifest's `consumer.cmake_prefix_path` lists
 each platform's directories in their order. On macOS these are the directories of the presets
 with which this guide was checked, against a bundle built locally from praenora-runtime-deps.
 
@@ -193,33 +203,38 @@ bundles, for continuous-integration jobs: `ci-linux-x64-release`,
 and a test preset of the same name. The jobs of the workflow `.github/workflows/build.yml` run
 them, one per key, and archive the installation ([releasing.md](releasing.md#the-workflow)). Each
 inherits the project preset of its key (`linux-x64-release`, and so on) and the hidden preset `ci`
-(`ci-windows` on Windows), and builds into `build/ci-<key>`. They take the bundle's directory from
-the environment variable `PRAENORA_RUNTIME_DEPS`, which the fetch script prints
-([Using a dependency bundle](#using-a-dependency-bundle)), and set these cache variables:
+(`ci-windows` on Windows, which inherits `ci`), and builds into `build/ci-<key>`. They take the
+dependency bundle's directory from the environment variable `PRAENORA_RUNTIME_DEPS`, which the
+fetch script prints ([Using a dependency bundle](#using-a-dependency-bundle)), and the Python
+environment bundle's from `PRAENORA_RUNTIME_PYENV` (below), and set these cache variables:
 
 | Cache variable | Value |
 |---|---|
 | `PRAENORA_RUNTIME_DEPS` | `$env{PRAENORA_RUNTIME_DEPS}`, which the configuration checks (below). |
+| `PRAENORA_RUNTIME_PYENV` | `$env{PRAENORA_RUNTIME_PYENV}`, which the configuration checks too. |
+| `PraenoraRuntimePyenv_DIR` | `$env{PRAENORA_RUNTIME_PYENV}/lib/cmake/PraenoraRuntimePyenv`, the Python environment's CMake package. |
 | `CMAKE_PREFIX_PATH` | The bundle's `json-schema-validator`, `roadrunner`, `roadrunner/lib/cmake`, `roadrunner/lib/cmake/Poco`, `llvm` and `antimony`, in the order of the manifest's `consumer.cmake_prefix_path`; on Windows also `roadrunner/cmake`, after `roadrunner/lib/cmake/Poco`. |
 | `LLVM_INSTALL_PREFIX` | The bundle's `llvm`. |
 | `PRAENORA_THIRD_PARTY_LICENSE_DIRS` | The bundle's `licenses` ([License files](#license-files)). |
-| `PRAENORA_WITH_ROADRUNNER`, `PRAENORA_WITH_ANTIMONY`, `PRAENORA_BUILD_PYTHON`, `PRAENORA_WARNINGS_AS_ERRORS`, `PRAENORA_FETCH_DEPENDENCIES` | `ON` |
-| `CMAKE_DISABLE_FIND_PACKAGE_yaml-cpp`, `CMAKE_DISABLE_FIND_PACKAGE_spdlog`, `CMAKE_DISABLE_FIND_PACKAGE_googletest` | `ON` |
-| `CMAKE_OSX_DEPLOYMENT_TARGET` | `ci-macos-arm64-release` only: `14.0`, the macOS bundle's. |
+| `PRAENORA_WITH_ROADRUNNER`, `PRAENORA_WITH_ANTIMONY`, `PRAENORA_WITH_PYTHON_ENVIRONMENT`, `PRAENORA_BUILD_PYTHON`, `PRAENORA_WARNINGS_AS_ERRORS`, `PRAENORA_FETCH_DEPENDENCIES` | `ON` |
+| `CMAKE_DISABLE_FIND_PACKAGE_yaml-cpp`, `CMAKE_DISABLE_FIND_PACKAGE_spdlog`, `CMAKE_DISABLE_FIND_PACKAGE_googletest`, `CMAKE_DISABLE_FIND_PACKAGE_httplib` | `ON` |
+| `CMAKE_OSX_DEPLOYMENT_TARGET` | `ci-macos-arm64-release` only: `14.0`, the macOS bundles'. |
 | `CMAKE_TRY_COMPILE_CONFIGURATION` | `ci-windows-x64-*` only: `Release` or `Debug`, the configuration of the bundle. The antimony provider's probe links the bundle's libraries when the build is configured, and the Visual Studio generator builds such a program in Debug unless this says otherwise, with another MSVC runtime library than a Release bundle's. |
 
-A tree of these presets builds both providers, the Python bindings and the tests, with warnings as
-errors. nlohmann/json and json-schema-validator come from the bundle, which is first on
-`CMAKE_PREFIX_PATH`. yaml-cpp, spdlog and GoogleTest are built from the commits that
-[`cmake/PraenoraDependencies.cmake`](../cmake/PraenoraDependencies.cmake) pins, whatever is
-installed, so that what a job builds does not depend on what its runner has installed: FetchContent
-first looks for an installed package with `find_package()` under the dependency's content name
-(`googletest` for GoogleTest; `CMAKE_DISABLE_FIND_PACKAGE_GTest` would have no effect), and the
-three `CMAKE_DISABLE_FIND_PACKAGE_<name>` variables turn those calls off. Their status lines should
-then read `fetched into` the tree's `_deps/<name>-src`; not yet verified, as no download was made
-where this was checked. The presets do not set `Python3_EXECUTABLE`: pass
-`-DPython3_EXECUTABLE=<python>` on the configure line, or FindPython takes the first suitable
-interpreter it finds.
+A tree of these presets builds both providers, the provider `python` with the Python modules of the
+tests and the example, the Python bindings and the tests, with warnings as errors. nlohmann/json
+and json-schema-validator come from the dependency bundle, which is first on `CMAKE_PREFIX_PATH`;
+the Python environment, from its bundle's CMake package, which `PraenoraRuntimePyenv_DIR` names
+(the Python bindings are still built for `Python3_EXECUTABLE`, not for the environment's
+interpreter). yaml-cpp, spdlog, GoogleTest and cpp-httplib (header-only) are built from the
+commits that [`cmake/PraenoraDependencies.cmake`](../cmake/PraenoraDependencies.cmake) pins,
+whatever is installed, so that what a job builds does not depend on what its runner has installed:
+FetchContent first looks for an installed package with `find_package()` under the dependency's
+content name (`googletest` for GoogleTest; `CMAKE_DISABLE_FIND_PACKAGE_GTest` would have no
+effect), and the four `CMAKE_DISABLE_FIND_PACKAGE_<name>` variables turn those calls off. Their
+status lines then read `fetched into` the tree's `_deps/<name>-src`, as the CI jobs' logs show. The
+presets do not set `Python3_EXECUTABLE`: pass `-DPython3_EXECUTABLE=<python>` on the configure
+line, or FindPython takes the first suitable interpreter it finds.
 
 **The bundle check.** When the cache variable `PRAENORA_RUNTIME_DEPS` is defined, as these presets
 define it, the configuration stops before any dependency is looked up unless it is the absolute path
@@ -235,38 +250,112 @@ A tree configured with other presets does not define the variable and is not che
 environment holds. `cmake --preset` reads the environment variable each time it runs, and passes
 every value of the preset again.
 
-**Running one locally.** With a bundle for your platform and compiler
-([The bundle's compiler](#using-a-dependency-bundle)), on macOS:
+The Python environment bundle is checked in the same place, before any dependency is looked up,
+so that a job without it stops before anything is downloaded: with
+`PRAENORA_WITH_PYTHON_ENVIRONMENT`, when the cache variable `PRAENORA_RUNTIME_PYENV` is defined, it
+must be the absolute path of a directory that holds `praenora-runtime-pyenv.json`. With the
+environment variable unset:
+
+```text
+PRAENORA_RUNTIME_PYENV ('') is not a Python environment bundle: set the
+environment variable PRAENORA_RUNTIME_PYENV to a bundle directory, for
+example with cmake -P cmake/praenora_fetch_runtime_pyenv.cmake
+(docs/developer-guide.md).
+```
+
+A configuration of these presets that turns `PRAENORA_WITH_PYTHON_ENVIRONMENT` off needs no Python
+environment bundle and does not check the variable.
+
+**The Python environment bundle.** The repository
+[praenora-runtime-pyenv](https://github.com/INFLECT-Praenora/praenora-runtime-pyenv) builds the
+Python environment, one bundle per platform key, each with a manifest,
+`praenora-runtime-pyenv.json`, and a CMake package, `lib/cmake/PraenoraRuntimePyenv`; its releases
+publish each bundle as an archive.
+[`cmake/PraenoraRuntimePyenvPin.cmake`](../cmake/PraenoraRuntimePyenvPin.cmake) pins the release
+that CI builds against and, for each platform key, the archive's name and SHA-256; the environment
+is built in Release only, so `windows-x64-debug` names the Windows Release archive
+([releasing.md](releasing.md#the-python-environment-bundles)). The script
+[`cmake/praenora_fetch_runtime_pyenv.cmake`](../cmake/praenora_fetch_runtime_pyenv.cmake) fetches
+one, as the dependency bundle's script does, with the same arguments, behavior and errors (the two
+share [`cmake/praenora_fetch_bundle.cmake`](../cmake/praenora_fetch_bundle.cmake)):
+
+```bash
+cmake -DPLATFORM=macos-arm64-release -DDESTINATION="$HOME/praenora-runtime-pyenv" \
+    -P cmake/praenora_fetch_runtime_pyenv.cmake
+```
+
+It prints one line to standard output, which names the bundle's directory, an absolute path (here,
+for 0.1.0), and appends it to the file that `GITHUB_ENV` names, when it names one:
+
+```text
+PRAENORA_RUNTIME_PYENV=<DESTINATION>/praenora-runtime-pyenv-0.1.0-macos-arm64-cp312-appleclang21-release
+```
+
+The test `ci.fetch_runtime_pyenv` ([testing.md](testing.md#labels)) runs the script on local
+archives; a download from the release through the pin is not yet verified by CI. The environment's
+CMake package refuses a build for another platform, a macOS deployment target older than the
+bundle's (14.0 for 0.1.0) or an older MSVC toolset.
+
+**Running one locally.** With a dependency bundle for your platform and compiler
+([The bundle's compiler](#using-a-dependency-bundle)) and a Python environment bundle, on macOS:
 
 ```bash
 export PRAENORA_RUNTIME_DEPS=<bundle>
+export PRAENORA_RUNTIME_PYENV=<Python environment bundle>
 cmake --preset ci-macos-arm64-release -DPython3_EXECUTABLE=<python>
 cmake --build --preset ci-macos-arm64-release
 ctest --preset ci-macos-arm64-release
 ```
 
-As in a job, that configuration downloads yaml-cpp, spdlog and GoogleTest. To use installed
-packages instead and download nothing, turn the three variables off on the configure line;
+As in a job, that configuration downloads yaml-cpp, spdlog, GoogleTest and cpp-httplib. To use
+installed packages instead and download nothing, turn the four variables off on the configure line;
 `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` makes a package that is not found stop the configuration
 instead of being downloaded. The presets' `CMAKE_PREFIX_PATH` names only the bundle, so the packages
 are then searched in CMake's default places, such as the prefix of each directory on `PATH`
 (`/opt/homebrew` for `/opt/homebrew/bin`), in the order of `PATH`; the environment variable
-`CMAKE_PREFIX_PATH` is searched before those. Homebrew's libraries target the macOS release they
-were built on, so with them also raise the deployment target to that release, or the linker warns
-about each of them ([Local presets](#local-presets)):
+`CMAKE_PREFIX_PATH` is searched before those (after the bundle, so the bundle's
+json-schema-validator still wins). Name there cpp-httplib's prefix too, such as
+`$HOME/.local/opt/praenora-deps`, where [platforms.md](platforms.md#cpp-httplib) installs it.
+Homebrew's libraries target the macOS release they were built on, so with them also raise the
+deployment target to that release, or the linker warns about each of them
+([Local presets](#local-presets)):
 
 ```bash
-CMAKE_PREFIX_PATH=/opt/homebrew cmake --preset ci-macos-arm64-release \
+CMAKE_PREFIX_PATH=/opt/homebrew:$HOME/.local/opt/praenora-deps \
+    cmake --preset ci-macos-arm64-release \
     -DPython3_EXECUTABLE=<python> -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
     -DCMAKE_DISABLE_FIND_PACKAGE_yaml-cpp=OFF -DCMAKE_DISABLE_FIND_PACKAGE_spdlog=OFF \
-    -DCMAKE_DISABLE_FIND_PACKAGE_googletest=OFF -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+    -DCMAKE_DISABLE_FIND_PACKAGE_googletest=OFF -DCMAKE_DISABLE_FIND_PACKAGE_httplib=OFF \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
 ```
 
 Give these values again whenever you run `cmake --preset` on that tree. On macOS arm64 the preset
 was checked this way, against a bundle built locally from praenora-runtime-deps with AppleClang 17
 and Homebrew's yaml-cpp, spdlog and GoogleTest: configure, build without warnings, and every test,
 those of the restricted sandbox profile from a shell outside any sandbox
-([testing.md](testing.md#module-hosts)). The Linux and Windows presets are not yet verified.
+([testing.md](testing.md#module-hosts)); and again since cpp-httplib is a dependency, with
+cpp-httplib 0.67.0 from a local header-only prefix: configure and build without warnings, and
+every test from a shell outside any sandbox, which its test preset needs, since it requires
+listeners (below). CI verified the four CI presets on their runners, with fetched yaml-cpp, spdlog,
+GoogleTest and cpp-httplib ([releasing.md](releasing.md#what-the-runs-verified)). Since the
+presets turn on `PRAENORA_WITH_PYTHON_ENVIRONMENT`, building the provider `python` against a
+released Python environment bundle, `ci-macos-arm64-release` was configured with that variable
+unset, where it stops with the message above, and configured, built and tested with installed
+packages as above, but with the preset's deployment target, 14.0, from a clean tree, offline,
+against the released macOS bundle 0.1.0 that `cmake/praenora_fetch_runtime_pyenv.cmake` downloaded
+through the pin, named by `PRAENORA_RUNTIME_PYENV`: all its 1484 tests passed, none skipped, from a
+shell outside any sandbox (with the test preset's `PRAENORA_TESTS_REQUIRE_LISTENERS=1`), with
+Homebrew's yaml-cpp, spdlog and GoogleTest, a locally installed cpp-httplib and a locally built and
+installed dependency bundle in place of fetched ones; with that deployment target, the build printed
+98 linker notes that Homebrew's libraries were built for a newer macOS
+([platforms.md](platforms.md#the-ci-presets)). CI has not yet run them with the environment.
+
+**Their test presets.** The CI test presets set the environment variable
+`PRAENORA_TESTS_REQUIRE_LISTENERS=1`: a test that opens a local listener then fails where the
+listener is refused, instead of skipping ([testing.md](testing.md#listeners)), so a job's run never
+passes without them. Every test preset of `CMakePresets.json` sets `OTEL_SDK_DISABLED=true`, so no
+test exports telemetry to a collector that the caller's environment names; the tests of the OTLP
+export set the variables they read themselves.
 
 ## Configure, build and test
 
@@ -286,7 +375,7 @@ Options are cache variables, set in a preset or on the configure line
 |---|---|---|
 | `PRAENORA_BUILD_TESTS` | ON at top level | The tests (GoogleTest, CTest labels). |
 | `PRAENORA_BUILD_EXAMPLES` | ON at top level | The example modules (`build/<preset>/modules`). |
-| `PRAENORA_BUILD_CLI` | ON | The `praenora` tool. |
+| `PRAENORA_BUILD_CLI` | ON | The `praenora` tool, and with it the control API's server (`praenora_server`, `src/server/`) and its tests. |
 | `PRAENORA_BUILD_PYTHON` | OFF | The Python bindings ([python.md](python.md)). |
 | `PRAENORA_FETCH_DEPENDENCIES` | OFF | Download missing dependencies at pinned commits. |
 | `PRAENORA_FETCH_JSON_SCHEMA_VALIDATOR` | OFF | Build json-schema-validator from its pinned sources even when one is installed, so that a sanitizer build instruments it ([platforms.md](platforms.md#json-schema-validator)). |
@@ -323,6 +412,8 @@ The build tree holds:
 | `build/<preset>/test-providers/<name>/` | The fixture service providers of the tests. |
 | `build/<preset>/lib/praenora/providers/roadrunner/` | The roadrunner provider, with `PRAENORA_WITH_ROADRUNNER`: where the build tree's runtime looks for the providers of its installation. |
 | `build/<preset>/lib/praenora/providers/antimony/` | The antimony provider, with `PRAENORA_WITH_ANTIMONY`, beside it. |
+| `build/<preset>/lib/praenora/providers/python/` | The provider `python`, with `PRAENORA_WITH_PYTHON_ENVIRONMENT`, beside them: its library and manifest, the Python core, the environment file `python-environment.json`, which names the environment the build uses by its absolute path, and the core's copy of `praenora.sdk` ([specs/python-service.md](specs/python-service.md#the-provider-python)). |
+| `build/<preset>/test-python-modules/<name>/` | The Python fixture modules of the tests, and `build/<preset>/modules/example-predictor-python/` the example Python module, with the environment. |
 | `build/<preset>/python/` | The importable Python package, with `PRAENORA_BUILD_PYTHON`. |
 | `build/<preset>/include/` | Generated headers: `praenora/runtime/export.h`, `praenora/sdk/version.h`. |
 
@@ -334,6 +425,36 @@ cmake --install build/dev --prefix "${TMPDIR:-/tmp}/praenora-install"
 cmake --install build/dev --prefix "${TMPDIR:-/tmp}/praenora-install" --component Examples
 ```
 
+### The installation
+
+An installation holds, below its prefix
+([`cmake/PraenoraInstall.cmake`](../cmake/PraenoraInstall.cmake); `bin`, `lib`, `include` and
+`share` stand for the GNUInstallDirs directories, `lib` being `lib64` or a multiarch directory on
+some Linux systems):
+
+| Path | Content |
+|---|---|
+| `bin/` | `praenora` (on Windows also `praenora_runtime.dll` and the DLLs it loads). |
+| `lib/` | The runtime library (on Windows its import library), and `lib/cmake/Praenora/`, the CMake package ([module-developer-guide.md](module-developer-guide.md)). |
+| `libexec/praenora/` | `praenora-module-host` (POSIX), beside `lib/`: `<lib>/praenora/../../libexec/praenora`. |
+| `include/praenora/` | The public headers of the runtime and the SDK. |
+| `share/praenora/schemas/`, `share/praenora/catalog/` | The schemas and the protocol catalog, as the runtime embeds them. |
+| `share/praenora/licenses/` | The license files ([License files](#license-files)). |
+| `lib/praenora/providers/<name>/` | Each service provider built in the tree, its library beside its manifest: `roadrunner`, `antimony`, and, with `PRAENORA_WITH_PYTHON_ENVIRONMENT`, `python`, whose directory holds the Python core, the environment file `python-environment.json` (`{"environment": "../../python-environment", "core": "<core's file name>"}`) and `python/praenora/sdk/` too. |
+| `lib/praenora/python-environment/` | With `PRAENORA_WITH_PYTHON_ENVIRONMENT`, the Python environment the build used, unchanged: every file with its permissions, symbolic links as links. |
+| `lib/praenora/modules/<name>/` | The example modules, with the component `Examples` (or `PRAENORA_INSTALL_EXAMPLES`): library, manifest and test vectors, and for `example-predictor-python` its sources in `example-predictor-python.python/`. |
+
+Nothing installed names the build tree, the source tree or the Python environment the build used:
+the CMake package, the manifests and the environment files name what they need relative to
+themselves, the programs and the Python core find their libraries through RPATHs relative to
+themselves (`@loader_path`, `$ORIGIN`; the install test accepts, in a sanitizer build on macOS, the
+compiler's own sanitizer runtime directory too), and `praenora` and `praenora-module-host` find the
+provider `python`'s environment file at a path relative to their own directory, compiled in from
+the GNUInstallDirs directories, which names the installation's library directory (they look below
+`lib/`, as a build tree has it, when nothing is there). So an installation can be moved; the test
+`install.consumer` moves one to a directory whose name holds a space and a character that is not
+ASCII, and runs Python steps from there ([testing.md](testing.md#labels)).
+
 ### License files
 
 This repository's files are under the MIT license ([`LICENSE`](../LICENSE),
@@ -344,16 +465,17 @@ its own license, so installations hold license files in `share/praenora/licenses
 | Path below `share/praenora/licenses/` | Content |
 |---|---|
 | `praenora-runtime/LICENSE` | This repository's license. |
-| `<name>/` | For each dependency built in the tree with FetchContent (`nlohmann_json`, `nlohmann_json_schema_validator`, `yaml-cpp`, `spdlog`; never GoogleTest, which only the tests link), the files at the top of its sources whose names begin with `LICENSE`, `COPYING` or `NOTICE`, in any case, and, for spdlog, the license of the fmt library it bundles (a file whose name holds `license` in `include/spdlog/fmt/bundled/`), each under its path in the sources. A dependency built in the tree without a `LICENSE` or `COPYING` file stops the configuration. Checked with the sources of json-schema-validator 2.4.1 and nlohmann/json 3.12.0; not yet verified with fetched yaml-cpp and spdlog sources, nor the name of spdlog 1.17.0's fmt license file (`fmt.license.rst` is expected: a file named otherwise is not installed, and nothing says so). |
+| `<name>/` | For each dependency built in the tree with FetchContent (`nlohmann_json`, `nlohmann_json_schema_validator`, `yaml-cpp`, `spdlog`, `httplib`, which is header-only and compiled into the runtime; never GoogleTest, which only the tests link), the files at the top of its sources whose names begin with `LICENSE`, `COPYING` or `NOTICE`, in any case, and, for spdlog, the license of the fmt library it bundles (a file whose name holds `license` in `include/spdlog/fmt/bundled/`), each under its path in the sources. A dependency built in the tree without a `LICENSE` or `COPYING` file stops the configuration. Checked with the sources of json-schema-validator 2.4.1, nlohmann/json 3.12.0 and cpp-httplib 0.67.0 (`httplib/LICENSE`); not yet verified with fetched yaml-cpp and spdlog sources, nor the name of spdlog 1.17.0's fmt license file (`fmt.license.rst` is expected: a file named otherwise is not installed, and nothing says so). |
 | the entries of each directory of `PRAENORA_THIRD_PARTY_LICENSE_DIRS` | Its contents, as they are. A dependency bundle's `licenses/` directory holds `<component>/` with the license files of each library in the bundle (libRoadRunner, LLVM, libroadrunner-deps' libraries, libAntimony, nlohmann/json, json-schema-validator) and `praenora-runtime-deps/LICENSE`. An entry that is not the absolute path of a directory stops the configuration. |
+| `python-environment/` | With `PRAENORA_WITH_PYTHON_ENVIRONMENT`, a copy of the Python environment's `licenses/` directory: the licenses of CPython, of each package of the environment and of the environment's build, as the environment ships them (they are in `lib/praenora/python-environment/licenses/` too). |
 
 The build cannot tell where an installed package keeps its license files, so a static or
 header-only library found with `find_package()` brings them into the installation only through
 `PRAENORA_THIRD_PARTY_LICENSE_DIRS`. The providers' engines (libRoadRunner, LLVM, libSBML,
-libAntimony), the json-schema-validator of a dependency bundle and an installed nlohmann/json
-(header-only, as in the `dev` build) are such libraries, and so is an installed spdlog used through
-its header-only target: when the prefixes come from a bundle, name its `licenses/` directory, for
-example in the hidden `dev-local` preset of `CMakeUserPresets.json`:
+libAntimony), the json-schema-validator of a dependency bundle and an installed nlohmann/json or
+cpp-httplib (header-only, as in the `dev` build) are such libraries, and so is an installed spdlog
+used through its header-only target: when the prefixes come from a bundle, name its `licenses/`
+directory, for example in the hidden `dev-local` preset of `CMakeUserPresets.json`:
 
 ```json
 "PRAENORA_THIRD_PARTY_LICENSE_DIRS": "/path/to/bundle/licenses"
@@ -374,7 +496,7 @@ cmake --build --preset dev --target package
 
 | File | Content |
 |---|---|
-| `<name>.tar.xz` (`.zip` on Windows) | The installation, below one top-level directory `<name>/`: the default install component, which is what `cmake --install` installs, license files included ([License files](#license-files)), and never the example modules (component `Examples`), even with `PRAENORA_INSTALL_EXAMPLES`. It holds no Python package ([python.md](python.md#building-a-wheel)). |
+| `<name>.tar.xz` (`.zip` on Windows) | The installation, below one top-level directory `<name>/`: the default install component, which is what `cmake --install` installs, license files included ([License files](#license-files)), and never the example modules (component `Examples`), even with `PRAENORA_INSTALL_EXAMPLES`. It holds no Python package `praenora.runtime` ([python.md](python.md#building-a-wheel)); with `PRAENORA_WITH_PYTHON_ENVIRONMENT` it holds the Python environment and the provider `python` ([The installation](#the-installation)), symbolic links as links: the archive of `dev-python-release` on macOS arm64 is about 190 MB. |
 | `<name>.tar.xz.sha256` (`.zip.sha256`) | The archive's SHA-256 in the format of `sha256sum`: `<hash>`, two spaces, the archive's file name and a newline, so `sha256sum -c` (or `shasum -a 256 -c`) checks it in that directory. |
 
 CPack keeps its staging directory, `_CPack_Packages/`, beside them. The name is
@@ -418,17 +540,20 @@ There is no source package: the build tree has no target `package_source`, and c
 source configuration that CPack writes all the same, `build/<preset>/cmake/CPackSourceConfig.cmake`.
 A source archive is made from the repository, for example with `git archive`.
 
-The archive of a `ci-*` tree holds both providers and the license files of the dependency bundle.
+The archive of a `ci-*` tree holds the three providers, `roadrunner`, `antimony` and `python`, the
+Python environment in `lib/praenora/python-environment/`, and the license files of the dependency
+bundle and of the environment (`share/praenora/licenses/python-environment/`).
 An archive never holds the shared libraries that the build found installed: its programs load them
 from where the build found them. A `ci-*` job builds yaml-cpp and spdlog in its tree as static
-libraries (not yet verified with downloaded sources), so its archive needs only the system's
-libraries, which the job checks after making it ([releasing.md](releasing.md#the-workflow); not
-yet verified on GitHub); a tree configured with Homebrew's yaml-cpp and spdlog, such as a local
+libraries, from downloaded sources, so its archive needs only the system's libraries, which the job
+checks after making it ([releasing.md](releasing.md#the-workflow); the check passed on every key);
+a tree configured with Homebrew's yaml-cpp and spdlog, such as a local
 `ci-macos-arm64-release` run with the overrides of [CI presets](#ci-presets), gives an archive
 whose programs need them in `/opt/homebrew`, and the job's check fails on it. Checked on macOS
 arm64 with Ninja (`ci-macos-arm64-release` with Homebrew's libraries, and `dev`) and with Ninja
-Multi-Config; the archives of Linux and Windows, and the target `PACKAGE` of Visual Studio, are not
-yet verified.
+Multi-Config; CI makes the archives of Linux and Windows, the latter with the target `PACKAGE` of
+Visual Studio, and `install.package` checks them there
+([releasing.md](releasing.md#what-the-runs-verified)).
 
 ### The roadrunner provider
 
@@ -520,6 +645,116 @@ model with `antimony` and simulates it with `roadrunner` in one process. The uni
 rules that read a source's text alone (`AntimonyImportCheck.*`, `AntimonyTextCheck.*`,
 `SbmlTextCheck.*`) need no libAntimony and run in every build. Configuring a tree without the
 option removes the provider from it, as for roadrunner.
+
+### The Python environment
+
+What runs Python ([specs/python-service.md](specs/python-service.md)), the Python core, the
+provider `python`, the example Python module and the tests that embed Python, is built with
+`PRAENORA_WITH_PYTHON_ENVIRONMENT=ON`, against a Python environment bundle of
+[praenora-runtime-pyenv](https://github.com/INFLECT-Praenora/praenora-runtime-pyenv) for your
+platform key: CPython 3.12 with the packages its lock pins, and the CMake package
+`PraenoraRuntimePyenv`, which the build finds through `CMAKE_PREFIX_PATH` or
+`PraenoraRuntimePyenv_DIR` and never downloads. Fetch the pinned release with
+`cmake/praenora_fetch_runtime_pyenv.cmake` ([CI presets](#ci-presets)), or build one in that
+repository. Without the option, what needs no Python is built all the same: `python.h`,
+`python_module.hpp`, `praenora_add_python_module()`, the digest function, the Python fixture
+modules (their libraries need no Python) and the tests that need no Python
+([testing.md](testing.md#the-python-environment)).
+
+Keep it in presets of its own, as for the providers: in `CMakeUserPresets.json`, a hidden
+`dev-python-local` preset and presets that inherit it before `dev-local`
+(`CMakeUserPresets.json.example` holds them):
+
+```json
+{
+  "name": "dev-python-local",
+  "hidden": true,
+  "cacheVariables": {
+    "CMAKE_PREFIX_PATH": "/path/to/dependency/prefix;/path/to/praenora-runtime-pyenv/bundle",
+    "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
+    "PRAENORA_WITH_PYTHON_ENVIRONMENT": "ON"
+  }
+},
+{
+  "name": "dev-python",
+  "displayName": "Local development with the Python environment, Debug",
+  "inherits": ["macos-arm64-debug", "dev-python-local", "dev-local"]
+}
+```
+
+with `dev-python-release`, `dev-python-asan` and `dev-python-tsan` likewise, from
+`macos-arm64-release`, `-asan` and `-tsan`, and build and test presets of the same names. The
+`CMAKE_PREFIX_PATH` of `dev-python-local` replaces the one of `dev-local`, so it lists the other
+dependency prefixes too, and the macOS deployment target must be at least the bundle's (14.0 for
+0.1.0): the bundle's CMake package refuses an older one, another platform and an older MSVC
+toolset. For the Python environment with both providers in one build, where
+`PythonRoadrunner.CoexistInOneProcess` runs, add a hidden preset whose `CMAKE_PREFIX_PATH` joins
+the three lists, with `LLVM_INSTALL_PREFIX` and the three options, and a preset that inherits it
+before `dev-local`, such as `dev-python-engines`. Then:
+
+```bash
+cmake --preset dev-python
+cmake --build --preset dev-python
+ctest --preset dev-python
+ctest --preset dev-python-tsan -R '^Python(Core|Digest)\.'
+ctest --preset dev-python-tsan -L 'contract|negative|integration'
+./build/dev-python/bin/praenora providers list
+```
+
+The configuration prints one line that names the environment's package and directory. The build
+tree's tool lists `python` without a provider path
+([user-guide.md](user-guide.md#finding-service-providers)) and runs the example with its Python
+predictor ([user-guide.md](user-guide.md#running-the-example-workflow)). The tests that embed
+Python run the environment's interpreter in their process; as elsewhere, the listener tests and
+those of the restricted sandbox profile skip in a sandbox
+([testing.md](testing.md#the-python-environment)). Configuring a tree without the option removes
+the provider `python`'s directory from it, as for the providers. An installation of the tree holds
+the environment ([The installation](#the-installation)), about a gigabyte, and its archive is
+about 190 MB on macOS arm64.
+
+### Providers implemented in Python
+
+A service provider of this repository may implement a service's typed table in Python
+([specs/python-service.md](specs/python-service.md#providers-implemented-in-python)). It is built
+only with `PRAENORA_WITH_PYTHON_ENVIRONMENT=ON` (the local preset `dev-python`), and has three
+parts, which the fixture provider `test-python-echo` (`tests/fixtures/providers/test-python-echo/`,
+the service `test.echo@0`) shows:
+
+1. **Its Python sources**, a top-level package of its own: a class whose constructor takes one
+   document (`None`) and whose methods each take a JSON document and return one. What it prints
+   or logs, and what it writes through `praenora.sdk.Host(praenora.sdk._runtime.backend())`,
+   becomes a record of the calling module when the table function was given its host API, and of
+   the provider otherwise.
+2. **Its C++ source**, which includes `service_glue.hpp` and no Python header. Its `start()` calls
+   `praenora::detail::python::PythonProviderObject::start(host, "<package.module:Class>",
+   error_json, &status)`, which starts the Python core and creates the object, and keeps the
+   object it returns. Each function of the service's table turns its arguments into a JSON
+   document, calls the object's method with `call(module_host, "<method>", document, result,
+   error)` and turns the result back into the table's types; a function without an error sink
+   logs the error document to the provider's log with `log_to()`.
+3. **Its build**, with `praenora_add_python_provider()` instead of `praenora_add_provider()`:
+
+```cmake
+praenora_add_python_provider(test_python_echo
+    NAME test-python-echo
+    VERSION 0.1.0
+    SERVICES test.echo@0.0
+    ENGINE_JSON "{\"name\": \"test-python-echo-engine\", \"version\": \"1.0.0\"}"
+    SOURCES test-python-echo/test_python_echo_provider.cpp
+    PYTHON_SOURCES test_python_echo
+    PYTHON_ROOT test-python-echo/python
+    OUTPUT_DIRECTORY "${PRAENORA_TEST_PROVIDERS_DIR}/test-python-echo")
+```
+
+The build copies the sources into `python/` beside the library, compiles their digest into it, adds
+the environment to the engine object and writes the environment file `python-environment.json`. An
+edited source configures the build again and rebuilds the library; a library whose `python/` holds
+other files than those it was built with fails to start (`DATA_INVALID`). The provider links neither
+the runtime nor Python, and exports only the provider entry point. Test it as `test-python-echo` is
+tested ([testing.md](testing.md#the-python-environment)): its table in the test's process, a run in
+the runtime's process and in a module host, its sources edited after the build, a run beside a
+Python module, and its library file (`providers.<name>.exports`, and `providers.<name>.processes`
+with `praenora_python_print`'s provider mode).
 
 ## Debugging modules
 
@@ -643,13 +878,70 @@ format is in [specs/observability.md](specs/observability.md#message-trace). For
 trace's last message records show what the failing step received; the lookup records after them
 show which services its failing call looked up, then those of the teardown's calls.
 
+## Timing profile
+
+Every run's status says where its time went: each step's `timings` (its load, its lifecycle calls,
+its invocations by part, from `prepare` and `library_wait` through `transport`, `module` and
+`services` to `check` and `validation`, and what it used of each service) and the workflow's
+(opening, starting, the ticks by part, the teardown), in the status file and in
+`praenora status --json` (its table prints none of them), the run record's
+`execution.final_status` and the metrics. For every tick and call on a timeline, `--trace-timings`
+(`outputs.trace_timings: true` in the configuration) writes the timing profile
+`trace/timings.json` into the output directory. A quick look without a viewer, the total time of
+each kind of span:
+
+```bash
+RUN="${TMPDIR:-/tmp}/praenora-timings"
+./build/dev/bin/praenora run examples/workflows/estimate-predict/workflow.yaml \
+    --module-path build/dev/modules --output-dir "$RUN" --overwrite --trace-timings
+python3 -c 'import collections, json, sys; t = collections.Counter(); [t.update({e["name"]: e["dur"]}) for e in json.load(open(sys.argv[1])) if e["ph"] == "X"]; [print(f"{n:12} {d / 1000:8.3f} ms") for n, d in t.most_common()]' "$RUN/trace/timings.json"
+```
+
+```text
+run            84.801 ms
+open           56.049 ms
+start          52.177 ms
+load           47.695 ms
+tick           31.798 ms
+invoke         21.961 ms
+check          10.219 ms
+call            8.880 ms
+module          8.625 ms
+validation      4.788 ms
+...
+```
+
+The spans nest (`run` holds `start`, the ticks and `teardown`, and `open` comes before it; an
+`invoke` holds its `prepare`, `library_wait`, `call` and `check`; a `check` its `validation`), so
+their totals overlap; `module` is on the steps' tracks, inside their `call` windows. Here the
+example's 12 ticks took about 32 of the run's 85 ms and the start most of the rest, nearly all of
+it loading the two module libraries; within the invocations, checking the results took a little
+more than the calls themselves, about half of it validation. The numbers are a Debug build's and
+differ from run to run. Open the file in Perfetto for the timeline itself
+([user-guide.md](user-guide.md#profiling-a-slow-run)); `--isolation process` adds a process per
+step, with the `module` spans that its module host measured. What the profile holds, and what each
+part means, is specified in [specs/observability.md](specs/observability.md#timing-profile).
+
+The performance probe writes a profile too: `praenora_perf --ticks N --validation strict
+--trace-timings` (CTest's `perf.timings`). Beside `perf.validation_strict`'s, its report shows what
+the profile costs within the ticks, whose durations then hold the formatting of each tick's spans
+into the writer's buffer in memory and a line of the workflow's output per tick (the output
+directory that the profile needs brings it). They do not hold the tick's own span or the write of
+the profile's lines of the tick, which the engine makes after it has measured the tick, nor the
+profile's start and end ([testing.md](testing.md#labels)). Three debug records of a step's
+logger say where a part of its time could not be measured: `service.untimed` (a provider's table
+of another build, whose calls count as the module's), `module_host.timing_dropped` and
+`module_host.timing_missing` (a module host's report of a call refused or missing, the call's
+module time unknown).
+
 ## Logging
 
 The runtime logs through its own spdlog loggers, never spdlog's default logger, so an application
 that uses spdlog keeps its own settings. The loggers are `praenora.runtime`, `praenora.engine`,
 `module.<step>` (a step's module messages and the events of its instance) and `module.check`.
 Per-step, per-call and per-tick events (`step.ready`, `invocation.completed`, `tick.completed`)
-are at level `debug`, and the start and end of a run at `info`:
+are at level `debug`, and the start and end of a run at `info`. Every attribute key carries the
+prefix `praenora.`, except `logger`:
 
 ```bash
 PRAENORA_LOG_LEVEL=debug ./build/dev/bin/praenora run examples/workflows/estimate-predict/workflow.yaml \
@@ -657,7 +949,7 @@ PRAENORA_LOG_LEVEL=debug ./build/dev/bin/praenora run examples/workflows/estimat
 ```
 
 ```text
-2026-11-11T18:49:38.378297000Z DEBUG praenora.engine [run.fingerprint=a4d251a5be737c49fe7cc73b30aa65367f3bc8e55cb2818ebb12bbafed93f46d event=invocation.completed tick=0 step=estimate module=example-estimator@0.1.0 duration_ns=257458] invocation completed
+2026-11-11T18:49:38.378297000Z DEBUG praenora.engine [praenora.run.fingerprint=a4d251a5be737c49fe7cc73b30aa65367f3bc8e55cb2818ebb12bbafed93f46d praenora.event=invocation.completed praenora.tick=0 praenora.step=estimate praenora.module=example-estimator@0.1.0 praenora.duration_ns=257458] invocation completed
 ```
 
 The level, format and file are each resolved on their own, from the run's options, the environment,
@@ -673,6 +965,25 @@ configuration sets its module logger whatever the run's level. JSON lines and a 
 
 Records are flushed one by one, so a log survives a crash inside a module. The full description,
 with the JSON fields and every event, is in [specs/observability.md](specs/observability.md#logs).
+
+**OTLP export.** With an endpoint, the runtime also sends its log records and metrics to an
+OpenTelemetry collector over OTLP/HTTP with JSON
+([specs/observability.md](specs/observability.md#otlp-export)); the tool and Python take the
+settings from the `OTEL_*` variables, C++ also from `RuntimeOptions::telemetry`:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_METRIC_EXPORT_INTERVAL=1000 \
+    ./build/dev/bin/praenora run examples/workflows/estimate-predict/workflow.yaml \
+    --module-path build/dev/modules
+```
+
+A collector that is down or refuses the export changes nothing in the run: each failure is
+counted, and logged as the warning `telemetry.export_failed` at most once a minute per signal, and
+the end of the process waits for what is left at most about one export timeout (10 s by default,
+`OTEL_EXPORTER_OTLP_TIMEOUT`). A value the export cannot use is ignored with the warning
+`telemetry.setting_ignored`, never an error. `OTEL_SDK_DISABLED=true` turns the export off, as
+every test does; the tests of the export send to a fake collector of their own
+([testing.md](testing.md#listeners)).
 
 ## Sanitizer builds
 
@@ -784,8 +1095,9 @@ Deprecated.
 - **Builder notes.** A call made while building that does not change what gets built goes into the
   relevant ADR as a bullet under "Builder notes (Proposed)" in its Decision section.
 - **Open questions.** A question that stays open has a row in
-  [open-questions.md](open-questions.md). Resolving one updates its row and adds or supersedes an
-  ADR.
+  [open-questions.md](open-questions.md). Resolving one needs an Accepted decision of the
+  maintainer (the linked ADR accepted, in full or in part, or an Accepted ADR that is new or
+  supersedes it) and updates its row, as the register's header says.
 
 Changes that come with obligations:
 

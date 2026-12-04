@@ -46,6 +46,16 @@
 // call's lookups are kept once the call returns or is abandoned (then those made before), until
 // take_lookups(). Lookups made between calls are not recorded.
 //
+// Service time. The instance keeps what its module uses of its services
+// (instance/service_timing.hpp): every lookup through get_service(), timed, and, with
+// InstanceOptions::time_services, every call through the forwarding tables that get_service() then
+// hands out for praenora.simulation@0, praenora.model-conversion@0 and praenora.python@0. The
+// worker thread names the instance's call as the calling thread's around each of the module's
+// functions. What a call used, from any thread of the module, until the call returned (or was
+// abandoned) is in its CallResult::timing; what was used at any other time is kept until
+// take_services_between_calls(). Once the instance is gone, nothing is charged to it any more,
+// also through the handles it made.
+//
 // States (praenora::StepState): loaded -> created -> ready -> finalized -> destroyed, `busy` while
 // a call runs. A failed, timed-out or cancelled create, initialize or finalize leaves `failed`;
 // invoke returns to `ready` whatever its outcome, so an initialized instance is always finalized
@@ -70,6 +80,7 @@
 #ifndef PRAENORA_RUNTIME_INSTANCE_MODULE_INSTANCE_HPP
 #define PRAENORA_RUNTIME_INSTANCE_MODULE_INSTANCE_HPP
 
+#include "instance/call_timing.hpp"
 #include "instance/services.hpp"
 #include "loader/library_gate.hpp"
 #include "loader/loaded_module.hpp"
@@ -86,6 +97,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -116,6 +128,21 @@ std::string to_string(CallOutcome outcome);
 // - duration: from the call being posted, once it had its lease, until the module returned (or,
 //   when unresponsive, until the instance was abandoned); 0 when the module was not called.
 // - called: whether the call reached the module.
+// - library_wait: how long the caller spent at the library's gate (LibraryGate::acquire()), next to
+//   nothing when the gate was free; also for a call that the gate refused or that a stop ended
+//   while it waited.
+// - waited: the instant the caller left the library's gate, on the caller's clock: the end of
+//   library_wait, which began at waited - library_wait; the clock's epoch for a call that never
+//   came to the gate.
+// - posted, returned: the instants that `duration` runs between, on the caller's clock: when the
+//   call was posted to the worker thread, and when the module returned (or the instance was
+//   abandoned); both the clock's epoch when the module was not called.
+// - timing: where the call's time went, as the module's code measured it (CodeStatus::timing), with
+//   what the module used of its services during the call (its lookups and, with
+//   InstanceOptions::time_services, its calls through the forwarding tables; their events with
+//   InstanceOptions::timing_events). Its module instants are unset when the module's own time is
+//   unknown: always for an unresponsive or crashed call, and for code that measured nothing (a
+//   module host's, in this version).
 struct CallResult {
     CallOutcome outcome = CallOutcome::succeeded;
     praenora_status status = PRAENORA_STATUS_OK;
@@ -128,6 +155,9 @@ struct CallResult {
     // empty: {"terminated": true} when it was unresponsive; for crashed {"phase", "signal",
     // "signal_name"}, {"phase", "exit_code"} or {"phase", "reason": "protocol"}.
     std::string details_json;
+    std::chrono::nanoseconds library_wait{0};
+    Clock::time_point waited{}, posted{}, returned{};
+    CallTiming timing{};
 };
 
 struct InstanceOptions {
@@ -137,8 +167,9 @@ struct InstanceOptions {
     std::string caller;
     std::chrono::nanoseconds lifecycle_timeout{std::chrono::seconds(60)},
         invoke_timeout{std::chrono::seconds(300)}, cancel_grace{std::chrono::seconds(5)};
-    // Receives the module's log messages, with the attributes run.fingerprint (when set), tick
-    // (during an invocation), step and module (name@version). Usually the logger module.<step>.
+    // Receives the module's log messages, with the attributes praenora.run.fingerprint (when
+    // set), praenora.tick (during an invocation), praenora.step and praenora.module
+    // (name@version). Usually the logger module.<step>.
     // Without one, messages are dropped and log_enabled() reports 0.
     std::shared_ptr<spdlog::logger> logger;
     // The runtime's built-in services, served through get_service() to every module whatever its
@@ -154,7 +185,7 @@ struct InstanceOptions {
     // PRAENORA_STATUS_RESOURCE_EXHAUSTED.
     std::size_t max_output_bytes = 256u << 20;
     // The run's fingerprint; when set, the module's log messages also carry the attribute
-    // run.fingerprint.
+    // praenora.run.fingerprint.
     std::string run_fingerprint;
     // The caller's stop flag, or NULL; the engine passes the workflow's. A create, initialize or
     // invoke that starts while it is set is stopped at once, as if request_cancel() had come
@@ -164,6 +195,15 @@ struct InstanceOptions {
     // Whether to record the runtime-service lookups of each call, for take_lookups() (the engine
     // sets it when the run writes a message trace).
     bool record_lookups = false;
+    // Whether get_service() hands out this process's forwarding tables of praenora.simulation@0,
+    // praenora.model-conversion@0 and praenora.python@0, which time the calls through them
+    // (instance/service_timing.hpp), in place of the providers' tables. The engine sets it; the
+    // contract checks hand out the providers' tables.
+    bool time_services = false;
+    // Whether each call keeps the timed events of its service calls and lookups
+    // (CallTiming::events; the engine sets it when the run writes a timing profile). Their totals
+    // are kept either way.
+    bool timing_events = false;
 };
 
 class ModuleInstance {
@@ -193,12 +233,13 @@ public:
     // outcome: succeeded (or timed_out) once the instance is gone, also when there was nothing to
     // destroy; unresponsive; refused, when the module's instance still exists and may not be
     // called; crashed, when its module host ended during the call or before it; failed when it
-    // was not called for another reason. When this call crashed or became unresponsive,
-    // `*details_json`, when given, receives its CallResult::details_json: the phase and how the
-    // module host ended, or {"terminated":true} for a module host killed after the call's
-    // deadline and grace (empty in the runtime's process). Nothing is written when no call was
-    // made, as for an instance that was unresponsive or crashed already.
-    CallOutcome destroy(std::string* details_json = nullptr) noexcept;
+    // was not called for another reason. `*call`, when given, receives the result of the call
+    // when it was made or refused (CallResult::called tells which): its timing, and, when it
+    // crashed or became unresponsive, its details_json, the phase and how the module host ended,
+    // or {"terminated":true} for a module host killed after the call's deadline and grace (empty
+    // in the runtime's process). Nothing is written when no call was made, as for an instance
+    // that was unresponsive or crashed already.
+    CallOutcome destroy(CallResult* call = nullptr) noexcept;
     // The module's diagnostics document, called between calls with the lifecycle timeout. nullopt
     // when the module has no diagnostics(), when no module instance exists or the instance is
     // busy or unresponsive, or when the call does not succeed; it never throws for a state.
@@ -235,6 +276,12 @@ public:
     // The runtime-service lookups of the calls that ended since the last take_lookups(), in call
     // order; empty without InstanceOptions::record_lookups. For the controlling thread.
     std::vector<ServiceLookup> take_lookups() noexcept;
+
+    // What the module used of its services between its calls (from its own threads, or after a
+    // call was abandoned) since the last take, and what the calls whose results nobody reports
+    // (diagnostics()) used, by service key. Out of memory, empty (and kept for the next take).
+    // Thread-safe.
+    std::map<std::string, ServiceTimings> take_services_between_calls() noexcept;
 
     StepState state() const noexcept; // thread-safe
     const LoadedModule& module() const noexcept;
@@ -283,6 +330,9 @@ private:
     void start_recording(std::uint64_t number, const char* call,
                          std::optional<std::uint64_t> tick) noexcept;
     void finish_recording(bool keep) noexcept;
+    // Ends the timing of the call in flight (TimingState::end_call()) and adds what it used of
+    // the services, and its events, to `timing`.
+    void end_timing(CallTiming& timing) noexcept;
     // Logs an event about the instance; never throws (the message is copied inside).
     void log(LogLevel level, std::string_view message, const char* event) const noexcept;
 

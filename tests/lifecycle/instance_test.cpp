@@ -251,6 +251,45 @@ TEST(Lifecycle, DestructorCleansUpWithoutExplicitCalls) {
     EXPECT_TRUE(unused_logs.bodies("lifecycle:").empty());
 }
 
+TEST(Lifecycle, CallResultHoldsTheModulesOwnTime) {
+    // Each call's result says when it was posted and returned, and when the module's function was
+    // entered and left, in that order on the steady clock; the wait for the library is apart.
+    CapturedLogs logs;
+    ModuleInstance instance(load_fixture_module("fx-slow"), instance_options(logs));
+    const auto expect_ordered = [](const CallResult& result, const char* call) {
+        SCOPED_TRACE(call);
+        EXPECT_TRUE(result.called);
+        ASSERT_TRUE(result.timing.module_start.has_value());
+        ASSERT_TRUE(result.timing.module_end.has_value());
+        EXPECT_LE(result.posted, *result.timing.module_start);
+        EXPECT_LE(*result.timing.module_start, *result.timing.module_end);
+        EXPECT_LE(*result.timing.module_end, result.returned);
+        EXPECT_EQ(result.returned - result.posted, result.duration);
+        EXPECT_GE(result.library_wait.count(), 0);
+        EXPECT_FALSE(result.timing.estimated);
+        EXPECT_FALSE(result.timing.process_id.has_value());
+        EXPECT_TRUE(result.timing.services.empty());
+    };
+    const CallResult created = instance.create(create_document("fx-slow", {{"sleep_ms", 20}}));
+    ASSERT_EQ(created.outcome, CallOutcome::succeeded);
+    expect_ordered(created, "create");
+    expect_ordered(instance.initialize(initialize_document()), "initialize");
+    const CallResult invoked = instance.invoke(invocation_document(0), 0);
+    ASSERT_EQ(invoked.outcome, CallOutcome::succeeded);
+    expect_ordered(invoked, "invoke");
+    EXPECT_GE(*invoked.timing.module_end - *invoked.timing.module_start, milliseconds(20));
+    expect_ordered(instance.finalize(), "finalize");
+
+    // destroy() gives its call's result when it calls the module, and nothing when it does not.
+    CallResult destroyed;
+    EXPECT_EQ(instance.destroy(&destroyed), CallOutcome::succeeded);
+    expect_ordered(destroyed, "destroy");
+    CallResult again;
+    EXPECT_EQ(instance.destroy(&again), CallOutcome::succeeded);
+    EXPECT_FALSE(again.called);
+    EXPECT_FALSE(again.timing.module_start.has_value());
+}
+
 TEST(Timeout, CooperativeModuleTimesOut) {
     CapturedLogs logs;
     auto options = instance_options(logs);
@@ -298,6 +337,10 @@ TEST(Timeout, UncooperativeModuleBecomesUnresponsive) {
         const CallResult result = instance.invoke(invocation_document(0), 0);
         EXPECT_EQ(result.outcome, CallOutcome::unresponsive);
         EXPECT_GE(result.duration, milliseconds(100));
+        // The module is still in its function: its own time is unknown.
+        EXPECT_FALSE(result.timing.module_start.has_value());
+        EXPECT_FALSE(result.timing.module_end.has_value());
+        EXPECT_EQ(result.returned - result.posted, result.duration);
         EXPECT_EQ(instance.state(), StepState::unresponsive);
         EXPECT_TRUE(module->pinned());
 

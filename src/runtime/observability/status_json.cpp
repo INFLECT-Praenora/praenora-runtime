@@ -55,6 +55,61 @@ json object_or_text(const std::string& text, bool keep_empty) {
     return value;
 }
 
+// A duration that may not be measured yet: null then.
+json duration(const std::optional<std::int64_t>& ns) {
+    return ns ? json(*ns) : json(nullptr);
+}
+
+// A lifecycle call, or null when it was not made.
+json call_timings(const std::optional<CallTimings>& call) {
+    if (!call) {
+        return nullptr;
+    }
+    return {{"outcome", call->outcome},
+            {"duration_ns", call->duration_ns},
+            {"library_wait_ns", call->library_wait_ns},
+            {"transport_ns", call->transport_ns},
+            {"module_ns", call->module_ns},
+            {"services_ns", call->services_ns}};
+}
+
+json step_timings(const StepTimings& timings) {
+    json services = json::object();
+    for (const auto& [key, service] : timings.services) { // sorted by key
+        services[key] = {{"calls", service.calls},
+                         {"total_ns", service.total_ns},
+                         {"lookups", service.lookups},
+                         {"lookup_ns", service.lookup_ns}};
+    }
+    const InvocationTimings& invocations = timings.invocations;
+    return {{"load_ns", duration(timings.load_ns)},
+            {"calls",
+             {{"create", call_timings(timings.create)},
+              {"initialize", call_timings(timings.initialize)},
+              {"finalize", call_timings(timings.finalize)},
+              {"destroy", call_timings(timings.destroy)}}},
+            {"invocations",
+             {{"prepare_ns", invocations.prepare_ns},
+              {"library_wait_ns", invocations.library_wait_ns},
+              {"transport_ns", invocations.transport_ns},
+              {"module_ns", invocations.module_ns},
+              {"services_ns", invocations.services_ns},
+              {"check_ns", invocations.check_ns},
+              {"validation_ns", invocations.validation_ns}}},
+            {"services", std::move(services)}};
+}
+
+json workflow_timings(const WorkflowTimings& timings) {
+    return {{"open_ns", duration(timings.open_ns)},
+            {"start_ns", duration(timings.start_ns)},
+            {"providers_ns", duration(timings.providers_ns)},
+            {"teardown_ns", duration(timings.teardown_ns)},
+            {"tick_inputs_ns", timings.tick_inputs_ns},
+            {"tick_steps_ns", timings.tick_steps_ns},
+            {"tick_outputs_ns", timings.tick_outputs_ns},
+            {"tick_other_ns", timings.tick_other_ns}};
+}
+
 // The parts of `location` that are set, or null when none is.
 json location_json(const SourceLocation& location) {
     json parts = detail::location_parts<json>(location);
@@ -109,6 +164,7 @@ json status_snapshot_json(const StatusSnapshot& snapshot) {
                               {"mean_duration_ns", step.mean_duration_ns},
                               {"last_invocation_at", instant(step.last_invocation_at_unix_ns)},
                               {"last_success_at", instant(step.last_success_at_unix_ns)},
+                              {"timings", step_timings(step.timings)},
                               {"last_error", error_record(step.last_error)}});
     }
     const json workflow = {
@@ -123,6 +179,11 @@ json status_snapshot_json(const StatusSnapshot& snapshot) {
         {"current_tick", snapshot.current_tick ? json(*snapshot.current_tick) : json(nullptr)},
         {"logical_time", snapshot.logical_time ? json(*snapshot.logical_time) : json(nullptr)},
         {"last_tick_duration_ns", snapshot.last_tick_duration_ns},
+        {"total_tick_duration_ns", snapshot.total_tick_duration_ns},
+        {"min_tick_duration_ns", snapshot.min_tick_duration_ns},
+        {"max_tick_duration_ns", snapshot.max_tick_duration_ns},
+        {"mean_tick_duration_ns", snapshot.mean_tick_duration_ns},
+        {"timings", workflow_timings(snapshot.timings)},
         {"last_error", error_record(snapshot.last_error)}};
     const VersionInfo versions = version_info();
     json generated_at = instant(snapshot.generated_at_unix_ns);

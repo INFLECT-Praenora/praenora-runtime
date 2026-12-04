@@ -3,7 +3,9 @@
 - **Version:** service `praenora.simulation` 0.0 (`PRAENORA_SIMULATION_SERVICE_MAJOR` 0,
   `PRAENORA_SIMULATION_SERVICE_MINOR` 0), declared in
   [`simulation.h`](../../include/praenora/sdk/simulation.h) of the module SDK 0.2.0
-- **Status:** Normative. Proposed ([ADR-0027](../adr/ADR-0027-simulation-service-v0.md)).
+- **Status:** Normative. The service as ADR-0027 decides it is Accepted; the details its builder
+  notes add, and [The roadrunner provider](#the-roadrunner-provider), are Proposed
+  ([ADR-0027](../adr/ADR-0027-simulation-service-v0.md)).
 - **Requirement keywords:** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as described in
   [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
@@ -54,6 +56,16 @@ A module MUST use the table only when it is not NULL, `header.abi_major` is 0, `
 minor the provider implements: a later minor only appends functions to the table (and fields to the
 documents, see [Evolution](#evolution)), and a module uses an appended function only when
 `struct_size` covers it. The table lives until the process ends.
+
+In a run, the table a module receives, in the runtime's process or in a module host, is that
+process's forwarding table of the provider's ([runtime-services.md](runtime-services.md#timing)):
+the same header, every function
+calling the provider's with the same arguments and returning its result, timed for the run's
+status and timing profile. It too lives until the process ends. Its sessions and plans are the
+runtime's, each holding the provider's, and live until the module closes them with the same table;
+the kernel that `open_kernel` fills is the provider's, its functions are not timed, and the table's
+`close_kernel` is the provider's own. A table whose header is not the one the runtime was built
+with, and the tables of the contract checks, are the provider's own.
 
 ## The table
 

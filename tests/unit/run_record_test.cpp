@@ -5,6 +5,7 @@
 // asked to overwrite it.
 #include "io/output_recorder.hpp"
 #include "io/run_record.hpp"
+#include "io/timing_writer.hpp"
 #include "io/trace_writer.hpp"
 
 #include "api/validation.hpp"
@@ -55,6 +56,7 @@ using praenora::detail::prepare_output_dir;
 using praenora::detail::RunOverrides;
 using praenora::detail::RunRecordWriter;
 using praenora::detail::sha256_hex;
+using praenora::detail::TimingFileSummary;
 using praenora::detail::TraceWriter;
 using praenora::detail::ValidatedWorkflow;
 using praenora::test::named_path;
@@ -279,6 +281,58 @@ TEST(RunRecord, ValidatesAgainstSchema) {
     memory.write_started(kStartedAt);
     EXPECT_EQ(issues_of(memory.current()), "");
     EXPECT_EQ(memory.current().at("execution").at("status"), "running");
+}
+
+TEST(RunRecord, TimingsNullWithoutFile) {
+    ScratchDir dir;
+    const ValidatedWorkflow workflow = validated_single(dir.path());
+    RunSummary summary;
+    summary.final_state = WorkflowState::completed;
+    summary.ticks_completed = 3;
+    summary.fingerprint = workflow.fingerprint;
+
+    // A run without the timing profile: execution.timings is null at the end, and missing before.
+    const fs::path plain_dir = dir.path() / "plain";
+    RunRecordWriter plain(plain_dir, workflow.reproducibility, workflow.fingerprint,
+                          workflow.manifest_locations, workflow.isolation);
+    plain.write_started(kStartedAt);
+    EXPECT_FALSE(plain.current().at("execution").contains("timings"));
+    plain.write_final(summary, kStartedAt + 1, {}, status_json(workflow, WorkflowState::completed));
+    const json plain_record = json::parse(read_file(plain_dir / "run-record.json"));
+    EXPECT_EQ(issues_of(plain_record), "");
+    ASSERT_TRUE(plain_record.at("execution").contains("timings"));
+    EXPECT_TRUE(plain_record.at("execution").at("timings").is_null());
+
+    // With it: the file, its SHA-256 and its number of events, outside the hashed section.
+    const fs::path profiled_dir = dir.path() / "profiled";
+    RunRecordWriter profiled(profiled_dir, workflow.reproducibility, workflow.fingerprint,
+                             workflow.manifest_locations, workflow.isolation);
+    profiled.write_started(kStartedAt);
+    TimingFileSummary timings;
+    timings.file = "trace/timings.json";
+    timings.sha256 = sha256_hex("[\n]\n");
+    timings.events = 12;
+    profiled.write_final(summary, kStartedAt + 1, {},
+                         status_json(workflow, WorkflowState::completed), std::nullopt, timings);
+    const json profiled_record = json::parse(read_file(profiled_dir / "run-record.json"));
+    EXPECT_EQ(issues_of(profiled_record), "");
+    EXPECT_EQ(profiled_record.at("execution").at("timings"),
+              json({{"file", "trace/timings.json"},
+                    {"sha256", sha256_hex("[\n]\n")},
+                    {"events", 12}}));
+    EXPECT_EQ(profiled_record.at("reproducibility"), plain_record.at("reproducibility"));
+    EXPECT_EQ(profiled_record.at("fingerprint"), plain_record.at("fingerprint"));
+
+    // The schema takes nothing else there.
+    json wrong = profiled_record;
+    wrong["execution"]["timings"]["events"] = -1;
+    EXPECT_NE(issues_of(wrong), "");
+    wrong = profiled_record;
+    wrong["execution"]["timings"].erase("sha256");
+    EXPECT_NE(issues_of(wrong), "");
+    wrong = profiled_record;
+    wrong["execution"]["timings"]["colour"] = "blue";
+    EXPECT_NE(issues_of(wrong), "");
 }
 
 // Process isolation is not available on Windows in this version: validation refuses a step in a

@@ -146,13 +146,15 @@ void RunRecordWriter::write_started(std::int64_t started_unix_ns) {
     execution.erase("final_status");
     execution.erase("outputs");
     execution.erase("trace");
+    execution.erase("timings");
     write();
 }
 
 void RunRecordWriter::write_final(const RunSummary& summary, std::int64_t finished_unix_ns,
                                   const std::vector<OutputRecorder::FileInfo>& outputs,
                                   const std::string& final_status_json,
-                                  const std::optional<OutputRecorder::FileInfo>& trace) {
+                                  const std::optional<OutputRecorder::FileInfo>& trace,
+                                  const std::optional<TimingFileSummary>& timings) {
     if (summary.final_state != WorkflowState::completed &&
         summary.final_state != WorkflowState::stopped &&
         summary.final_state != WorkflowState::failed) {
@@ -184,6 +186,10 @@ void RunRecordWriter::write_final(const RunSummary& summary, std::int64_t finish
     } else {
         execution.erase("trace");
     }
+    execution["timings"] = timings ? json{{"file", timings->file},
+                                          {"sha256", timings->sha256},
+                                          {"events", timings->events}}
+                                   : json(nullptr);
     execution["final_status"] = std::move(final_status);
     write();
 }

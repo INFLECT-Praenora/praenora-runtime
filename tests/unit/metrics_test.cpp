@@ -19,6 +19,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <regex>
@@ -29,17 +31,23 @@
 
 using namespace std::chrono_literals;
 using nlohmann::json;
+using praenora::CallTimings;
 using praenora::ErrorCode;
 using praenora::ErrorRecord;
 using praenora::Health;
+using praenora::InvocationTimings;
+using praenora::ServiceTimings;
 using praenora::StatusSnapshot;
 using praenora::StepState;
 using praenora::StepStatus;
 using praenora::WorkflowState;
 using praenora::detail::CallOutcome;
 using praenora::detail::compute_health;
+using praenora::detail::LifecycleCall;
 using praenora::detail::metrics_json;
 using praenora::detail::MetricsRegistry;
+using praenora::detail::RunPart;
+using praenora::detail::TickParts;
 
 namespace {
 
@@ -234,6 +242,292 @@ TEST(Metrics, WorkflowProgressAndUptime) {
     const auto ended = metrics.snapshot().uptime_ns;
     std::this_thread::sleep_for(5ms);
     EXPECT_EQ(metrics.snapshot().uptime_ns, ended);
+}
+
+TEST(Metrics, TickStatisticsTrackEveryTick) {
+    MetricsRegistry metrics;
+    prepare(metrics);
+    {
+        const auto fresh = metrics.snapshot();
+        EXPECT_EQ(fresh.total_tick_duration_ns, 0);
+        EXPECT_EQ(fresh.min_tick_duration_ns, 0);
+        EXPECT_EQ(fresh.max_tick_duration_ns, 0);
+        EXPECT_EQ(fresh.mean_tick_duration_ns, 0.0);
+    }
+    metrics.record_tick(0, 1.0, 30ns);
+    metrics.record_tick(1, 2.0, 10ns);
+    metrics.record_tick(2, 3.0, 20ns);
+    const auto snapshot = metrics.snapshot();
+    EXPECT_EQ(snapshot.last_tick_duration_ns, 20);
+    EXPECT_EQ(snapshot.total_tick_duration_ns, 60);
+    EXPECT_EQ(snapshot.min_tick_duration_ns, 10);
+    EXPECT_EQ(snapshot.max_tick_duration_ns, 30);
+    EXPECT_DOUBLE_EQ(snapshot.mean_tick_duration_ns, 20.0);
+    // A negative duration counts as 0.
+    metrics.record_tick(3, 4.0, -5ns);
+    const auto after = metrics.snapshot();
+    EXPECT_EQ(after.last_tick_duration_ns, 0);
+    EXPECT_EQ(after.total_tick_duration_ns, 60);
+    EXPECT_EQ(after.min_tick_duration_ns, 0);
+    EXPECT_DOUBLE_EQ(after.mean_tick_duration_ns, 15.0);
+}
+
+TEST(Metrics, TickPartsLeaveTheRemainderAsOther) {
+    MetricsRegistry metrics;
+    prepare(metrics);
+    {
+        const auto fresh = metrics.snapshot();
+        EXPECT_EQ(fresh.timings.tick_inputs_ns, 0);
+        EXPECT_EQ(fresh.timings.tick_steps_ns, 0);
+        EXPECT_EQ(fresh.timings.tick_outputs_ns, 0);
+        EXPECT_EQ(fresh.timings.tick_other_ns, 0);
+    }
+    TickParts parts;
+    parts.inputs = 10ns;
+    parts.steps = 50ns;
+    parts.outputs = 15ns;
+    metrics.record_tick(0, 1.0, 100ns, parts);
+    auto snapshot = metrics.snapshot();
+    EXPECT_EQ(snapshot.timings.tick_inputs_ns, 10);
+    EXPECT_EQ(snapshot.timings.tick_steps_ns, 50);
+    EXPECT_EQ(snapshot.timings.tick_outputs_ns, 15);
+    EXPECT_EQ(snapshot.timings.tick_other_ns, 25);
+    // The parts add up over the ticks. Parts that add up to more than the tick leave no
+    // remainder, and a negative part counts as 0.
+    TickParts more;
+    more.inputs = 40ns;
+    more.steps = 50ns;
+    more.outputs = -3ns;
+    metrics.record_tick(1, 2.0, 60ns, more);
+    snapshot = metrics.snapshot();
+    EXPECT_EQ(snapshot.timings.tick_inputs_ns, 50);
+    EXPECT_EQ(snapshot.timings.tick_steps_ns, 100);
+    EXPECT_EQ(snapshot.timings.tick_outputs_ns, 15);
+    EXPECT_EQ(snapshot.timings.tick_other_ns, 25);
+    EXPECT_EQ(snapshot.total_tick_duration_ns, 160);
+    // A tick recorded without parts is all remainder.
+    metrics.record_tick(2, 3.0, 7ns);
+    EXPECT_EQ(metrics.snapshot().timings.tick_other_ns, 32);
+}
+
+TEST(Metrics, InvocationPartsAddUp) {
+    MetricsRegistry metrics;
+    prepare(metrics);
+    {
+        const StatusSnapshot before = metrics.snapshot();
+        const InvocationTimings& fresh = step(before, "a").timings.invocations;
+        EXPECT_EQ(fresh.prepare_ns, 0);
+        EXPECT_EQ(fresh.module_ns, 0);
+        EXPECT_EQ(fresh.validation_ns, 0);
+    }
+    InvocationTimings first;
+    first.prepare_ns = 1;
+    first.library_wait_ns = 2;
+    first.transport_ns = 3;
+    first.module_ns = 4;
+    first.services_ns = 5;
+    first.check_ns = 6;
+    first.validation_ns = 7;
+    InvocationTimings second;
+    second.prepare_ns = 10;
+    second.module_ns = 40;
+    second.check_ns = -1; // counts as 0
+    metrics.record_invocation("a", CallOutcome::succeeded, 100ns, 1, std::nullopt, first);
+    metrics.record_invocation("a", CallOutcome::failed, 100ns, 2, std::nullopt, second);
+    // Without parts, as the engine calls it today, nothing is added.
+    metrics.record_invocation("a", CallOutcome::succeeded, 100ns, 3, std::nullopt);
+    const auto snapshot = metrics.snapshot();
+    const InvocationTimings& total = step(snapshot, "a").timings.invocations;
+    EXPECT_EQ(total.prepare_ns, 11);
+    EXPECT_EQ(total.library_wait_ns, 2);
+    EXPECT_EQ(total.transport_ns, 3);
+    EXPECT_EQ(total.module_ns, 44);
+    EXPECT_EQ(total.services_ns, 5);
+    EXPECT_EQ(total.check_ns, 6);
+    EXPECT_EQ(total.validation_ns, 7);
+    EXPECT_EQ(step(snapshot, "a").invocations, 3u);
+    const InvocationTimings& other = step(snapshot, "b").timings.invocations;
+    EXPECT_EQ(other.prepare_ns, 0);
+    EXPECT_EQ(other.module_ns, 0);
+}
+
+TEST(Metrics, LifecycleCallsAreRecordedOnce) {
+    MetricsRegistry metrics;
+    prepare(metrics);
+    {
+        const StatusSnapshot before = metrics.snapshot();
+        const auto& timings = step(before, "a").timings;
+        EXPECT_FALSE(timings.load_ns.has_value());
+        EXPECT_FALSE(timings.create.has_value());
+        EXPECT_FALSE(timings.initialize.has_value());
+        EXPECT_FALSE(timings.finalize.has_value());
+        EXPECT_FALSE(timings.destroy.has_value());
+    }
+    CallTimings created;
+    created.outcome = "succeeded";
+    created.duration_ns = 900;
+    created.library_wait_ns = 100;
+    created.transport_ns = 200;
+    created.module_ns = 500;
+    created.services_ns = 50;
+    metrics.record_call("a", LifecycleCall::create, created);
+    CallTimings initialized;
+    initialized.outcome = "failed";
+    initialized.duration_ns = 40;
+    initialized.module_ns = -7; // counts as 0
+    metrics.record_call("a", LifecycleCall::initialize, initialized);
+    metrics.record_load("a", 1234ns);
+    const auto snapshot = metrics.snapshot();
+    const auto& timings = step(snapshot, "a").timings;
+    ASSERT_TRUE(timings.load_ns.has_value());
+    EXPECT_EQ(*timings.load_ns, 1234);
+    ASSERT_TRUE(timings.create.has_value());
+    EXPECT_EQ(timings.create->outcome, "succeeded");
+    EXPECT_EQ(timings.create->duration_ns, 900);
+    EXPECT_EQ(timings.create->library_wait_ns, 100);
+    EXPECT_EQ(timings.create->transport_ns, 200);
+    EXPECT_EQ(timings.create->module_ns, 500);
+    EXPECT_EQ(timings.create->services_ns, 50);
+    ASSERT_TRUE(timings.initialize.has_value());
+    EXPECT_EQ(timings.initialize->outcome, "failed");
+    EXPECT_EQ(timings.initialize->duration_ns, 40);
+    EXPECT_EQ(timings.initialize->module_ns, 0);
+    // A call not made yet is unset, and so is everything of a step that never got that far.
+    EXPECT_FALSE(timings.finalize.has_value());
+    EXPECT_FALSE(timings.destroy.has_value());
+    EXPECT_FALSE(step(snapshot, "b").timings.create.has_value());
+    EXPECT_FALSE(step(snapshot, "b").timings.load_ns.has_value());
+
+    metrics.record_call("a", LifecycleCall::finalize, created);
+    metrics.record_call("a", LifecycleCall::destroy, created);
+    const StatusSnapshot after = metrics.snapshot();
+    const auto& later = step(after, "a").timings;
+    EXPECT_TRUE(later.finalize.has_value());
+    EXPECT_TRUE(later.destroy.has_value());
+    // A load is measured once: a negative duration counts as 0.
+    metrics.record_load("b", -1ns);
+    EXPECT_EQ(*step(metrics.snapshot(), "b").timings.load_ns, 0);
+}
+
+TEST(Metrics, ServiceTimesAccumulatePerKey) {
+    MetricsRegistry metrics;
+    prepare(metrics);
+    EXPECT_TRUE(step(metrics.snapshot(), "a").timings.services.empty());
+    ServiceTimings first;
+    first.calls = 2;
+    first.total_ns = 300;
+    ServiceTimings second;
+    second.calls = 1;
+    second.total_ns = 50;
+    second.lookups = 1;
+    second.lookup_ns = 70;
+    metrics.add_service_time("a", "praenora.simulation@0", first);
+    metrics.add_service_time("a", "praenora.simulation@0", second);
+    ServiceTimings lookup;
+    lookup.lookups = 1;
+    lookup.lookup_ns = 9;
+    metrics.add_service_time("a", "praenora.model-conversion@0", lookup);
+    const auto snapshot = metrics.snapshot();
+    const auto& services = step(snapshot, "a").timings.services;
+    ASSERT_EQ(services.size(), 2u);
+    // Sorted by key.
+    EXPECT_EQ(services.begin()->first, "praenora.model-conversion@0");
+    EXPECT_EQ(services.rbegin()->first, "praenora.simulation@0");
+    const ServiceTimings& simulation = services.at("praenora.simulation@0");
+    EXPECT_EQ(simulation.calls, 3u);
+    EXPECT_EQ(simulation.total_ns, 350);
+    EXPECT_EQ(simulation.lookups, 1u);
+    EXPECT_EQ(simulation.lookup_ns, 70);
+    const ServiceTimings& conversion = services.at("praenora.model-conversion@0");
+    EXPECT_EQ(conversion.calls, 0u);
+    EXPECT_EQ(conversion.total_ns, 0);
+    EXPECT_EQ(conversion.lookups, 1u);
+    EXPECT_EQ(conversion.lookup_ns, 9);
+    EXPECT_TRUE(step(snapshot, "b").timings.services.empty());
+}
+
+TEST(Metrics, RunPartsStartNull) {
+    MetricsRegistry metrics;
+    prepare(metrics);
+    {
+        const StatusSnapshot before = metrics.snapshot();
+        const auto& timings = before.timings;
+        EXPECT_FALSE(timings.open_ns.has_value());
+        EXPECT_FALSE(timings.start_ns.has_value());
+        EXPECT_FALSE(timings.providers_ns.has_value());
+        EXPECT_FALSE(timings.teardown_ns.has_value());
+    }
+    metrics.set_run_part(RunPart::open, 11ns);
+    metrics.set_run_part(RunPart::start, 22ns);
+    metrics.set_run_part(RunPart::providers, 33ns);
+    auto timings = metrics.snapshot().timings;
+    EXPECT_EQ(timings.open_ns, std::optional<std::int64_t>(11));
+    EXPECT_EQ(timings.start_ns, std::optional<std::int64_t>(22));
+    EXPECT_EQ(timings.providers_ns, std::optional<std::int64_t>(33));
+    EXPECT_FALSE(timings.teardown_ns.has_value());
+    metrics.set_run_part(RunPart::teardown, -4ns);
+    timings = metrics.snapshot().timings;
+    EXPECT_EQ(timings.teardown_ns, std::optional<std::int64_t>(0));
+}
+
+TEST(Metrics, TimingTotalsSaturate) {
+    // The parts and service times of calls into a module host come from its reports, whose amounts
+    // may be as large as 2^63 - 1 ns and 2^53 - 1 calls: their totals stop there instead of
+    // overflowing, the counts at the largest a status snapshot holds.
+    MetricsRegistry metrics;
+    prepare(metrics);
+    constexpr std::int64_t largest = std::numeric_limits<std::int64_t>::max();
+    InvocationTimings parts;
+    parts.services_ns = largest;
+    parts.transport_ns = largest;
+    parts.module_ns = 5;
+    for (int i = 0; i < 3; ++i) {
+        metrics.record_invocation("a", CallOutcome::succeeded, 1ms, 1000, std::nullopt, parts);
+    }
+    ServiceTimings used;
+    constexpr std::uint64_t count = (std::uint64_t{1} << 53) - 1;
+    used.calls = count;
+    used.total_ns = largest;
+    used.lookups = count;
+    used.lookup_ns = largest;
+    for (int i = 0; i < 3; ++i) {
+        metrics.add_service_time("a", "praenora.simulation@0", used);
+    }
+    const auto snapshot = metrics.snapshot();
+    const auto& a = step(snapshot, "a");
+    EXPECT_EQ(a.timings.invocations.services_ns, largest);
+    EXPECT_EQ(a.timings.invocations.transport_ns, largest);
+    EXPECT_EQ(a.timings.invocations.module_ns, 15);
+    const ServiceTimings& simulation = a.timings.services.at("praenora.simulation@0");
+    EXPECT_EQ(simulation.calls, count);
+    EXPECT_EQ(simulation.total_ns, largest);
+    EXPECT_EQ(simulation.lookups, count);
+    EXPECT_EQ(simulation.lookup_ns, largest);
+    expect_valid_status_document(json::parse(snapshot.to_json()));
+}
+
+TEST(Metrics, UnknownStepIsRefused) {
+    MetricsRegistry metrics;
+    prepare(metrics);
+    const auto refused = [](const std::function<void()>& call) {
+        try {
+            call();
+            ADD_FAILURE() << "an unregistered step was accepted";
+        } catch (const praenora::Error& e) {
+            EXPECT_EQ(e.code(), ErrorCode::INVALID_ARGUMENT);
+        }
+    };
+    refused([&] {
+        metrics.record_invocation("zz", CallOutcome::succeeded, 1ms, 1, std::nullopt,
+                                  InvocationTimings{});
+    });
+    refused([&] { metrics.record_call("zz", LifecycleCall::create, CallTimings{}); });
+    refused([&] { metrics.record_load("zz", 1ms); });
+    refused([&] { metrics.add_service_time("zz", "praenora.simulation@0", ServiceTimings{}); });
+    // Nothing was added to the steps that exist.
+    const auto snapshot = metrics.snapshot();
+    EXPECT_FALSE(step(snapshot, "a").timings.create.has_value());
+    EXPECT_TRUE(step(snapshot, "a").timings.services.empty());
 }
 
 TEST(Metrics, SnapshotIsConsistentUnderConcurrency) {
@@ -453,6 +747,135 @@ TEST(StatusJson, ValidatesAgainstSchema) {
     EXPECT_EQ(crashed.at("steps").at(1).at("state"), "crashed");
 }
 
+TEST(StatusJson, WritesEveryTimingKey) {
+    // Nothing measured: every key is there, null where the part is not measured yet.
+    MetricsRegistry metrics;
+    prepare(metrics);
+    const json fresh = json::parse(metrics.snapshot().to_json());
+    expect_valid_status_document(fresh);
+    const json& workflow = fresh.at("workflow");
+    for (const char* key : {"total_tick_duration_ns", "min_tick_duration_ns",
+                            "max_tick_duration_ns"}) {
+        EXPECT_EQ(workflow.at(key), 0) << key;
+    }
+    EXPECT_TRUE(workflow.at("mean_tick_duration_ns").is_number());
+    EXPECT_EQ(workflow.at("mean_tick_duration_ns"), 0.0);
+    const json& run = workflow.at("timings");
+    EXPECT_EQ(run.size(), 8u);
+    for (const char* key : {"open_ns", "start_ns", "providers_ns", "teardown_ns"}) {
+        ASSERT_TRUE(run.contains(key)) << key;
+        EXPECT_EQ(run.at(key), nullptr) << key;
+    }
+    for (const char* key : {"tick_inputs_ns", "tick_steps_ns", "tick_outputs_ns",
+                            "tick_other_ns"}) {
+        ASSERT_TRUE(run.contains(key)) << key;
+        EXPECT_EQ(run.at(key), 0) << key;
+    }
+    const json& idle = fresh.at("steps").at(0).at("timings");
+    EXPECT_EQ(idle.size(), 4u);
+    EXPECT_EQ(idle.at("load_ns"), nullptr);
+    ASSERT_TRUE(idle.at("calls").is_object());
+    EXPECT_EQ(idle.at("calls").size(), 4u);
+    for (const char* call : {"create", "initialize", "finalize", "destroy"}) {
+        ASSERT_TRUE(idle.at("calls").contains(call)) << call;
+        EXPECT_EQ(idle.at("calls").at(call), nullptr) << call;
+    }
+    const json& zeros = idle.at("invocations");
+    EXPECT_EQ(zeros.size(), 7u);
+    for (const char* key : {"prepare_ns", "library_wait_ns", "transport_ns", "module_ns",
+                            "services_ns", "check_ns", "validation_ns"}) {
+        ASSERT_TRUE(zeros.contains(key)) << key;
+        EXPECT_EQ(zeros.at(key), 0) << key;
+    }
+    EXPECT_EQ(idle.at("services"), json::object());
+
+    // Everything measured.
+    metrics.mark_started(1700000000000000000);
+    metrics.set_run_part(RunPart::open, 1000ns);
+    metrics.set_run_part(RunPart::start, 2000ns);
+    metrics.set_run_part(RunPart::providers, 300ns);
+    metrics.set_run_part(RunPart::teardown, 4000ns);
+    TickParts parts;
+    parts.inputs = 10ns;
+    parts.steps = 50ns;
+    parts.outputs = 15ns;
+    metrics.record_tick(0, 1.0, 100ns, parts);
+    metrics.record_tick(1, 2.0, 80ns, parts);
+    metrics.record_load("a", 700ns);
+    CallTimings call;
+    call.outcome = "succeeded";
+    call.duration_ns = 900;
+    call.library_wait_ns = 100;
+    call.transport_ns = 200;
+    call.module_ns = 500;
+    call.services_ns = 50;
+    metrics.record_call("a", LifecycleCall::create, call);
+    call.outcome = "timed_out";
+    metrics.record_call("a", LifecycleCall::finalize, call);
+    InvocationTimings invocation;
+    invocation.prepare_ns = 1;
+    invocation.library_wait_ns = 2;
+    invocation.transport_ns = 3;
+    invocation.module_ns = 4;
+    invocation.services_ns = 5;
+    invocation.check_ns = 6;
+    invocation.validation_ns = 7;
+    metrics.record_invocation("a", CallOutcome::succeeded, 100ns, 1, std::nullopt, invocation);
+    ServiceTimings service;
+    service.calls = 3;
+    service.total_ns = 90;
+    service.lookups = 1;
+    service.lookup_ns = 8;
+    metrics.add_service_time("a", "praenora.simulation@0", service);
+    metrics.add_service_time("a", "praenora.model-conversion@0", service);
+    const json full = json::parse(metrics.snapshot().to_json());
+    expect_valid_status_document(full);
+    const json& measured = full.at("workflow");
+    EXPECT_EQ(measured.at("total_tick_duration_ns"), 180);
+    EXPECT_EQ(measured.at("min_tick_duration_ns"), 80);
+    EXPECT_EQ(measured.at("max_tick_duration_ns"), 100);
+    EXPECT_EQ(measured.at("mean_tick_duration_ns"), 90.0);
+    EXPECT_EQ(measured.at("timings"),
+              json::parse(R"({"open_ns":1000,"start_ns":2000,"providers_ns":300,
+                              "teardown_ns":4000,"tick_inputs_ns":20,"tick_steps_ns":100,
+                              "tick_outputs_ns":30,"tick_other_ns":30})"));
+    const json& timings = full.at("steps").at(0).at("timings");
+    EXPECT_EQ(timings.at("load_ns"), 700);
+    EXPECT_EQ(timings.at("calls").at("create"),
+              json::parse(R"({"outcome":"succeeded","duration_ns":900,"library_wait_ns":100,
+                              "transport_ns":200,"module_ns":500,"services_ns":50})"));
+    EXPECT_EQ(timings.at("calls").at("finalize").at("outcome"), "timed_out");
+    EXPECT_EQ(timings.at("calls").at("initialize"), nullptr);
+    EXPECT_EQ(timings.at("calls").at("destroy"), nullptr);
+    EXPECT_EQ(timings.at("invocations"),
+              json::parse(R"({"prepare_ns":1,"library_wait_ns":2,"transport_ns":3,"module_ns":4,
+                              "services_ns":5,"check_ns":6,"validation_ns":7})"));
+    EXPECT_EQ(timings.at("services"),
+              json::parse(R"({"praenora.model-conversion@0":{"calls":3,"total_ns":90,
+                                                              "lookups":1,"lookup_ns":8},
+                              "praenora.simulation@0":{"calls":3,"total_ns":90,
+                                                       "lookups":1,"lookup_ns":8}})"));
+    // The second step has none of it.
+    EXPECT_EQ(full.at("steps").at(1).at("timings").at("load_ns"), nullptr);
+}
+
+TEST(StatusJson, CallOutcomeNamesAreTheSchemasOutcomes) {
+    // A lifecycle call's outcome is to_string() of its CallOutcome: every one is a name that the
+    // status-snapshot schema lists, in the schema's order, and the schema lists no other.
+    const json schema = json::parse(praenora::detail::SchemaRegistry::builtin().text_for_kind(
+        "status-snapshot", praenora::detail::parse_semver("0.1.0")));
+    const json& names =
+        schema.at("definitions").at("call_timings").at("properties").at("outcome").at("enum");
+    std::vector<std::string> outcomes;
+    for (const CallOutcome outcome :
+         {CallOutcome::succeeded, CallOutcome::failed, CallOutcome::timed_out,
+          CallOutcome::cancelled, CallOutcome::unresponsive, CallOutcome::refused,
+          CallOutcome::crashed}) {
+        outcomes.push_back(praenora::detail::to_string(outcome));
+    }
+    EXPECT_EQ(json(outcomes), names);
+}
+
 TEST(StatusJson, ErrorRecordKeepsTheLocationAndDetailsOfItsError) {
     using praenora::Error;
     using praenora::SourceLocation;
@@ -543,9 +966,12 @@ TEST(MetricsJson, HasOtelStyleNames) {
         EXPECT_TRUE(point.at("attributes").is_object()) << point.dump();
         EXPECT_NE(point.contains("value"), point.contains("summary")) << point.dump();
     }
+    // Nothing was measured of the calls, the module loads, the services, the start and the
+    // teardown, so no point is there for them.
     EXPECT_EQ(names, (std::set<std::string>{
                          "praenora.step.invocations", "praenora.step.invocation.duration",
-                         "praenora.workflow.ticks", "praenora.workflow.tick.duration",
+                         "praenora.step.invocation.time", "praenora.workflow.ticks",
+                         "praenora.workflow.tick.duration", "praenora.workflow.tick.time",
                          "praenora.workflow.uptime"}));
 
     // One invocation counter per step and outcome, zeros included.
@@ -555,13 +981,13 @@ TEST(MetricsJson, HasOtelStyleNames) {
         const json& attributes = point.at("attributes");
         if (point.at("name") == "praenora.step.invocations") {
             EXPECT_EQ(point.at("kind"), "counter");
-            counters[attributes.at("step").get<std::string>() + "/" +
-                     attributes.at("outcome").get<std::string>()] = point.at("value");
-            EXPECT_EQ(attributes.at("module"),
-                      attributes.at("step") == "a" ? "fx-echo@0.1.0" : "fx-slow@0.1.0");
+            counters[attributes.at("praenora.step").get<std::string>() + "/" +
+                     attributes.at("praenora.outcome").get<std::string>()] = point.at("value");
+            EXPECT_EQ(attributes.at("praenora.module"),
+                      attributes.at("praenora.step") == "a" ? "fx-echo@0.1.0" : "fx-slow@0.1.0");
         }
         if (point.at("name") == "praenora.step.invocation.duration" &&
-            attributes.at("step") == "a") {
+            attributes.at("praenora.step") == "a") {
             EXPECT_EQ(point.at("unit"), "ns");
             EXPECT_EQ(point.at("kind"), "summary");
             summary_a = point.at("summary");
@@ -570,7 +996,10 @@ TEST(MetricsJson, HasOtelStyleNames) {
             EXPECT_EQ(point.at("value"), 1);
         }
         if (point.at("name") == "praenora.workflow.tick.duration") {
-            EXPECT_EQ(point.at("value"), 7000);
+            EXPECT_EQ(point.at("kind"), "summary");
+            EXPECT_EQ(point.at("unit"), "ns");
+            EXPECT_EQ(point.at("summary"),
+                      json::parse(R"({"count":1,"sum":7000,"min":7000,"max":7000,"last":7000})"));
         }
     }
     EXPECT_EQ(counters.size(), 8u);
@@ -579,4 +1008,301 @@ TEST(MetricsJson, HasOtelStyleNames) {
     EXPECT_EQ(counters.at("a/failed"), 0);
     EXPECT_EQ(counters.at("b/cancelled"), 0);
     EXPECT_EQ(summary_a, json::parse(R"({"count":3,"sum":60,"min":10,"max":30,"last":20})"));
+}
+
+// Every attribute key of a point carries the prefix praenora.: the step points have
+// praenora.step, praenora.module and (the counters) praenora.outcome, the workflow points
+// praenora.workflow, the points of the parts praenora.part, and nothing else.
+TEST(MetricsJson, EveryAttributeKeyHasThePrefix) {
+    MetricsRegistry metrics;
+    prepare(metrics);
+    metrics.mark_started(1700000000000000000);
+    metrics.set_workflow_state(WorkflowState::running);
+    metrics.record_invocation("a", CallOutcome::succeeded, 10ns, 1, std::nullopt);
+    metrics.record_tick(0, 1.0, 7us);
+    const json document = json::parse(metrics_json(metrics.snapshot()));
+    std::vector<json> counters, summaries, workflow_points;
+    for (const json& point : document.at("metrics")) {
+        const json& attributes = point.at("attributes");
+        for (const auto& attribute : attributes.items()) {
+            EXPECT_EQ(attribute.key().rfind("praenora.", 0), 0u) << point.dump();
+        }
+        const std::string name = point.at("name").get<std::string>();
+        if (name == "praenora.step.invocations") {
+            counters.push_back(attributes);
+        } else if (name == "praenora.step.invocation.duration") {
+            summaries.push_back(attributes);
+        } else if (name == "praenora.step.invocation.time") {
+            EXPECT_EQ(attributes.size(), 3u) << point.dump();
+            EXPECT_TRUE(attributes.contains("praenora.part")) << point.dump();
+        } else if (name == "praenora.workflow.tick.time") {
+            EXPECT_EQ(attributes.size(), 2u) << point.dump();
+            EXPECT_TRUE(attributes.contains("praenora.part")) << point.dump();
+        } else {
+            workflow_points.push_back(attributes);
+        }
+    }
+    ASSERT_EQ(counters.size(), 8u);
+    EXPECT_EQ(counters.front(), json({{"praenora.step", "a"},
+                                      {"praenora.module", "fx-echo@0.1.0"},
+                                      {"praenora.outcome", "succeeded"}}));
+    EXPECT_EQ(counters.back(), json({{"praenora.step", "b"},
+                                     {"praenora.module", "fx-slow@0.1.0"},
+                                     {"praenora.outcome", "cancelled"}}));
+    EXPECT_EQ(
+        summaries,
+        (std::vector<json>{json({{"praenora.step", "a"}, {"praenora.module", "fx-echo@0.1.0"}}),
+                           json({{"praenora.step", "b"}, {"praenora.module", "fx-slow@0.1.0"}})}));
+    ASSERT_EQ(workflow_points.size(), 3u);
+    for (const json& attributes : workflow_points) {
+        EXPECT_EQ(attributes, json({{"praenora.workflow", "test.chain@0.1.0"}}));
+    }
+}
+
+namespace {
+
+// The points of `snapshot`'s metrics_json() named `name`, in their order.
+std::vector<json> points_named(const StatusSnapshot& snapshot, const std::string& name) {
+    std::vector<json> found;
+    const json document = json::parse(metrics_json(snapshot));
+    for (const json& point : document.at("metrics")) {
+        if (point.at("name") == name) {
+            found.push_back(point);
+        }
+    }
+    return found;
+}
+
+CallTimings call_timings(std::int64_t duration_ns) {
+    CallTimings call;
+    call.outcome = "succeeded";
+    call.duration_ns = duration_ns;
+    return call;
+}
+
+} // namespace
+
+TEST(MetricsJson, InvocationTimePointPerPart) {
+    MetricsRegistry metrics;
+    prepare(metrics);
+    InvocationTimings parts;
+    parts.prepare_ns = 1;
+    parts.library_wait_ns = 2;
+    parts.transport_ns = 3;
+    parts.module_ns = 4;
+    parts.services_ns = 5;
+    parts.check_ns = 6;
+    parts.validation_ns = 7;
+    metrics.record_invocation("a", CallOutcome::succeeded, 100ns, 1, std::nullopt, parts);
+    metrics.record_invocation("a", CallOutcome::succeeded, 100ns, 2, std::nullopt, parts);
+
+    // Seven points per step, in the order of the parts, zeros included (step b was never invoked).
+    const std::vector<json> points =
+        points_named(metrics.snapshot(), "praenora.step.invocation.time");
+    ASSERT_EQ(points.size(), 14u);
+    const char* part_names[] = {"prepare",  "library_wait", "transport", "module",
+                                "services", "check",        "validation"};
+    for (std::size_t i = 0; i < 14; ++i) {
+        const json& point = points[i];
+        const bool first_step = i < 7;
+        EXPECT_EQ(point.at("kind"), "counter") << point.dump();
+        EXPECT_EQ(point.at("unit"), "ns") << point.dump();
+        EXPECT_EQ(point.at("attributes"),
+                  json({{"praenora.step", first_step ? "a" : "b"},
+                        {"praenora.module", first_step ? "fx-echo@0.1.0" : "fx-slow@0.1.0"},
+                        {"praenora.part", part_names[i % 7]}}))
+            << point.dump();
+        // Each part's total over the two invocations.
+        EXPECT_EQ(point.at("value"), first_step ? 2 * static_cast<std::int64_t>(i + 1) : 0)
+            << point.dump();
+    }
+}
+
+TEST(MetricsJson, CallDurationOnlyForCallsMade) {
+    MetricsRegistry metrics;
+    prepare(metrics);
+    EXPECT_TRUE(points_named(metrics.snapshot(), "praenora.step.call.duration").empty());
+
+    metrics.record_call("a", LifecycleCall::create, call_timings(900));
+    metrics.record_call("a", LifecycleCall::finalize, call_timings(300));
+    const std::vector<json> points =
+        points_named(metrics.snapshot(), "praenora.step.call.duration");
+    ASSERT_EQ(points.size(), 2u);
+    EXPECT_EQ(points[0].at("kind"), "gauge");
+    EXPECT_EQ(points[0].at("unit"), "ns");
+    EXPECT_EQ(points[0].at("attributes"), json({{"praenora.step", "a"},
+                                                {"praenora.module", "fx-echo@0.1.0"},
+                                                {"praenora.call", "create"}}));
+    EXPECT_EQ(points[0].at("value"), 900);
+    EXPECT_EQ(points[1].at("attributes").at("praenora.call"), "finalize");
+    EXPECT_EQ(points[1].at("value"), 300);
+
+    // The other calls follow in the order create, initialize, finalize, destroy.
+    metrics.record_call("a", LifecycleCall::destroy, call_timings(40));
+    metrics.record_call("a", LifecycleCall::initialize, call_timings(500));
+    metrics.record_call("b", LifecycleCall::create, call_timings(0));
+    std::vector<std::string> seen;
+    for (const json& point : points_named(metrics.snapshot(), "praenora.step.call.duration")) {
+        seen.push_back(point.at("attributes").at("praenora.step").get<std::string>() + "/" +
+                       point.at("attributes").at("praenora.call").get<std::string>());
+    }
+    EXPECT_EQ(seen, (std::vector<std::string>{"a/create", "a/initialize", "a/finalize",
+                                               "a/destroy", "b/create"}));
+}
+
+TEST(MetricsJson, LoadDurationOnceMeasured) {
+    MetricsRegistry metrics;
+    prepare(metrics);
+    EXPECT_TRUE(points_named(metrics.snapshot(), "praenora.step.load.duration").empty());
+
+    metrics.record_load("b", 700ns);
+    const std::vector<json> points =
+        points_named(metrics.snapshot(), "praenora.step.load.duration");
+    ASSERT_EQ(points.size(), 1u);
+    EXPECT_EQ(points[0].at("kind"), "gauge");
+    EXPECT_EQ(points[0].at("unit"), "ns");
+    EXPECT_EQ(points[0].at("attributes"), json({{"praenora.step", "b"},
+                                                {"praenora.module", "fx-slow@0.1.0"}}));
+    EXPECT_EQ(points[0].at("value"), 700);
+
+    // A load that took no time is measured all the same.
+    metrics.record_load("a", 0ns);
+    EXPECT_EQ(points_named(metrics.snapshot(), "praenora.step.load.duration").size(), 2u);
+}
+
+TEST(MetricsJson, ServicePointsPerService) {
+    MetricsRegistry metrics;
+    prepare(metrics);
+    EXPECT_TRUE(points_named(metrics.snapshot(), "praenora.step.service.calls").empty());
+    EXPECT_TRUE(points_named(metrics.snapshot(), "praenora.step.service.time").empty());
+
+    ServiceTimings simulation;
+    simulation.calls = 3;
+    simulation.total_ns = 90;
+    simulation.lookups = 1;
+    simulation.lookup_ns = 8;
+    ServiceTimings conversion;
+    conversion.calls = 0;
+    conversion.total_ns = 0;
+    conversion.lookups = 2;
+    conversion.lookup_ns = 5;
+    metrics.add_service_time("a", "praenora.simulation@0", simulation);
+    metrics.add_service_time("a", "praenora.model-conversion@0", conversion);
+
+    // One point of each name per service of the step, in the order of the keys; the lookups are
+    // in no point.
+    const StatusSnapshot snapshot = metrics.snapshot();
+    const std::vector<json> calls = points_named(snapshot, "praenora.step.service.calls");
+    const std::vector<json> time = points_named(snapshot, "praenora.step.service.time");
+    ASSERT_EQ(calls.size(), 2u);
+    ASSERT_EQ(time.size(), 2u);
+    const std::pair<const char*, std::pair<int, int>> expected[] = {
+        {"praenora.model-conversion@0", {0, 0}}, {"praenora.simulation@0", {3, 90}}};
+    for (std::size_t i = 0; i < 2; ++i) {
+        EXPECT_EQ(calls[i].at("kind"), "counter");
+        EXPECT_EQ(calls[i].at("unit"), "{call}");
+        EXPECT_EQ(calls[i].at("attributes"), json({{"praenora.step", "a"},
+                                                   {"praenora.module", "fx-echo@0.1.0"},
+                                                   {"praenora.service", expected[i].first}}));
+        EXPECT_EQ(calls[i].at("value"), expected[i].second.first);
+        EXPECT_EQ(time[i].at("kind"), "counter");
+        EXPECT_EQ(time[i].at("unit"), "ns");
+        EXPECT_EQ(time[i].at("attributes"), calls[i].at("attributes"));
+        EXPECT_EQ(time[i].at("value"), expected[i].second.second);
+    }
+}
+
+TEST(MetricsJson, TickDurationIsASummary) {
+    MetricsRegistry metrics;
+    prepare(metrics);
+    metrics.mark_started(1700000000000000000);
+    metrics.record_tick(0, 1.0, 100ns);
+    metrics.record_tick(1, 2.0, 40ns);
+    metrics.record_tick(2, 3.0, 70ns);
+    const StatusSnapshot snapshot = metrics.snapshot();
+    const std::vector<json> points = points_named(snapshot, "praenora.workflow.tick.duration");
+    ASSERT_EQ(points.size(), 1u);
+    EXPECT_EQ(points[0].at("kind"), "summary");
+    EXPECT_EQ(points[0].at("unit"), "ns");
+    EXPECT_FALSE(points[0].contains("value"));
+    EXPECT_EQ(points[0].at("attributes"), json({{"praenora.workflow", "test.chain@0.1.0"}}));
+    EXPECT_EQ(points[0].at("summary"),
+              json::parse(R"({"count":3,"sum":210,"min":40,"max":100,"last":70})"));
+    EXPECT_EQ(points[0].at("summary").at("count"), snapshot.ticks_completed);
+    EXPECT_EQ(points[0].at("summary").at("sum"), snapshot.total_tick_duration_ns);
+    EXPECT_EQ(points[0].at("summary").at("min"), snapshot.min_tick_duration_ns);
+    EXPECT_EQ(points[0].at("summary").at("max"), snapshot.max_tick_duration_ns);
+    EXPECT_EQ(points[0].at("summary").at("last"), snapshot.last_tick_duration_ns);
+
+    // Before the first tick: all zeros.
+    MetricsRegistry idle;
+    prepare(idle);
+    EXPECT_EQ(points_named(idle.snapshot(), "praenora.workflow.tick.duration")
+                  .at(0)
+                  .at("summary"),
+              json::parse(R"({"count":0,"sum":0,"min":0,"max":0,"last":0})"));
+}
+
+TEST(MetricsJson, TickTimePerPart) {
+    MetricsRegistry metrics;
+    prepare(metrics);
+    metrics.mark_started(1700000000000000000);
+    TickParts parts;
+    parts.inputs = 10ns;
+    parts.steps = 50ns;
+    parts.outputs = 15ns;
+    metrics.record_tick(0, 1.0, 100ns, parts);
+    metrics.record_tick(1, 2.0, 100ns, parts);
+
+    // Totals over the ticks, in the order inputs, steps, outputs, other (what is left).
+    const std::vector<json> points =
+        points_named(metrics.snapshot(), "praenora.workflow.tick.time");
+    ASSERT_EQ(points.size(), 4u);
+    const std::pair<const char*, int> expected[] = {
+        {"inputs", 20}, {"steps", 100}, {"outputs", 30}, {"other", 50}};
+    for (std::size_t i = 0; i < 4; ++i) {
+        EXPECT_EQ(points[i].at("kind"), "counter");
+        EXPECT_EQ(points[i].at("unit"), "ns");
+        EXPECT_EQ(points[i].at("attributes"), json({{"praenora.workflow", "test.chain@0.1.0"},
+                                                    {"praenora.part", expected[i].first}}));
+        EXPECT_EQ(points[i].at("value"), expected[i].second) << expected[i].first;
+    }
+
+    // Before the first tick the four points are there, with zeros.
+    MetricsRegistry idle;
+    prepare(idle);
+    const std::vector<json> zeros = points_named(idle.snapshot(), "praenora.workflow.tick.time");
+    ASSERT_EQ(zeros.size(), 4u);
+    for (const json& point : zeros) {
+        EXPECT_EQ(point.at("value"), 0);
+    }
+}
+
+TEST(MetricsJson, StartAndTeardownOnceMeasured) {
+    MetricsRegistry metrics;
+    prepare(metrics);
+    metrics.set_run_part(RunPart::open, 1000ns);
+    metrics.set_run_part(RunPart::providers, 300ns);
+    // The open and the providers are in the status snapshot only.
+    EXPECT_TRUE(points_named(metrics.snapshot(), "praenora.workflow.start.duration").empty());
+    EXPECT_TRUE(points_named(metrics.snapshot(), "praenora.workflow.teardown.duration").empty());
+
+    metrics.set_run_part(RunPart::start, 2000ns);
+    const std::vector<json> started =
+        points_named(metrics.snapshot(), "praenora.workflow.start.duration");
+    ASSERT_EQ(started.size(), 1u);
+    EXPECT_EQ(started[0].at("kind"), "gauge");
+    EXPECT_EQ(started[0].at("unit"), "ns");
+    EXPECT_EQ(started[0].at("attributes"), json({{"praenora.workflow", "test.chain@0.1.0"}}));
+    EXPECT_EQ(started[0].at("value"), 2000);
+    EXPECT_TRUE(points_named(metrics.snapshot(), "praenora.workflow.teardown.duration").empty());
+
+    metrics.set_run_part(RunPart::teardown, 4000ns);
+    const std::vector<json> torn_down =
+        points_named(metrics.snapshot(), "praenora.workflow.teardown.duration");
+    ASSERT_EQ(torn_down.size(), 1u);
+    EXPECT_EQ(torn_down[0].at("kind"), "gauge");
+    EXPECT_EQ(torn_down[0].at("unit"), "ns");
+    EXPECT_EQ(torn_down[0].at("attributes"), json({{"praenora.workflow", "test.chain@0.1.0"}}));
+    EXPECT_EQ(torn_down[0].at("value"), 4000);
 }

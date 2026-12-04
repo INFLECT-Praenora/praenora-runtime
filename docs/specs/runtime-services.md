@@ -4,51 +4,71 @@
   `PRAENORA_PROVIDER_ABI_MINOR` 0); document format `provider-manifest` 0.1.0 (schema
   [`provider-manifest.0.1.schema.json`](../../spec/schemas/provider-manifest.0.1.schema.json));
   service requirements in `module-manifest` 0.2.0 and services in the `run-record` 0.2.0
-- **Status:** Normative. Proposed ([ADR-0026](../adr/ADR-0026-runtime-service-providers.md)). The
-  provider interface is internal to the runtime: it is built only in this repository, never
-  installed, and may change with any runtime release.
+- **Status:** Normative. Service providers as ADR-0026 decides them are Accepted; the details its
+  builder notes add, and the [Provider interface](#provider-interface), are Proposed
+  ([ADR-0026](../adr/ADR-0026-runtime-service-providers.md)). The provider interface is internal
+  to the runtime: it is built only in this repository, never installed, and may change with any
+  runtime release.
 - **Requirement keywords:** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as described in
   [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
-A runtime service is a function table that the runtime offers to modules: a module asks for one by
-name and major version through the host API's `get_service`
-([module-abi.md](module-abi.md#host-api)). Some services would carry a heavy engine, for example a
+A process holds at most one library, and so one engine, of each provider. Modules never link an
+engine: they reach it only through `get_service`, so a module may still be built with any compiler.
+
+This document specifies:
+* Services
+* Provider manifests
+* The provider interface
+* How the runtime finds providers and resolves a service to one of them
+* Which services a module sees
+* How runs, validation, and the contract checks load providers, in the runtime's process or in a step's module host
+* How the run fingerprint records them
+* How the runtime times the calls a module makes to the public services
+* How the runtime loads a provider
+
+Modules declare the services they require or can use in their manifests (`requires.services`, module manifest format 0.2; [manifest.md](manifest.md#fields)); a manifest of format 0.1 declares none.
+
+## Services
+
+A runtime service is a chunk of code that does a useful thing, and any module can request that the service do that thing, i.e. 'generate a new set of patient data', 'simulate a model', 'provide a set of models', etc.
+
+All runtime services are named in a function table that the runtime offers to modules: a module can request one by name and major version through the host API's `get_service`
+([module-abi.md](module-abi.md#host-api)). This way, complicated and code-intensive services only need be provided once, for example a
 simulation engine with a compiler of its own, which neither every module nor the runtime library
 itself should carry. Such services come from **service providers**: separately built shared
 libraries, shipped with the runtime and described by provider manifests, that the runtime loads only
 when something needs one of their services, starts once and keeps loaded for the rest of the process.
-A process holds at most one library, and so one engine, of each provider. Modules never link an
-engine: they reach it only through `get_service`, so a module may still be built with any compiler.
 
-This document specifies services, provider manifests, the provider interface, how the runtime finds
-providers and resolves a service to one of them, which services a module sees, how runs, validation
-and the contract checks load providers, in the runtime's process or in a step's module host, how
-the run fingerprint records them, and how the runtime loads a provider. Modules declare the
-services they require or can use in their manifests (`requires.services`, module manifest format
-0.2; [manifest.md](manifest.md#fields)); a manifest of format 0.1 declares none.
-
-## Services
+[LS GUESS] When a module provides a service, they provide a C++ object with an interface to that service.  This way, if a module needs to run some service in parallel or otherwise keep different runs of a service separate (i.e. simulate a set of different models for comparison), the service isn't bottlenecked to only run its code once.
 
 - A service has a **name**, a dotted identifier such as `praenora.simulation`
   (`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$`, as module names), and a version `major.minor`.
-- Its table is a C struct that starts with `praenora_api_header`, whose `abi_major` is the service's
-  major and whose `struct_size` covers the fields the provider fills, as for module tables. A later
-  minor version only appends fields; a new major is a new table.
-- A provider **offers** a service at one minor of each major it serves. A **requirement**
-  `{name, major, minor}` is satisfied by an offer of the same name and major whose minor is at least
-  the required one.
-- A service's own specification states its documents, threading and ownership rules. The public
-  services of this version, whose tables are declared in the module SDK:
-  - `praenora.simulation@0`, simulating models ([simulation-service.md](simulation-service.md);
+- A service also has an **interface**: a C struct table that provides information about what services and settings it provides.  The first element of the C struct must be `praenora_api_header`, with three children [LS GUESS]:
+  - `abi_major`: the service's major version.  Services may change between major versions.  A new major version defines a new **interface** with a new table.
+  - `abi_minor`: the service's minor version.  Services must be backwards-compatible within minor versions: new services and settings maybe added to later minor versions, and bugs may be fixed. A new minor version may add new fields to the previous version's **interface**.
+  - `struct_size`: [LS GUESS] The number of fields the provider fills, as for module tables. [LS: not sure what this means]
+- [LS GUESS] The other elements of the C struct table are the services and settings it provides.  Each must provide the following:
+  - A `name`.  Must be unique. [LS NOTE: across what?]
+  - `minor_version_first` The first minor version that provided the service [LS NOTE:  I feel like some of the original text here provided a lot of extra detail we didn't need, like I *think* it wanted to provide information about previous major versions where it used to work?  Does anyone ever need that?].  This is so that a service consumer can know if they can use a previous version of the module, but know it will still provide the service.
+  - `minor_version_same_behavior`:  The earliest minor version that behaves the same as the current version, i.e. with no bug fixes or other behavioral changes.  [LS NOTE: we could also just have a single `minor_version` for the earliest minor version with the same behavior.]
+  - [LS NOTE: what is the general format of the rest of the interface?  Where do we say i.e. that the service is 'simulation' and choose the setting 'roadrunner'?]
+- A service's own specification states its documents, threading and ownership rules. The public services of this version, whose tables are declared in the module SDK:
+  - `praenora.simulation@0`, [LS NOTE: where did this '@0' come from?  Is that the minor version above?  Or perhaps the major version?] simulating models ([simulation-service.md](simulation-service.md);
     [`simulation.h`](../../include/praenora/sdk/simulation.h));
   - `praenora.model-conversion@0`, translating a model source from one format to another, such as
     Antimony to SBML ([model-conversion-service.md](model-conversion-service.md);
+  - `praenora.python@0`, objects of the runtime's Python environment created and called with JSON
+    documents, offered by the provider `python`, which a build with
+    `PRAENORA_WITH_PYTHON_ENVIRONMENT` has ([python-service.md](python-service.md);
+    [`python.h`](../../include/praenora/sdk/python.h)).
     [`model_conversion.h`](../../include/praenora/sdk/model_conversion.h)).
+  - [LS NOTE: If the above are examples, that's great, but the actual description of what they do and the format they're adhering to needs to be in this document.  I think.]
 
 ## Provider manifest
 
-The manifest of the test provider `test-echo`, as `praenora_add_provider()` generates it on macOS
-arm64:
+[LS NOTE: What is going on here?  We need some sort of desciption of what the provider manifest does, and why it's doing it.  Is this an example of the C struct table, above?  Or something else?]
+
+Here is an example manifest for a hypothetical provider `test-echo`, as `praenora_add_provider()` generates it on macOS arm64 [LS NOTE:  what's generating this?  From what?  Is the fact that it was macOS relevant?]:
 
 ```json
 {
@@ -67,16 +87,16 @@ arm64:
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `kind` | `"provider-manifest"` | yes | The document kind. |
-| `format_version` | semantic version | yes | The format; 0.1.x is read with the 0.1 schema. |
-| `provider.name` | identifier | yes | The provider's name, with the rules of module names. |
-| `provider.version` | semantic version | yes | The provider's version. |
-| `runtime_version` | semantic version | yes | The version of the runtime the provider was built with. |
+| `format_version` | semantic version | yes | The version of this provider manifest file. 0.1.x is read with the 0.1 schema [LS NOTE: what does the 'x' mean, then, if not 'the particular schema you should use'?]. |
+| `provider.name` | identifier | yes | The name of the provider.  Must conform to the rules of module names. |
+| `provider.version` | semantic version | yes | The version of the provider. |
+| `runtime_version` | semantic version | yes | The version of the runtime the provider was built with. [LS NOTE: what's the 'runtime', in this context?]|
 | `abi.major`, `abi.minor` | integers from 0 to 4294967295 | yes | The provider interface version the library was built for. |
 | `library.path` | non-empty string | yes | The library file, relative to the manifest's directory. |
 | `library.sha256` | 64 lowercase hex digits | no | The library's SHA-256, which the runtime then verifies before loading it. |
 | `platform.os` | `linux`, `macos` or `windows` | yes | The operating system the library was built for. |
 | `platform.arch` | `x86_64` or `arm64` | yes | The architecture the library was built for. |
-| `services` | array of `{name, major, minor}`, at least one | yes | The services the provider offers; majors and minors are integers from 0 to 4294967295. |
+| `services` | array of `{name (string), major (int), minor (int)}`, at least one | yes | A list of all the services the provider offers, along with the earliest major and minor version number that provides the current implementation of that service. |
 | `engine` | object | yes | Describes the engine behind the services (`{}` for none). It is compared with the provider's `describe()`. |
 | `x-...` | any | no | Extension fields, at the top level only. |
 
@@ -84,12 +104,12 @@ Rules:
 
 - **File.** A provider manifest is a strict JSON file whose name ends in `.provider.json`, beside
   its library, encoded in UTF-8 and at most 16 MiB. It MUST be valid against the
-  `provider-manifest` schema: unknown properties are refused, except top-level properties whose
+  `provider-manifest` schema of the provided version: unknown properties are refused, except top-level properties whose
   names start with `x-`.
 - **Path.** `library.path` MUST be relative to the manifest's directory; a path that is absolute in
   POSIX or in Windows notation is refused on every platform, as in module manifests
   ([manifest.md](manifest.md#rules)).
-- **Services.** Each `(name, major)` MUST appear at most once.
+- **Services.** Each `(name, major)` MUST appear at most once.  [LS NOTE: Not sure we actually need multiple major versions for a given name.]
 
 The runtime reads a provider manifest without loading the library, in the order and with the errors
 of a module manifest ([manifest.md](manifest.md#reading-a-manifest)). Every error is located in the
@@ -266,8 +286,10 @@ A module instance's `get_service` ([module-abi.md](module-abi.md#host-api)) retu
    traced as every lookup made during a call is
    ([observability.md](observability.md#message-trace)).
 
-So a module never sees a provider service it did not declare, even when the run loaded that
-provider for another step, and a module whose manifest has format 0.1 sees no provider service at
+In a run, the table of `praenora.simulation@0`, `praenora.model-conversion@0` or `praenora.python@0`
+that a step's instance in the runtime's process receives is the runtime's forwarding table of the
+provider's, which times its calls ([Timing](#timing)). So a module never sees a provider service it
+did not declare, even when the run loaded that provider for another step, and a module whose manifest has format 0.1 sees no provider service at
 all. A declared provider service comes before a built-in service of the same name and major: the
 run fingerprint records the provider's. An instance that becomes unresponsive and is abandoned, or
 whose services the runtime withdraws (an instance kept, never to be called again, while its run goes
@@ -304,7 +326,69 @@ away), gets NULL for every service from then on, provider services included.
   that does not resolve fails that check with `SERVICE_UNAVAILABLE`, a provider that does not load
   with the loader's error (the check's message starts with the error's name), and the later checks
   are skipped. The module's instances in the checks are then served the provider services that
-  resolved, as in a run.
+  resolved, as in a run, but with the providers' own tables, never the forwarding tables of
+  [Timing](#timing).
+
+## Timing
+
+A run times what each step's module uses of the public services `praenora.simulation@0`,
+`praenora.model-conversion@0` and `praenora.python@0`, for its status snapshot and its timing
+profile ([observability.md](observability.md#status-snapshot)). In the runtime's process, the host
+API's `get_service` of a step's instance hands out, for each of these services, the runtime's
+**forwarding table** of the provider's table instead of the provider's own: a table of the same
+service, major and minor, whose every function calls the provider's with the same arguments (but the
+provider's handle in place of the runtime's) and returns its result, reading the clock just before
+and just after it; a NULL handle, and a handle that cannot be made, are refused without calling the
+provider (below). Nothing in the contract of the services or of `get_service` changes:
+
+- **Which tables.** Only these three services, and only when the provider's table header is exactly
+  the one the runtime's headers describe (`abi_major` the service's major, `abi_minor` and
+  `struct_size` those of the runtime's build, `reserved` 0). Any other table, of these services or
+  of another, is handed out as it is, and the time of its calls counts as the module's own; a debug
+  record (event `service.untimed`) says so once per step and service. The contract checks always
+  hand out the providers' tables.
+- **Lifetimes.** One forwarding table is made per provider table and process, the first time it
+  is handed out, and lives until the process ends, as the provider's does. The handles it returns
+  (`praenora_simulation_session`, `praenora_simulation_plan`, `praenora_python_object`) are the
+  runtime's, each holding the provider's handle, which every function passes to the provider; each
+  lives as long as the provider's: until the module closes or releases it with the same table, or,
+  never closed, until the process ends. A handle is used only with the table that returned it, as
+  the services' specifications already require of a module.
+- **What is not timed.** The kernel that `open_kernel` fills is the provider's, as the provider
+  filled it: its functions are called directly and are not timed, and the forwarding table's
+  `close_kernel` is the provider's own function. A NULL handle is refused by the forwarding table
+  itself, without calling the provider or counting a call, with `INVALID_ARGUMENT` and the error
+  document `{"code", "details": {"service"}, "message"}`, as canonical JSON (keys sorted), whose
+  `details.service` is the service's name (`praenora.simulation` or `praenora.python`), as the
+  provider would; the `close_*` and `release_object` functions do nothing with NULL. A handle that
+  cannot be made (out of memory) is `RESOURCE_EXHAUSTED`, with an error document of the same form,
+  before the provider is called.
+- **Which step a call is charged to.** (1) The step whose call into the module is in flight on the
+  calling thread: the instance's thread names it around each of the module's functions. Otherwise
+  (2) the step whose instance the function's `host` argument is, or else the one charged with the
+  call that made the handle the function works on; the call goes to that step's call in flight, if
+  it has one, else to its totals between calls. Otherwise (3) nowhere: the call is forwarded and not
+  counted (`describe` from a thread of the module's own, or a handle whose step's instance is
+  gone). So a handle that one step's instance made and another step's call uses on its thread is
+  charged to the step that called it.
+- **Lookups.** Each `get_service` of an instance is timed and counted per service key, whether a
+  table is returned or not, and whatever the service: the timed services' keys always, and at most
+  64 other keys per step, each of a name of at most 256 bytes, the first ones that come; a lookup of
+  a longer name, or of a new key beyond them, is not counted. The step's module host's timing
+  reports share these caps with its lookups
+  ([process-isolation.md](process-isolation.md#timing-reports)). A lookup's time is in no call's
+  `services_ns`: during a call, it stays in the module's own time (`module_ns`).
+- **Cost.** Two readings of the steady clock and a few atomic additions per call; with a timing
+  profile, the call's event is also kept under a short lock. No lock is held while a provider's
+  function runs.
+
+A step in a module host is served the module host's own forwarding tables, under the same rules
+but that the debug record `service.untimed` is written only in the runtime's process: the module
+host measures each call and lookup, reports it with the call into the module it is charged to, or,
+charged to the step between its calls, with the next call's report, and the runtime adds the
+reports to the step's totals as it adds what it measures itself
+([process-isolation.md](process-isolation.md#timing-reports)). What a module in a module host uses
+after its module host's last report, after its `destroy`, is not counted.
 
 ## Fingerprint
 
@@ -362,16 +446,16 @@ was never called, checks 5 to 8 run again with the new manifest (they are free o
 `start()`), so a load with a corrected manifest can start it.
 
 **Logging.** A provider's records go to the logger `provider.<name>` of the logs of the load that
-gave it logs last, with the attribute `provider` (`<name>@<version>`): a run's logs when a run loads
-it, the `Runtime`'s logs for `validate --load` and the contract checks. A later load, by the same or
-another `Runtime` or run of the process, takes the provider's records to its logs. When the logs a
-provider writes to go (the `Runtime` or the run that owned them is destroyed), the provider lets go
-of them, sinks and log file included, and its records go nowhere until a later load gives it logs
-again. The first time a provider is loaded and started in the process, the runtime logs the event
-`provider.loaded` (info) on that logger, with the attributes `provider` and `library_sha256`. The
-records of a provider in a module host, `provider.loaded` included, go to the run's logger
-`provider.<name>` (the `Runtime`'s for `validate --load`) with the same levels, attributes and
-messages.
+gave it logs last, with the attribute `praenora.provider` (`<name>@<version>`): a run's logs when a
+run loads it, the `Runtime`'s logs for `validate --load` and the contract checks. A later load, by
+the same or another `Runtime` or run of the process, takes the provider's records to its logs. When
+the logs a provider writes to go (the `Runtime` or the run that owned them is destroyed), the
+provider lets go of them, sinks and log file included, and its records go nowhere until a later load
+gives it logs again. The first time a provider is loaded and started in the process, the runtime
+logs the event `provider.loaded` (info) on that logger, with the attributes `praenora.provider` and
+`praenora.library_sha256`. The records of a provider in a module host, `provider.loaded` included,
+go to the run's logger `provider.<name>` (the `Runtime`'s for `validate --load`) with the same
+levels, attributes and messages.
 
 ## Trust
 
@@ -405,13 +489,26 @@ compile definitions `PRAENORA_PROVIDER_NAME`, `PRAENORA_PROVIDER_VERSION`,
 `PRAENORA_PROVIDER_SERVICES` and `PRAENORA_PROVIDER_ENGINE` let `describe()` report exactly what the
 manifest says. `INSTALL_DESTINATION` installs the library and its manifest together.
 
+A provider that runs Python is built with `praenora_add_python_provider()`
+([`cmake/PraenoraPythonProvider.cmake`](../../cmake/PraenoraPythonProvider.cmake), not installed),
+which calls `praenora_add_provider()` and adds what the provider needs to load the process's Python
+core at its start: the loader, the environment file beside the library and the engine object of the
+environment ([python-service.md](python-service.md#the-providers-that-run-python)). Such a provider
+may implement a service's typed table in Python, its table functions forwarding to a Python object
+of its own ([python-service.md](python-service.md#providers-implemented-in-python)).
+
 ## References
 
 - [ADR-0021](../adr/ADR-0021-runtime-services-through-host-api.md): runtime services through the
   host API.
 - [ADR-0026](../adr/ADR-0026-runtime-service-providers.md): service providers.
+- [ADR-0046](../adr/ADR-0046-timing-profile-of-a-run.md): the forwarding tables that time the
+  public services' calls ([Timing](#timing)).
 - [simulation-service.md](simulation-service.md) and
   [ADR-0027](../adr/ADR-0027-simulation-service-v0.md): the simulation service.
+- [python-service.md](python-service.md) and
+  [ADR-0044](../adr/ADR-0044-python-modules-and-providers-through-an-embedded-environment.md): the
+  Python service and the provider `python`.
 - [module-abi.md](module-abi.md): the module ABI and its host API.
 - [manifest.md](manifest.md): module manifests, their service requirements and their discovery.
 - [reproducibility.md](reproducibility.md): the run fingerprint.

@@ -57,6 +57,27 @@ What changes the fingerprint, and what does not:
   omitted parameter and an explicit default give the same fingerprint. Numbers keep their JSON type:
   `100` and `100.0` hash differently ([open-questions.md](../open-questions.md), OQ-20).
 
+**Python.** A step of a Python module ([python-service.md](python-service.md#python-modules)) is
+fingerprinted as any step, and what it runs is named by three entries:
+
+- its module's `library_sha256`: the generated library carries the directory digest of the
+  module's Python sources, so a change of any byte of them changes the library and the
+  fingerprint; the runtime refuses sources that differ from the digest, so a run never runs other
+  Python code than its library names;
+- the service `praenora.python@0` in `services`, with the provider `python` (its manifest and
+  library, which carries the build identity of the Python core, which in turn checks the digest of
+  `praenora.sdk`) and its engine, which names the interpreter and the environment (its package and
+  the SHA-256 of its lock file): another environment, or another build of the provider, gives
+  another fingerprint;
+- the step's `services`, which lists `praenora.python@0`.
+
+The Python packages of the environment are named by its lock, not hashed file by file; a module's
+own Python sources are hashed, and cached bytecode is not, since the runtime's interpreter neither
+writes nor reads any: it compiles every module from its source, so a stale or foreign `.pyc` in a
+`__pycache__` directory cannot run in its place. Children that `multiprocessing` starts read the
+cached bytecode that lies beside a source, where there is some
+([python-service.md](python-service.md#child-processes)).
+
 ## Canonical JSON
 
 Canonical JSON is the serialization of nlohmann/json's `dump()` without indentation on objects whose
@@ -110,6 +131,7 @@ format 0.1.x, which have no `services` and whose error records have no `location
 | `isolation` | Where each step's module instance ran, whether its module host shared compiled models, and its sandbox profile: `{<step>: {"mode": "in-process" \| "process", "share_compiled_models": <boolean>, "sandbox": "none" \| "restricted"}}` for every step, with every field resolved ([process-isolation.md](process-isolation.md#configuration)). Outside the hashed section: sharing compiled models and the sandbox profile change no result. |
 | `outputs` | `{<output>: {file, sha256, messages}}` for every recorded output, written at the end. |
 | `trace` | `{file, sha256, messages}` of the message trace, written at the end when tracing is on; `messages` counts its envelopes ([observability.md](observability.md#message-trace)). |
+| `timings` | `{file, sha256, events}` of the timing profile (`file` is `trace/timings.json`; `events` counts every event in it, metadata events included), written at the end; `null` when the run wrote no profile, or when it could not be written ([observability.md](observability.md#timing-profile)). Outside the hashed section: the profile changes no result. |
 | `final_status` | The final status snapshot ([observability.md](observability.md#status-snapshot)), written at the end, its error records naming the run's directories by placeholders. |
 
 - The record is written when the run starts, before any module is loaded, and again when it ends,
@@ -168,12 +190,15 @@ A run writes files only when it has an output directory (`outputs.directory`, `p
   run-record.json          the run record
   outputs/<output>.jsonl   one envelope per line, for each recorded workflow output
   trace/messages.jsonl     the message trace, when tracing is on
+  trace/timings.json       the timing profile, when outputs.trace_timings is on
   status.json              the status file, when one is configured at this path
 ```
 
 - Each line of an output file and of the trace is the canonical JSON of one record followed by
   `\n`, written in binary mode, so the files are byte-deterministic. Every recorded output has a
-  file, even one that receives no message.
+  file, even one that receives no message. The timing profile is not deterministic (it holds
+  instants and process ids) and enters nothing that is: outputs, the trace and the run record's
+  reproducibility section and fingerprint are the same bytes with it and without it.
 - A directory that already holds `run-record.json` holds an earlier run. The runtime refuses it
   (`IO_ERROR`) unless the caller asks for an overwrite (`praenora run --overwrite`,
   `WorkflowOptions::overwrite`), which removes the files Praenora manages there, and only those:
@@ -196,7 +221,9 @@ The runtime guarantees:
   ([ADR-0022](../adr/ADR-0022-target-data-intake.md));
 - seeds derived only from the run seed.
 
-A module MUST:
+A module MUST (a Python module too, in the runtime's interpreter, whose hash seed is 0, and in
+the children it starts, whose hash seeds are random:
+[python-service.md](python-service.md#child-processes)):
 
 - not depend on the wall clock;
 - draw its randomness only from the seed of its initialize document;
