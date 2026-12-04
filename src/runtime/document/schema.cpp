@@ -73,6 +73,22 @@ constexpr std::size_t kInlineBytes = 192 * 1024;
 constexpr std::size_t kCompileBytesPerLevel = 28 * 1024;
 constexpr int kInlineSchemaDepth = 8;
 
+// AddressSanitizer enlarges every frame: with AppleClang 17 in a Debug build the worst cases need
+// about 1.5 times the Debug cost above, which would leave less than the margin the constants give.
+// In such a build the threads started here get twice the stack.
+#if defined(__SANITIZE_ADDRESS__)
+#define PRAENORA_SCHEMA_ADDRESS_SANITIZER 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define PRAENORA_SCHEMA_ADDRESS_SANITIZER 1
+#endif
+#endif
+#ifdef PRAENORA_SCHEMA_ADDRESS_SANITIZER
+constexpr std::size_t kSanitizerStackFactor = 2;
+#else
+constexpr std::size_t kSanitizerStackFactor = 1;
+#endif
+
 // What the tests may change (set_stack_tuning_for_testing).
 std::atomic<std::size_t> g_inline_bytes{kInlineBytes};
 std::atomic<int> g_stack_percent{100};
@@ -93,7 +109,7 @@ std::size_t stack_for_validation(int deepest, int chain) {
 }
 
 std::size_t scaled(std::size_t bytes) {
-    return bytes / 100 * static_cast<std::size_t>(g_stack_percent.load());
+    return bytes / 100 * static_cast<std::size_t>(g_stack_percent.load()) * kSanitizerStackFactor;
 }
 
 [[noreturn]] void schema_violation(const std::string& message, const std::string& pointer = "") {

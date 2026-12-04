@@ -40,15 +40,20 @@ the change's branch in a fork of this repository, built and tested it on every p
 (`linux-x64-release`, `macos-arm64-release`, `windows-x64-release` and `windows-x64-debug`), with
 jsoncons fetched: every job passed. On Linux x86-64 with GCC 13.3, in fetch mode and without
 warnings as errors: in the `linux-x64-asan` preset (Debug, AddressSanitizer and
-UndefinedBehaviorSanitizer) every test passes (1412), the caller of the stack tests having 512 KiB
+UndefinedBehaviorSanitizer) every test passes (1535), the caller of the stack tests having 1 MiB
 there, because the JSON values that those tests build on it need more than 256 KiB under
 AddressSanitizer; in the `linux-x64-tsan` preset (Debug, ThreadSanitizer, run with address space
 layout randomization off, which that ThreadSanitizer needs on a current kernel) the tests of the
 validator pass, and the 116 tests that fail are the ones that fail without this validator, each on
 the report "unlock of an unlocked mutex" that GCC 13's ThreadSanitizer makes for a
-`std::timed_mutex` locked with a timeout. Not yet verified with this validator: the sanitizer
-builds and the Debug configuration on macOS, a run of the workflow in this repository, and an
-installed jsoncons instead of a fetched one.
+`std::timed_mutex` locked with a timeout. On macOS arm64 with AppleClang 17, with jsoncons 1.10.0
+installed into a prefix of its own (not fetched) and warnings as errors, every test passes in a
+Debug build with both providers, the Python environment and the Python bindings (1780), and in the
+`dev-asan` and `dev-tsan` presets (1539 each, `python.unittest` disabled as in every sanitizer
+tree); in each, the comparison of the descriptor schema with a checkout of ode-uq-spec skips
+without `PRAENORA_ODE_UQ_SPEC_DIR`. Not yet verified with this validator: the `linux-x64-tsan`
+preset with the caller of the stack tests at 512 KiB, which it now has there, and a run of the
+workflow in this repository.
 
 ## Common to every platform
 

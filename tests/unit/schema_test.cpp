@@ -1112,6 +1112,10 @@ TEST(Schema, DynamicAnchorsAreScopedByResource) {
 // the threads that validation starts cut to half of what the formula gives (a test hook), and the
 // work that stays on the caller's thread runs on a caller with 256 KiB, half of the 512 KiB that a
 // secondary thread has on macOS: the formula and the inline budget therefore have a margin of two.
+// A sanitizer build checks that the work fits, not that margin. Under AddressSanitizer the runtime
+// doubles the stack of the threads it starts, so HalfStack runs them at the full size the formula
+// gives, and the caller has 1 MiB (kSmallStackBytes). Under ThreadSanitizer the threads keep half,
+// and the caller has 512 KiB, a whole secondary thread.
 
 namespace {
 
@@ -1124,19 +1128,27 @@ struct HalfStack {
 };
 
 // The stack of the caller in these tests: 256 KiB, half of what a secondary thread has on macOS.
-// AddressSanitizer enlarges every frame, also those of the JSON values that a test builds, copies
-// and destroys on that caller, nested to the instance limit: measured with GCC 13 in a Debug build,
-// that alone needs between 256 and 320 KiB. The caller of such a build has twice the stack, so
-// that the tests still bound what the validator runs on its caller and on the threads it starts
-// (their sizes are not scaled).
+// Sanitizers enlarge every frame, also those of the JSON values that a test builds, copies and
+// destroys on that caller, nested to the instance limit. Measured in Debug builds, that alone
+// needs between 256 and 320 KiB under AddressSanitizer with GCC 13 and under ThreadSanitizer with
+// AppleClang 17, and between 576 and 640 KiB under AddressSanitizer with AppleClang 17. The caller
+// of such a build has 1 MiB (AddressSanitizer) or 512 KiB (ThreadSanitizer), so that the tests
+// still bound what the validator runs on its caller and on the threads it starts (whose sizes the
+// runtime itself doubles under AddressSanitizer).
 #if defined(__SANITIZE_ADDRESS__)
 #define PRAENORA_TEST_ADDRESS_SANITIZER 1
+#elif defined(__SANITIZE_THREAD__)
+#define PRAENORA_TEST_THREAD_SANITIZER 1
 #elif defined(__has_feature)
 #if __has_feature(address_sanitizer)
 #define PRAENORA_TEST_ADDRESS_SANITIZER 1
+#elif __has_feature(thread_sanitizer)
+#define PRAENORA_TEST_THREAD_SANITIZER 1
 #endif
 #endif
-#ifdef PRAENORA_TEST_ADDRESS_SANITIZER
+#if defined(PRAENORA_TEST_ADDRESS_SANITIZER)
+constexpr std::size_t kSmallStackBytes = 4 * 256 * 1024;
+#elif defined(PRAENORA_TEST_THREAD_SANITIZER)
 constexpr std::size_t kSmallStackBytes = 2 * 256 * 1024;
 #else
 constexpr std::size_t kSmallStackBytes = 256 * 1024;
