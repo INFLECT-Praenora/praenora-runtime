@@ -209,6 +209,12 @@ the runtime today.
   covers. Very deep instances can also exhaust the stack in validation (untested here); documents
   are limited to 128 levels of nesting when they are read, which bounds the documents the runtime
   loads.
+- In an AddressSanitizer build the threads that the validator starts get twice the stack:
+  AddressSanitizer enlarges every frame, and with AppleClang 17 the worst cases above need about
+  1.5 times their Debug cost there, which leaves less than the margin the constants give.
+  ThreadSanitizer stays within that margin, so its builds keep the sizes. The callers of the
+  stack tests have 1 MiB under AddressSanitizer and 512 KiB under ThreadSanitizer, for the JSON
+  values that the tests build on them.
 - The dependency bundles of praenora-runtime-deps do not hold jsoncons yet; until they do, the `ci-*`
   presets, which set `PRAENORA_FETCH_DEPENDENCIES=ON`, fetch it. The bundle keeps nlohmann/json in
   its `json-schema-validator` directory, which `CMAKE_PREFIX_PATH` still names.
