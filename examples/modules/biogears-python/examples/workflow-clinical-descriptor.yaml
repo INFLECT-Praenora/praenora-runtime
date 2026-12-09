@@ -1,0 +1,49 @@
+# Descriptor-bound observation replay + BioGears 8.2.0 simulation via praenora.python@0.
+# Demonstrates compatibility with target descriptor intake (ADR-0048) and pre-start row warnings:
+#   - inputs.observations reads an ode-uq-spec target descriptor (spec/ode-uq/target.0.0.schema.json)
+#   - rows before run.time.start are warned and counted in execution.inputs
+#   - BioGears outputs pmp.prediction-set and optional ode-uq-spec CSV + descriptor on finalize()
+# On Linux and macOS a Python step can also run in a module host with --isolation process.
+kind: workflow-config
+format_version: "0.1.0"
+
+workflow:
+  name: circle.biogears-replay
+  version: "0.1.0"
+
+run:
+  seed: 20261208
+  ticks: 2
+  time: { unit: h, start: 0.0, period: 0.5 }
+  timeouts: { invoke: 1800s, lifecycle: 120s, cancel_grace: 15s }
+
+inputs:
+  observations:
+    source: observation-csv
+    # praenora-runtime resolves inputs.*.descriptor relative to this YAML file's directory.
+    # This relative path points to <repo-root>/out/odeuq_exported/targets/demo_sepsis_001.json
+    # written by workflow-simulate.yaml when run from the repository root.
+    descriptor: "../../../../out/odeuq_exported/targets/demo_sepsis_001.json"
+
+steps:
+  simulate:
+    module: { name: circle-biogears-python, version: "0.1.0" }
+    parameters:
+      series_id: "demo_sepsis_001_sim"
+      duration_h: 1.0
+      sample_interval_s: 60
+      patient:
+        state: "StandardMale@0s.xml"
+      infection:
+        severity: "Severe"
+        mic_mg_per_L: 8.0
+        site: "Skin"
+        start_h: 0.0
+
+outputs:
+  directory: null
+  record: [predictions]
+
+observability:
+  log_level: info
+  log_format: text

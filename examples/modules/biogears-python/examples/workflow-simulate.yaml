@@ -1,0 +1,52 @@
+# Standalone BioGears 8.2.0 simulation via praenora.python@0.
+# Requires a locally installed official BioGears 8.2.0 release (set BIOGEARS_BIN or parameters.runtime_dir).
+# On Linux and macOS a Python step can also run in a module host with --isolation process.
+# Run from the repository root with:
+#   praenora run examples/modules/biogears-python/examples/workflow-simulate.yaml \
+#     --catalog-path examples/modules/biogears-python/catalog \
+#     --module-path build/<preset>/modules \
+#     --output-dir out/sim_run
+kind: workflow-config
+format_version: "0.1.0"
+
+workflow:
+  name: circle.biogears-run
+  version: "0.1.0"
+
+run:
+  seed: 20261208
+  ticks: 2
+  time: { unit: h, start: 0.0, period: 0.5 }
+  timeouts: { invoke: 1800s, lifecycle: 120s, cancel_grace: 15s }
+
+steps:
+  simulate:
+    module: { name: circle-biogears-python, version: "0.1.0" }
+    parameters:
+      series_id: "demo_sepsis_001"
+      duration_h: 1.0
+      sample_interval_s: 60
+      patient:
+        state: "StandardMale@0s.xml"
+      infection:
+        severity: "Severe"
+        mic_mg_per_L: 8.0
+        site: "Skin"
+        start_h: 0.0
+      channels:
+        - heart_rate_bpm
+        - map_mmHg
+        - resp_rate_bpm
+        - spo2_frac
+        - lactate_mmol_L
+        - urine_rate_mL_min
+        - bilirubin_mg_dL
+      odeuq_output_dir: "out/odeuq_exported"
+
+outputs:
+  directory: null
+  record: [predictions]
+
+observability:
+  log_level: info
+  log_format: text
