@@ -1,0 +1,26 @@
+{
+  "kind": "workflow-definition",
+  "format_version": "0.1.0",
+  "name": "circle.biogears-run",
+  "version": "0.1.0",
+  "status": "draft",
+  "summary": "Standalone BioGears 8.2.0 simulation producing pmp.prediction-set trajectories.",
+  "steps": {
+    "simulate": {
+      "capability": "circle.physiology-simulate",
+      "capability_version": "0.1.0"
+    }
+  },
+  "connections": [
+    {
+      "from": "simulate.predictions",
+      "to": "outputs.predictions"
+    }
+  ],
+  "outputs": {
+    "predictions": {
+      "type": "pmp.prediction-set",
+      "type_version": "0.1.0"
+    }
+  }
+}
