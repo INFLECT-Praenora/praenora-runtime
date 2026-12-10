@@ -1,0 +1,14 @@
+# One row of obs.csv is before the run's start, so validation warns once, and fx-slow sleeps
+# 200 ms in each of 100 ticks (the last row keeps the replay going until then): a run that a
+# signal stops long before its end, whose error document keeps the warning (CLI test
+# cli.run.rows_before_start_stopped_json, exit code 130).
+kind: workflow-config
+format_version: "0.1.0"
+workflow: { name: test.single, version: "0.1.0" }
+run: { ticks: 100 }
+inputs:
+  source: { source: observation-csv, path: obs.csv }
+steps:
+  a:
+    module: { name: fx-slow, version: "0.1.0" }
+    parameters: { sleep_ms: 200, cooperative: true }

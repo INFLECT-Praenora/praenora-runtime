@@ -133,11 +133,12 @@ std::string search_path_placeholder(const char* kind, const SearchPath& search_p
     return placeholder + ">";
 }
 
-void apply_to_strings(const PathAnchors& anchors, json& value) {
+// `Json`: nlohmann::json, or nlohmann::ordered_json where the keys' order is kept.
+template <class Json> void apply_to_strings(const PathAnchors& anchors, Json& value) {
     if (value.is_string()) {
-        value = anchors.apply(value.get_ref<const std::string&>());
+        value = anchors.apply(value.template get_ref<const std::string&>());
     } else if (value.is_structured()) {
-        for (json& element : value) { // an object's values, never its keys
+        for (Json& element : value) { // an object's values, never its keys
             apply_to_strings(anchors, element);
         }
     }
@@ -230,6 +231,24 @@ void PathAnchors::apply_to_error_record(json& record) const {
             apply_to_strings(*this, *file);
         }
     }
+}
+
+void PathAnchors::apply_to_diagnostic(Diagnostic& diagnostic) const {
+    diagnostic.message = apply(diagnostic.message);
+    diagnostic.location.file = apply(diagnostic.location.file);
+    if (diagnostic.details_json.empty()) {
+        return;
+    }
+    // Parsed as ValidationReport::to_json() parses them: the keys in their order, and details
+    // that are not JSON as one text.
+    nlohmann::ordered_json details =
+        nlohmann::ordered_json::parse(diagnostic.details_json, nullptr, false);
+    if (details.is_discarded()) {
+        diagnostic.details_json = apply(diagnostic.details_json);
+        return;
+    }
+    apply_to_strings(*this, details);
+    diagnostic.details_json = details.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
 void PathAnchors::apply_to_status_snapshot(json& snapshot) const {

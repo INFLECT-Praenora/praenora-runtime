@@ -28,10 +28,11 @@ to create it, and [platforms.md](platforms.md) lists the dependencies of each pl
 
 An installation holds the tool, the runtime library, the headers, the CMake package, the schemas
 and catalog, and the license files in `share/praenora/licenses/`: this repository's MIT license
-(`praenora-runtime/LICENSE`), those of the dependencies built in the tree, and those of the
+(`praenora-runtime/LICENSE`), that of the `ode-uq-spec` schema the runtime embeds
+(`ode-uq-spec/LICENSE`), those of the dependencies built in the tree, and those of the
 directories that `PRAENORA_THIRD_PARTY_LICENSE_DIRS` names. A static or header-only library found
 installed brings its license files only through that variable, so the installation of a `dev`
-build holds `praenora-runtime/LICENSE` alone unless the variable is set
+build holds only `praenora-runtime/LICENSE` and `ode-uq-spec/LICENSE` unless the variable is set
 ([developer-guide.md](developer-guide.md#license-files)). The service providers built in the tree
 are installed too, and a build with the Python environment installs the environment with the
 provider `python`
@@ -116,7 +117,7 @@ published on 2026-11-22.
 | `praenora modules check <manifest>` | The contract checks of a module ([module-developer-guide.md](module-developer-guide.md#contract-checks)), with the services its manifest declares served by their providers. `--vectors F` uses other test vectors. |
 | `praenora providers list` | Every service provider manifest on the provider search paths: the services each offers and whether the runtime can use it ([Finding service providers](#finding-service-providers)). |
 | `praenora graph <config>` or `--workflow <name>@<version>` | A workflow definition's schedule and connections: `--format text` (default), `json`, `dot` or `asyncapi`. |
-| `praenora run <config>` | Validates and runs a workflow. Options: `--ticks N`, `--seed S`, `--output-dir D`, `--overwrite`, `--trace`, `--trace-timings` ([Profiling a slow run](#profiling-a-slow-run)), `--status-file F`, `--isolation in-process\|process`; `--listen ADDR` serves the run through the control API while it runs ([Watching and running over HTTP](#watching-and-running-over-http)). |
+| `praenora run <config>` | Validates and runs a workflow. Options: `--ticks N`, `--seed S`, `--output-dir D`, `--overwrite`, `--trace`, `--trace-timings` ([Profiling a slow run](#profiling-a-slow-run)), `--status-file F`, `--isolation in-process\|process`; `--listen ADDR` serves the run through the control API while it runs ([Watching and running over HTTP](#watching-and-running-over-http)). Warnings that validation found (for example data rows before the run's start) go to standard error when the run is opened, and with `--json` into `result.diagnostics`, or, when the run then fails or is stopped, into the `diagnostics` of the error document, beside its `error`; they do not stop the run. |
 | `praenora serve --listen ADDR --config-root D --output-root D` | A long-running server of the control API that opens runs on request ([Watching and running over HTTP](#watching-and-running-over-http)). |
 | `praenora status <file>` | Prints the status file a run keeps. |
 | `praenora status --server ADDR` | The runs of a server of the control API, or with `--run ID` one run's status. |
@@ -618,7 +619,10 @@ curl --unix-socket "$HOME/.praenora.sock" -X POST -H 'Content-Type: application/
 
 `praenora serve` runs until SIGINT or SIGTERM (Ctrl+C) and opens a run for each `POST /v0/runs`,
 from a configuration under its configuration root; run `k` writes to `<output-root>/run-<k>/` and
-logs to `<output-root>/run-<k>.log`:
+logs to `<output-root>/run-<k>.log`. Warnings that validation found when it opened a run (for
+example data rows before the run's start) go to the server's standard error, after a line that
+names the run, and `GET /v0/runs/<k>/diagnostics` answers them, as it does for the run of
+`praenora run --listen`:
 
 ```bash
 rm -f "$RUN/address"
@@ -723,6 +727,8 @@ The command exits with 3. With `--json`, standard output holds
 diagnostics, each with its code, name, location (file, line, column, JSON pointer) and, when set,
 step, module and `details` (for example the service, the search paths and the providers a
 `SERVICE_UNAVAILABLE` considered). `run` and `graph` report an invalid configuration the same way.
+A run that was opened and then fails or is stopped has in that list the warnings that validation
+left when it opened the run (none for most runs), which it printed to standard error then.
 
 | Symptom | Likely cause and fix |
 |---|---|
@@ -731,8 +737,8 @@ step, module and `details` (for example the service, the search paths and the pr
 | `SERVICE_UNAVAILABLE`, exit 3 | No usable provider offers a service that a module requires, at the major and at least the minor it asks for. The diagnostic's details list the provider search paths and each provider that offers the service's name but cannot serve it, with the reason; add `--provider-path` or set `PRAENORA_PROVIDER_PATH`, and check with `praenora providers list`. |
 | `PARAMETERS_INVALID` | A step's parameter breaks the module's parameter schema; `praenora modules inspect <name>@<version>` shows the module, and its manifest holds the schema. |
 | `SCHEMA_VIOLATION` | A misspelled key or a value of the wrong type, at the JSON pointer given. |
-| `TARGET_DATA_INVALID` | The input data: the message names the file and line ([configuration.md](configuration.md#observation-csv)). |
-| `TARGET_DATA_UNAVAILABLE` | The input's `path`: the data file does not exist, is not a file or cannot be read. |
+| `TARGET_DATA_INVALID` | The input data: the message names the file and line ([configuration.md](configuration.md#observation-csv)); with a target descriptor, also a row that the descriptor contradicts or a descriptor that is itself wrong ([configuration.md](configuration.md#target-descriptor)). With severity warning it is a finding about data that is still used, for example rows that are never delivered. |
+| `TARGET_DATA_UNAVAILABLE` | The input's `path` or `descriptor`, or the `data.href` of its descriptor: the file does not exist, is not a file or cannot be read. |
 | `IO_ERROR`, exit 74 | A missing or unreadable file or directory (the configuration, a manifest, a catalog directory), a file that cannot be written, or an output directory with an earlier run (add `--overwrite`). A missing data file is `TARGET_DATA_UNAVAILABLE` instead (exit 3). |
 | `LIBRARY_LOAD_FAILED`, exit 4 | The operating system could not load the module library, for example because a library it needs is missing; the message holds the system's text. For a service provider, located in its manifest, `details.reason` names the check that failed: `start` (the provider's own error in `details.cause`), `identity` (a stale provider manifest), `service`, `conflict` or `library`. |
 | `STEP_FAILED`, exit 1 | A module returned an error. Its own code and message are in the error's `cause`; its log records are on the logger `module.<step>`. |

@@ -40,8 +40,9 @@ function(praenora_add_cli_test name)
     set(commands CMD SETUP_CMD AFTER_CMD)
     set(lists EXPECT_JSON_PATH EXPECT_JSON_VALUE EXPECT_FILE_JSON_PATH EXPECT_FILE_JSON_VALUE
         COPY_FILES)
-    set(values EXPECT_EXIT EXPECT_STDOUT_REGEX EXPECT_STDERR_REGEX EXPECT_STDOUT_FILE
-        EXPECT_JSON_LENGTH EXPECT_FILE CLEAN_DIR AFTER_EXPECT_EXIT INTERRUPT READY_FILE)
+    set(values EXPECT_EXIT EXPECT_STDOUT_REGEX EXPECT_STDERR_REGEX EXPECT_STDERR_NOT_REGEX
+        EXPECT_STDOUT_FILE EXPECT_JSON_LENGTH EXPECT_FILE CLEAN_DIR AFTER_EXPECT_EXIT INTERRUPT
+        READY_FILE)
     cmake_parse_arguments(PARSE_ARGV 1 arg "" "${values}" "${commands};${lists};ENVIRONMENT")
     if(arg_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR
@@ -366,6 +367,132 @@ praenora_add_cli_test(cli.run.missing_data
     CMD run "${_praenora_missing_data}" ${_praenora_fixture_paths}
     EXPECT_EXIT 3
     EXPECT_STDERR_REGEX "workflow\\.yaml:9:[0-9]+: error\\[TARGET_DATA_UNAVAILABLE\\]")
+
+# Warnings of the validation: two rows of the data file are before the run's start, so validation
+# reports one warning (TARGET_DATA_INVALID, severity warning, at the first of them) and the
+# configuration is still valid. validate shows it, run shows it too (standard error, and
+# "diagnostics" in the JSON result), and the run record keeps the counts outside the hashed
+# section (execution.inputs) and is itself valid.
+set(_praenora_early_rows "${_praenora_cli_configs}/early-rows/workflow.yaml")
+praenora_add_cli_test(cli.validate.rows_before_start
+    CMD validate "${_praenora_early_rows}" ${_praenora_fixture_paths}
+    EXPECT_STDOUT_REGEX "valid \\(1 warning\\(s\\)\\)"
+    EXPECT_STDERR_REGEX
+        "obs\\.csv:3: warning\\[TARGET_DATA_INVALID\\].*2 of 4 rows have a time before run\\.time\\.start")
+praenora_add_cli_test(cli.validate.rows_before_start_json
+    CMD validate "${_praenora_early_rows}" ${_praenora_fixture_paths} --json
+    EXPECT_JSON_PATH ok result.ok result.diagnostics.0.severity result.diagnostics.0.name
+        result.diagnostics.0.location.line
+    EXPECT_JSON_VALUE true true warning TARGET_DATA_INVALID 3)
+# Every row before the start: still one warning, "2 of 2 rows", and the exit code is 0.
+praenora_add_cli_test(cli.validate.all_rows_before_start
+    CMD validate "${_praenora_cli_configs}/early-rows-all/workflow.yaml" ${_praenora_fixture_paths}
+        --json
+    EXPECT_JSON_PATH ok result.ok result.diagnostics.0.severity result.diagnostics.0.message
+    EXPECT_JSON_VALUE true true warning *
+    EXPECT_STDERR_REGEX "2 of 2 rows have a time before run\\.time\\.start")
+set(_praenora_early_rows_out "${_praenora_cli_out}/early-rows")
+praenora_add_cli_test(cli.run.rows_before_start
+    CLEAN_DIR "${_praenora_early_rows_out}"
+    CMD run "${_praenora_early_rows}" ${_praenora_fixture_paths}
+        --output-dir "${_praenora_early_rows_out}" --json
+    EXPECT_JSON_PATH ok result.state result.diagnostics.0.severity result.diagnostics.0.name
+        result.diagnostics.0.location.line
+    EXPECT_JSON_VALUE true completed warning TARGET_DATA_INVALID 3
+    EXPECT_STDERR_REGEX "warning\\[TARGET_DATA_INVALID\\]"
+    EXPECT_FILE "${_praenora_early_rows_out}/run-record.json"
+    EXPECT_FILE_JSON_PATH execution.inputs.source.rows_total
+        execution.inputs.source.rows_before_start
+    EXPECT_FILE_JSON_VALUE 4 2
+    AFTER_CMD validate --document "${_praenora_early_rows_out}/run-record.json")
+# A run that fails or is stopped after it was opened keeps the warning: standard error has it
+# once, from when the run opened, before the error, and with --json the error document holds it
+# in "diagnostics", beside the error.
+set(_praenora_early_rows_twice
+    "warning\\[TARGET_DATA_INVALID\\].*warning\\[TARGET_DATA_INVALID\\]")
+set(_praenora_early_rows_failure "${_praenora_cli_configs}/early-rows-failure/workflow.yaml")
+praenora_add_cli_test(cli.run.rows_before_start_failed
+    CMD run "${_praenora_early_rows_failure}" ${_praenora_fixture_paths}
+    EXPECT_EXIT 1
+    EXPECT_STDOUT_REGEX "state +failed"
+    EXPECT_STDERR_REGEX "obs\\.csv:3: warning\\[TARGET_DATA_INVALID\\].*error\\[STEP_FAILED\\]"
+    EXPECT_STDERR_NOT_REGEX "${_praenora_early_rows_twice}")
+praenora_add_cli_test(cli.run.rows_before_start_failed_json
+    CMD run "${_praenora_early_rows_failure}" ${_praenora_fixture_paths} --json
+    EXPECT_EXIT 1
+    EXPECT_JSON_PATH diagnostics ok error.name diagnostics.0.severity diagnostics.0.name
+        diagnostics.0.location.line
+    EXPECT_JSON_VALUE * false STEP_FAILED warning TARGET_DATA_INVALID 3
+    EXPECT_JSON_LENGTH 1
+    EXPECT_STDERR_REGEX "obs\\.csv:3: warning\\[TARGET_DATA_INVALID\\].*error\\[STEP_FAILED\\]"
+    EXPECT_STDERR_NOT_REGEX "${_praenora_early_rows_twice}")
+if(NOT WIN32)
+    # SIGINT stops the run (as in cli.run.interrupted): the error RUN_STOPPED has the run's
+    # summary in its details, and the document the warning.
+    set(_praenora_early_rows_stopped_out "${_praenora_cli_out}/early-rows-interrupted")
+    praenora_add_cli_test(cli.run.rows_before_start_stopped_json
+        CLEAN_DIR "${_praenora_early_rows_stopped_out}"
+        CMD run "${_praenora_cli_configs}/early-rows-interrupted/workflow.yaml"
+            ${_praenora_fixture_paths} --json
+            --status-file "${_praenora_early_rows_stopped_out}/status.json"
+        INTERRUPT 1
+        READY_FILE "${_praenora_early_rows_stopped_out}/status.json"
+        EXPECT_EXIT 130
+        EXPECT_JSON_PATH diagnostics ok error.name error.details.state diagnostics.0.severity
+            diagnostics.0.name diagnostics.0.location.line
+        EXPECT_JSON_VALUE * false RUN_STOPPED stopped warning TARGET_DATA_INVALID 2
+        EXPECT_JSON_LENGTH 1
+        EXPECT_STDERR_REGEX "obs\\.csv:2: warning\\[TARGET_DATA_INVALID\\].*error\\[RUN_STOPPED\\]"
+        EXPECT_STDERR_NOT_REGEX "${_praenora_early_rows_twice}")
+endif()
+
+# A target descriptor (ADR-0048) names the CSV: no path in the configuration. The row of the
+# covariate age is warned about once (TARGET_DATA_INVALID, severity warning, at its CSV line) and
+# never delivered; the run record has the descriptor's id and the counts, validates, and the
+# reproducibility section has the descriptor's digest.
+set(_praenora_descriptor "${_praenora_cli_configs}/descriptor/workflow.yaml")
+praenora_add_cli_test(cli.validate.descriptor
+    CMD validate "${_praenora_descriptor}" ${_praenora_fixture_paths}
+    EXPECT_STDOUT_REGEX "valid \\(1 warning\\(s\\)\\)"
+    EXPECT_STDERR_REGEX
+        "obs\\.csv:3: warning\\[TARGET_DATA_INVALID\\].*1 of 3 rows belong to variables whose role is not response")
+praenora_add_cli_test(cli.validate.descriptor_json
+    CMD validate "${_praenora_descriptor}" ${_praenora_fixture_paths} --json
+    EXPECT_JSON_PATH ok result.ok result.diagnostics.0.severity result.diagnostics.0.name
+        result.diagnostics.0.location.line
+    EXPECT_JSON_VALUE true true warning TARGET_DATA_INVALID 3)
+set(_praenora_descriptor_out "${_praenora_cli_out}/descriptor")
+praenora_add_cli_test(cli.run.descriptor
+    CLEAN_DIR "${_praenora_descriptor_out}"
+    CMD run "${_praenora_descriptor}" ${_praenora_fixture_paths}
+        --output-dir "${_praenora_descriptor_out}" --json
+    EXPECT_JSON_PATH ok result.state result.diagnostics.0.severity
+    EXPECT_JSON_VALUE true completed warning
+    EXPECT_FILE "${_praenora_descriptor_out}/run-record.json"
+    EXPECT_FILE_JSON_PATH execution.inputs.source.rows_total
+        execution.inputs.source.rows_not_delivered_by_role execution.inputs.source.descriptor_id
+        reproducibility.inputs.source.descriptor.schema_version
+    EXPECT_FILE_JSON_VALUE 3 1 cli-descriptor 0.0.0
+    AFTER_CMD validate --document "${_praenora_descriptor_out}/run-record.json")
+set(_praenora_descriptor_bad_sha "${_praenora_cli_configs}/descriptor-bad-sha/workflow.yaml")
+praenora_add_cli_test(cli.validate.descriptor_bad_sha
+    CMD validate "${_praenora_descriptor_bad_sha}" ${_praenora_fixture_paths} --json
+    EXPECT_EXIT 3
+    EXPECT_JSON_PATH ok error.name diagnostics.0.name diagnostics.0.location.pointer
+    EXPECT_JSON_VALUE false TARGET_DATA_INVALID TARGET_DATA_INVALID /data/sha256)
+
+# A warning about the descriptor itself has no line: it is located by a JSON pointer, which the text
+# shows after the code and the JSON has as location.pointer (and no location.line).
+set(_praenora_descriptor_no_unit "${_praenora_cli_configs}/descriptor-no-time-unit/workflow.yaml")
+praenora_add_cli_test(cli.validate.descriptor_no_time_unit
+    CMD validate "${_praenora_descriptor_no_unit}" ${_praenora_fixture_paths}
+    EXPECT_STDOUT_REGEX "valid \\(1 warning\\(s\\)\\)"
+    EXPECT_STDERR_REGEX
+        "target\\.json: warning\\[TARGET_DATA_INVALID\\]: /time_unit: input 'source': the descriptor has no time_unit")
+praenora_add_cli_test(cli.validate.descriptor_no_time_unit_json
+    CMD validate "${_praenora_descriptor_no_unit}" ${_praenora_fixture_paths} --json
+    EXPECT_JSON_PATH ok result.diagnostics.0.severity result.diagnostics.0.location.pointer
+    EXPECT_JSON_VALUE true warning /time_unit)
 
 # Service providers. fx-service requires test.echo@0, which the fixture provider test-echo serves
 # (configuration service/workflow.yaml). providers/old-runtime.provider.json is the manifest of a

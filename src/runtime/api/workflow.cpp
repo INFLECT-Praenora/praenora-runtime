@@ -283,4 +283,17 @@ const std::string& Workflow::output_dir() const noexcept { return impl_->output_
 
 std::uint64_t Workflow::run_number() const noexcept { return impl_->run_number; }
 
+const ValidationReport& Workflow::diagnostics() const noexcept { return impl_->diagnostics; }
+
+std::string Workflow::diagnostics_json(PathForm form) const {
+    if (form != PathForm::placeholders) {
+        return impl_->diagnostics.to_json();
+    }
+    ValidationReport named = impl_->diagnostics;
+    for (Diagnostic& diagnostic : named.diagnostics) {
+        impl_->anchors->apply_to_diagnostic(diagnostic);
+    }
+    return named.to_json();
+}
+
 } // namespace praenora

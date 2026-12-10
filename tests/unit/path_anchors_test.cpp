@@ -2,8 +2,8 @@
 // writes (observability/path_anchors.hpp): each placeholder, the whole-path boundary (dots that
 // end a sentence included), the longest anchor and the precedence of equal directories,
 // directories reached through symbolic links, directories that are never anchors, the parts of
-// error records and status snapshots that are replaced, dyld's cryptex prefix on macOS and Windows
-// paths; and the home directory (platform/platform.hpp).
+// error records, status snapshots and diagnostics that are replaced, dyld's cryptex prefix on macOS
+// and Windows paths; and the home directory (platform/platform.hpp).
 #include "observability/path_anchors.hpp"
 
 #include "core/paths.hpp"
@@ -14,6 +14,8 @@
 #include "scoped_environment.hpp"
 #include "temp_dir.hpp"
 #include "test_support.hpp"
+
+#include <praenora/runtime/error.hpp>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -320,6 +322,60 @@ TEST(PathAnchors, ReplacesTheMessageFileDetailsAndCauseOfAnErrorRecordButNoKey) 
     EXPECT_EQ(text_cause.at("cause"), json({{"text", "see " + in_out(out / "log")}}));
     EXPECT_EQ(text_cause.at("location"), nullptr);
     EXPECT_EQ(text_cause.at("details"), nullptr);
+}
+
+// A diagnostic of a validation names the directories by placeholders in its message, in the file
+// of its location and in the strings of its details, whose keys keep their order; its step, its
+// module and the pointer of its location stay as they are. Details that are not JSON are one
+// text, and a diagnostic without details keeps none.
+TEST(PathAnchors, ReplacesTheMessageFileAndDetailsOfADiagnostic) {
+    const fs::path out = absolute("pa/out");
+    const fs::path home = absolute("pa/home");
+    RunDirectories directories;
+    directories.output = out;
+    directories.home = home;
+    const PathAnchors anchors(directories);
+    const auto in_out = [&](const fs::path& path) { return named_path("<output>", out, path); };
+    const auto in_home = [&](const fs::path& path) { return named_path("<home>", home, path); };
+
+    praenora::Diagnostic diagnostic;
+    diagnostic.severity = praenora::Severity::warning;
+    diagnostic.code = praenora::ErrorCode::TARGET_DATA_INVALID;
+    diagnostic.message = "2 of 4 rows of '" + u(home / "obs.csv") + "' are before the start";
+    diagnostic.location.file = u(home / "obs.csv");
+    diagnostic.location.line = 3;
+    diagnostic.location.pointer = "/inputs/source";
+    diagnostic.step = "a";
+    diagnostic.module = "fx-echo@0.1.0";
+    nlohmann::ordered_json details;
+    details["written"] = u(out / "rows.json");
+    details["files"] = {u(home / "a"), 2, {{"deep", u(out)}}};
+    details["count"] = 2;
+    diagnostic.details_json = details.dump();
+
+    anchors.apply_to_diagnostic(diagnostic);
+    EXPECT_EQ(diagnostic.message,
+              "2 of 4 rows of '" + in_home(home / "obs.csv") + "' are before the start");
+    EXPECT_EQ(diagnostic.location.file, in_home(home / "obs.csv"));
+    EXPECT_EQ(diagnostic.location.line, 3);
+    EXPECT_EQ(diagnostic.location.pointer, "/inputs/source");
+    EXPECT_EQ(diagnostic.step, "a");
+    EXPECT_EQ(diagnostic.module, "fx-echo@0.1.0");
+    nlohmann::ordered_json named;
+    named["written"] = in_out(out / "rows.json");
+    named["files"] = {in_home(home / "a"), 2, {{"deep", "<output>"}}};
+    named["count"] = 2;
+    EXPECT_EQ(diagnostic.details_json, named.dump()); // "written" first: the keys' order is kept
+
+    diagnostic.details_json = "see " + u(out / "log");
+    anchors.apply_to_diagnostic(diagnostic);
+    EXPECT_EQ(diagnostic.details_json, "see " + in_out(out / "log"));
+
+    diagnostic.details_json.clear();
+    anchors.apply_to_diagnostic(diagnostic);
+    EXPECT_EQ(diagnostic.details_json, "");
+    // Applied again, nothing changes: a placeholder is no path.
+    EXPECT_EQ(diagnostic.location.file, in_home(home / "obs.csv"));
 }
 
 // The other members of an error record are not paths: its name, its time and the pointer of its

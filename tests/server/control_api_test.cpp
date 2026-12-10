@@ -286,6 +286,7 @@ TEST(ControlApi, RunQueriesAnswerTheRunsDocuments) {
     run.status_json_ = R"({"kind":"status-snapshot","pid":1})";
     run.metrics_json_ = R"({"metrics":[{"name":"x"}]})";
     run.outputs_json_ = R"({"state":{"id":"e"}})";
+    run.diagnostics_json_ = R"({"ok":true,"diagnostics":[{"severity":"warning","code":800}]})";
     run.run_record_json_ = "{\n  \"kind\": \"run-record\"\n}\n";
     const ControlApi api(runtime(), *source, settings());
     const auto body = [&](const std::string& path) {
@@ -297,6 +298,9 @@ TEST(ControlApi, RunQueriesAnswerTheRunsDocuments) {
     EXPECT_EQ(body("/v0/runs/1"), run.status_json_);
     EXPECT_EQ(body("/v0/runs/1/metrics"), run.metrics_json_);
     EXPECT_EQ(body("/v0/runs/1/outputs"), run.outputs_json_);
+    EXPECT_EQ(body("/v0/runs/1/diagnostics"), run.diagnostics_json_);
+    // A run whose validation found nothing answers the empty report.
+    EXPECT_EQ(body("/v0/runs/2/diagnostics"), R"({"ok":true,"diagnostics":[]})");
     // Compact, whatever layout the run record has.
     EXPECT_EQ(body("/v0/runs/1/record"), R"({"kind":"run-record"})");
 }
@@ -349,7 +353,7 @@ TEST(ControlApi, UnknownRunIs404) {
     const ControlApi api(runtime(), *source, settings());
     for (const char* id : {"3", "0", "01", "abc", "-1", "1.0", "%31"}) {
         SCOPED_TRACE(id);
-        for (const std::string suffix : {"", "/metrics", "/record", "/outputs"}) {
+        for (const std::string suffix : {"", "/metrics", "/record", "/outputs", "/diagnostics"}) {
             expect_error(api.handle(request("GET", std::string("/v0/runs/") + id + suffix)), 404,
                          ErrorCode::NOT_FOUND);
         }
@@ -444,8 +448,9 @@ TEST(ControlApi, PrometheusRouteAnswersEveryRun) {
 TEST(ControlApi, TcpWithoutTokensIsReadOnly) {
     const auto source = source_with_runs(ServerMode::serve);
     const ControlApi api(runtime(), *source, settings());
-    for (const char* path : {"/v0/server", "/v0/openapi.json", "/v0/runs", "/v0/runs/1",
-                             "/v0/runs/1/metrics", "/v0/runs/1/outputs", "/metrics"}) {
+    for (const char* path :
+         {"/v0/server", "/v0/openapi.json", "/v0/runs", "/v0/runs/1", "/v0/runs/1/metrics",
+          "/v0/runs/1/outputs", "/v0/runs/1/diagnostics", "/metrics"}) {
         SCOPED_TRACE(path);
         EXPECT_EQ(api.handle(tcp("GET", path)).status, 200);
     }

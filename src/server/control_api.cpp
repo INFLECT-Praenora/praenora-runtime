@@ -402,6 +402,18 @@ const std::vector<Route>& routes() {
          kJsonMedia,
          "Outputs",
          {401, 403, 404}},
+        {"GET",
+         "/v0/runs/{id}/diagnostics",
+         "getRunDiagnostics",
+         RouteScope::read,
+         "The warnings and notes of the validation that opened the run, as a validation report "
+         "that names the run's directories by placeholders.",
+         "",
+         false,
+         200,
+         kJsonMedia,
+         "ValidationReport",
+         {401, 403, 404}},
         {"POST",
          "/v0/runs/{id}/stop",
          "stopRun",
@@ -669,6 +681,9 @@ Response ControlApi::answer(const Request& request) const {
     }
     if (operation == "getRunOutputs") {
         return json_response(200, run->latest_outputs_json());
+    }
+    if (operation == "getRunDiagnostics") {
+        return json_response(200, run->diagnostics_json());
     }
     if (operation == "getRunRecord") {
         const json record = json::parse(run->run_record_json(), nullptr, false);

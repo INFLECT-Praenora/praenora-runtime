@@ -77,6 +77,22 @@ std::vector<std::string> split_path_list(std::string_view list) {
     return entries;
 }
 
+std::optional<std::string> why_not_a_file(const fs::path& file) {
+    // The status tells a missing file from one whose status cannot be read (`ec` is set then).
+    std::error_code ec;
+    const fs::file_status status = fs::status(file, ec);
+    if (fs::is_regular_file(status)) {
+        return std::nullopt;
+    }
+    if (status.type() == fs::file_type::not_found) {
+        return "does not exist";
+    }
+    if (ec) {
+        return "cannot be read: " + ec.message();
+    }
+    return "is not a file";
+}
+
 std::string read_file_bytes(const fs::path& file) {
     std::error_code ec;
     if (fs::is_directory(file, ec)) {

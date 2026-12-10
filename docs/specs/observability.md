@@ -300,6 +300,13 @@ in the form `absolute`, the CLI's error output and the logs) keeps absolute path
   pointer, which can read like a path under a directory at the root, as `/library/path` does
   under a search path `/library`) are left as they are, and so are object keys and values that are
   not strings. Nothing outside the error records changes.
+- The diagnostics of the validation that opened a run (`Workflow::diagnostics()`, warnings and
+  notes) stay in the process with absolute paths, and the tool prints them so. As a document for
+  others to read, `Workflow::diagnostics_json(PathForm::placeholders)`, which the control API
+  answers ([control-api.md](control-api.md#the-diagnostics-of-a-run)), each diagnostic names the
+  directories by the same placeholders in the same parts: its `message`, the `file` of its
+  `location` and every string of its `details`; `diagnostics_json(PathForm::absolute)` is
+  `diagnostics().to_json()`.
 - This is best effort: a path under none of these directories is written as it is, for example a
   data file under `/scratch/<user>` or a user name that a module writes into its error document.
   The boundary rules have two edges: a directory whose name extends a known one by a character

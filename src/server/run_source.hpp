@@ -54,6 +54,11 @@ public:
     // The run record as last written; "null" before it exists.
     virtual std::string run_record_json() const = 0;
     virtual std::string latest_outputs_json() const = 0;
+    // What the validation that opened the run found and did not refuse, its warnings and notes,
+    // as a validation report document, {"ok": true, "diagnostics": [...]}, naming the run's
+    // directories by placeholders (Workflow::diagnostics_json(PathForm::placeholders)). Fixed once
+    // the run is open.
+    virtual std::string diagnostics_json() const = 0;
     virtual void request_stop() noexcept = 0;
 };
 

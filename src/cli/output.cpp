@@ -82,6 +82,17 @@ int Output::failure(const Error& error, int exit_code, const ValidationReport& r
         std::cerr << report.to_text() << "praenora: " << error.what() << "\n";
     }
     std::cerr.flush();
+    return error_document(error, exit_code, report);
+}
+
+int Output::run_failure(const Error& error, int exit_code, const ValidationReport& opened) const {
+    std::cerr << error_line(error);
+    std::cerr.flush();
+    return error_document(error, exit_code, opened);
+}
+
+int Output::error_document(const Error& error, int exit_code,
+                           const ValidationReport& report) const {
     if (json_) {
         // (Within Output, `json` names the member function.)
         nlohmann::json diagnostics = nlohmann::json::array();

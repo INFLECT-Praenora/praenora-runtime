@@ -41,8 +41,10 @@
 #      generated ones included; no template and no internal header), the package configuration,
 #      the schemas and the catalog. The license files, below
 #      <prefix>/<DATADIR>/praenora/licenses: this project's LICENSE at praenora-runtime/LICENSE,
-#      byte for byte; at least one file in <name>/ for each of LICENSE_DEPENDENCIES; and every file
-#      below each of LICENSE_DIRS at its path there, byte for byte. No file of the Python package
+#      byte for byte; the license of the embedded ode-uq-spec schemas (spec/ode-uq/LICENSE) at
+#      ode-uq-spec/LICENSE, byte for byte; at least one file in <name>/ for each of
+#      LICENSE_DEPENDENCIES; and every file below each of LICENSE_DIRS at its path there, byte for
+#      byte. No file of the Python package
 #      praenora.runtime is installed (the Python files of an installation with the environment are
 #      the environment's, praenora.sdk's beside the Python core and those of Python modules), and
 #      no example module unless INSTALL_EXAMPLES. With example modules built,
@@ -230,14 +232,18 @@ function(_expect_same_file step what installed source)
 endfunction()
 
 # Fails unless the installation in `root` holds the license files that step 1 lists: this
-# project's LICENSE, a file for each of LICENSE_DEPENDENCIES and the files of LICENSE_DIRS; `step`
-# names the check in messages.
+# project's LICENSE, that of the embedded ode-uq-spec schemas, a file for each of
+# LICENSE_DEPENDENCIES and the files of LICENSE_DIRS; `step` names the check in messages.
 function(_expect_licenses root step)
     set(licenses "${root}/${DATADIR}/praenora/licenses")
     _expect_same_file("${step}" "this project's license" "${licenses}/praenora-runtime/LICENSE"
         "${SOURCE_DIR}/LICENSE")
     message(STATUS "${step}: this project's license is installed at "
         "${licenses}/praenora-runtime/LICENSE")
+    _expect_same_file("${step}" "the license of the embedded ode-uq-spec schemas"
+        "${licenses}/ode-uq-spec/LICENSE" "${SOURCE_DIR}/spec/ode-uq/LICENSE")
+    message(STATUS "${step}: the license of the embedded ode-uq-spec schemas is installed at "
+        "${licenses}/ode-uq-spec/LICENSE")
     foreach(name IN LISTS LICENSE_DEPENDENCIES)
         _files_below("${licenses}/${name}" files)
         if(NOT files)
@@ -1041,6 +1047,12 @@ foreach(consumer IN ITEMS consumer-module consumer-python-module consumer-app)
         "${CMAKE_COMMAND}" --build "${consumer_dir}" ${config_args})
     message(STATUS "step 2: ${consumer} built against ${package_dir}")
 endforeach()
+# These projects enable no language: a compiler check fails in the one whose directory name ends in
+# -NOTFOUND (with the Visual Studio generator), and CMake searches <prefix>/lib64/cmake only once a
+# language is enabled. So they name the installed package's directory (Praenora_DIR, with the
+# build's own LIBDIR) instead of leaving it to a search of the prefix, which would not find an
+# installation made to lib64, as GNUInstallDirs does on Fedora, RHEL, Rocky and openSUSE. The
+# consumers above search the prefix.
 # A project that requires an unknown component fails to configure, and the reason the package
 # gives names that component and the package's components. The unknown component is the last one
 # each project names. Off and Frobnicator-NOTFOUND are named like CMake false constants: if()
@@ -1054,7 +1066,7 @@ foreach(components IN ITEMS "Runtime Frobnicator" "Off" "Runtime Frobnicator-NOT
         "find_package(Praenora 0.2 REQUIRED COMPONENTS ${components})\n")
     # The command is run and, on a failure, shown from this one list.
     set(unknown_command "${CMAKE_COMMAND}" -S "${unknown_dir}" -B "${unknown_dir}/build"
-        -C "${settings_file}" ${generator_args})
+        -C "${settings_file}" "-DPraenora_DIR=${package_dir}" ${generator_args})
     praenora_test_run(UNKNOWN "step 2: an unknown component (${components})"
         "${unknown_command}")
     # CMake wraps the reason's lines.
@@ -1088,7 +1100,7 @@ file(WRITE "${optional_dir}/CMakeLists.txt" "cmake_minimum_required(VERSION 3.24
     "endif()\n")
 _run(OPTIONAL "step 2: an unknown optional component"
     "${CMAKE_COMMAND}" -S "${optional_dir}" -B "${optional_dir}/build" -C "${settings_file}"
-    ${generator_args})
+    "-DPraenora_DIR=${package_dir}" ${generator_args})
 message(STATUS "step 2: requiring Runtime, with the optional component Frobnicator-NOTFOUND: "
     "Praenora is found, with Praenora::Runtime alone")
 # A project that names no component gets both.
@@ -1101,7 +1113,7 @@ file(WRITE "${none_dir}/CMakeLists.txt" "cmake_minimum_required(VERSION 3.24)\n"
     "endif()\n")
 _run(NONE "step 2: no component"
     "${CMAKE_COMMAND}" -S "${none_dir}" -B "${none_dir}/build" -C "${settings_file}"
-    ${generator_args})
+    "-DPraenora_DIR=${package_dir}" ${generator_args})
 message(STATUS "step 2: naming no component gives Praenora::Runtime and Praenora::ModuleSDK")
 # consumer-module installs its module with the installed praenora_add_module()
 # (INSTALL_DESTINATION), into a prefix of its own: its manifest and library, side by side.

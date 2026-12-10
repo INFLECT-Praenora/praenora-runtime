@@ -628,8 +628,13 @@ TEST(Isolation, AModuleHostThatBreaksTheStoresRulesBreaksTheProtocol) {
 // cannot hold the runtime's reader, and with it the channel's writer, for good: after
 // ChildSettings::store_reply_wait the answer counts as a broken protocol, and the module host is
 // killed. The fake module host asks for an entry larger than the socket's buffers ("deaf", which
-// this test keeps under test-store's namespace) and reads nothing more.
+// this test keeps under test-store's namespace) and reads nothing more. Where the channel's
+// buffers take any entry the store keeps, no answer stalls, and the test skips.
 TEST(Isolation, AModuleHostThatDoesNotTakeTheStoresAnswerIsEnded) {
+    const std::optional<std::size_t> entry_bytes = praenora::test::stalling_store_entry_bytes();
+    if (!entry_bytes) {
+        GTEST_SKIP() << praenora::test::no_stalling_store_answer();
+    }
     const ScratchDir directory;
     fs::create_symlink(praenora::test::utf8_path(PRAENORA_TEST_FAKE_MODULE_HOST),
                        directory.path() / "praenora-module-host");
@@ -637,7 +642,7 @@ TEST(Isolation, AModuleHostThatDoesNotTakeTheStoresAnswerIsEnded) {
     const praenora::test::ScopedEnvironment fake("PRAENORA_TEST_FAKE_MODULE_HOST", "store-deaf");
     CapturedLogs logs;
     praenora::detail::compiled_model_store().save(store_namespace(logs), "deaf",
-                                                  std::string(std::size_t{8} << 20, 'd'));
+                                                  std::string(*entry_bytes, 'd'));
     ChildSettings settings = praenora::test::child_settings(logs);
     settings.providers = {test_store(logs)};
     settings.share_compiled_models = true;

@@ -62,6 +62,13 @@ struct RegistrySettings {
     // is registered and started. Tests order a shutdown() against an open in progress with it;
     // the tool sets none.
     std::function<void(std::uint64_t)> after_open;
+    // Called on the requesting thread with a run that was just registered and started, when the
+    // validation that opened it left warnings or notes (Workflow::diagnostics()), and with that
+    // report, its paths absolute: the tool prints them to standard error, as `praenora run` does
+    // for its own run. Never called for a run without any. Requests are answered on several
+    // threads, so it may run on several at once. What it throws is dropped: the run is open and
+    // the request is answered.
+    std::function<void(const RunFacts&, const ValidationReport&)> on_diagnostics;
 };
 
 // Serve mode: opens runs on request with one Runtime and drives each on a thread of its own that

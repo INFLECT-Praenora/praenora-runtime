@@ -87,7 +87,7 @@ A module that uses runtime services of service providers declares them in `requi
 | `platform.os` | `linux`, `macos` or `windows` | yes | The operating system the library was built for. |
 | `platform.arch` | `x86_64` or `arm64` | yes | The architecture the library was built for. |
 | `capabilities` | array of `{id, version}`, at least one | yes | The capabilities the module implements. |
-| `parameters_schema` | object | no | A draft-07 schema of a step's parameters; `{"type": "object"}` when absent. |
+| `parameters_schema` | object | no | A JSON Schema of a step's parameters, draft-07 or 2020-12 (its `$schema`; draft-07 when absent); `{"type": "object"}` when the field is absent. |
 | `requires.services` | array of `{name, major, minor, optional}` | no (format 0.2) | The runtime services of providers that the module requires or can use. |
 | `requires.services[].name` | service name | yes | A dotted identifier, such as `praenora.simulation` ([runtime-services.md](runtime-services.md#services)). |
 | `requires.services[].major` | integer from 0 to 4294967295 | yes | The service's major version. |
@@ -120,11 +120,17 @@ A module that uses runtime services of service providers declares them in `requi
 - **Capabilities.** Each `{id, version}` MUST appear at most once. A step can be bound to the
   module only when the manifest lists the step's capability at exactly the version the workflow
   definition requires (build metadata ignored).
-- **Parameters.** `parameters_schema` MUST be a valid draft-07 schema (a `$schema` other than
-  draft-07 is refused). The runtime validates a step's `parameters` against it
-  (`PARAMETERS_INVALID`, located at `/steps/<step>/parameters<pointer>` in the configuration) and
-  fills in its `default` values before `create`. The resulting parameters are what `create` receives
-  and what the run record holds.
+- **Parameters.** `parameters_schema` MUST be a valid schema of its dialect: draft-07 (the default
+  when it has no `$schema`) or 2020-12 (`"$schema": "https://json-schema.org/draft/2020-12/schema"`);
+  any other `$schema` is refused, a schema that refers to itself without looking at the instance
+  (`{"$ref": "#"}`) is refused, and `format` is asserted for the formats the validator knows. Draft-07
+  ignores the keywords beside a `$ref`, a `default` among them; 2020-12 applies them (`praenora
+  check module` notes the draft-07 case). A property that is only a `$ref` gets the `default` of
+  the schema it points at, so a draft-07 property `{"$ref": X, "default": D}` gets the default of
+  X, or none when X has none, and a 2020-12 one gets D. The runtime validates a step's
+  `parameters` against it (`PARAMETERS_INVALID`, located at `/steps/<step>/parameters<pointer>` in
+  the configuration) and fills in its `default` values before `create`. The resulting parameters
+  are what `create` receives and what the run record holds.
 - **Features.** `concurrency: "module"` (the default) declares that no two instances of the library
   may be called concurrently; `"instance"` that its instances are independent
   ([threading-and-ownership.md](threading-and-ownership.md#concurrency-across-instances)).
@@ -160,7 +166,7 @@ be read, is located at the file only:
 | 6 | `library.path` and every `library.dependency_paths` entry are relative. | `MANIFEST_INVALID` |
 | 7 | Capability by capability, in order: its version is a usable semantic version, and the capability is not listed before. | `MANIFEST_INVALID` |
 | 8 | Service by service in `requires.services`, in order: its major and minor fit in 32 bits, and its name and major are not listed before. | `MANIFEST_INVALID` |
-| 9 | `parameters_schema` compiles. | `MANIFEST_INVALID` |
+| 9 | `parameters_schema` compiles. | `MANIFEST_INVALID` when it is not a valid schema; a failure that is not the schema's, such as the thread of a deeply nested schema that cannot be started, keeps its own code (`RESOURCE_EXHAUSTED`) |
 | 10 | `tests.vectors` is relative. | `MANIFEST_INVALID` |
 
 An integer is read by its value (checks 5 and 8): one written `-0`, which JSON allows and the schema
