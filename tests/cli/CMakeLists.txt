@@ -919,6 +919,23 @@ if(PRAENORA_BUILD_EXAMPLES)
         CMD status "${_praenora_cli_out}/status/status.json" --json
         EXPECT_JSON_PATH result.kind result.workflow.name result.workflow.state
         EXPECT_JSON_VALUE status-snapshot example.estimate-predict completed)
+
+    if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
+        set(_praenora_biogears_dir "${PROJECT_SOURCE_DIR}/examples/modules/biogears-python")
+        set(_praenora_biogears_catalog --catalog-path "${_praenora_biogears_dir}/catalog")
+        praenora_add_cli_test(cli.catalog.list_biogears
+            CMD catalog list ${_praenora_biogears_catalog}
+            EXPECT_STDOUT_REGEX "capability-definition +circle\\.physiology-simulate +0\\.1\\.0")
+        praenora_add_cli_test(cli.modules.check_biogears
+            CMD modules check
+                "${PRAENORA_EXAMPLE_MODULES_DIR}/circle-biogears-python/circle-biogears-python.pmm.json"
+                ${_praenora_biogears_catalog}
+            EXPECT_STDOUT_REGEX "pass +self_test +self_test\\(\\) passed")
+        praenora_add_cli_test(cli.validate.biogears_simulate
+            CMD validate "${_praenora_biogears_dir}/examples/workflow-simulate.yaml"
+                ${_praenora_example_modules} ${_praenora_biogears_catalog} --load
+            EXPECT_STDOUT_REGEX "workflow-simulate\\.yaml: valid")
+    endif()
 endif()
 
 # The driver itself (check_driver.cmake): cli.driver.passes_empty_arguments, each argument of a
