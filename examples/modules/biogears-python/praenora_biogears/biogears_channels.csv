@@ -1,0 +1,48 @@
+# Clinical channels the BioGears runner records: column_name, BioGears data request (key=value pairs joined by ';', 'none' = not available), unit and notes.
+clinical_variable,column_name,biogears_request,unit,kind,notes
+heart rate,heart_rate_bpm,type=Physiology;Name=HeartRate;Unit=1/min,1/min,mechanistic,
+mean arterial pressure,map_mmHg,type=Physiology;Name=MeanArterialPressure;Unit=mmHg,mmHg,mechanistic,Cycle-averaged MAP; do not use instantaneous ArterialPressure
+systolic blood pressure,sbp_mmHg,type=Physiology;Name=SystolicArterialPressure;Unit=mmHg,mmHg,mechanistic,Updated once per cardiac cycle
+diastolic blood pressure,dbp_mmHg,type=Physiology;Name=DiastolicArterialPressure;Unit=mmHg,mmHg,mechanistic,Updated once per cardiac cycle
+respiration rate,resp_rate_bpm,type=Physiology;Name=RespirationRate;Unit=1/min,1/min,mechanistic,
+core temperature,core_temp_degC,type=Physiology;Name=CoreTemperature;Unit=degC,degC,mechanistic,
+SpO2,spo2_frac,type=Physiology;Name=OxygenSaturation;Unit=unitless,fraction,mechanistic,Arterial hemoglobin O2 saturation as a fraction 0-1 (multiply by 100 for percent)
+arterial lactate,lactate_mmol_L,type=LiquidCompartment;Compartment=Aorta;Substance=Lactate;Name=Molarity;Unit=mmol/L,mmol/L,mechanistic,Aorta compartment used as arterial blood
+urine output rate,urine_rate_mL_min,type=Physiology;Name=UrineProductionRate;Unit=mL/min,mL/min,mechanistic,Instantaneous renal urine production in mL/min (multiply by 60 for mL/h); noisy because it is a per-step flow
+mean urine output rate,urine_mean_mL_min,type=Physiology;Name=MeanUrineOutput;Unit=mL/min,mL/min,mechanistic,Running mean urine output in mL/min (multiply by 60 for mL/h); smoother SOFA/KDIGO-style urine output
+bladder urine volume,urine_volume_mL,type=Physiology;Name=UrineVolume;Unit=mL,mL,mechanistic,Urine accumulated in bladder; resets when the patient urinates
+total bilirubin,bilirubin_mg_dL,type=Physiology;Name=TotalBilirubin;Unit=mg/dL,mg/dL,mechanistic,
+PaO2,pao2_mmHg,type=LiquidCompartment;Compartment=Aorta;Substance=Oxygen;Name=PartialPressure;Unit=mmHg,mmHg,mechanistic,Aorta O2 partial pressure as arterial PaO2
+PaCO2,paco2_mmHg,type=LiquidCompartment;Compartment=Aorta;Substance=CarbonDioxide;Name=PartialPressure;Unit=mmHg,mmHg,mechanistic,
+FiO2,fio2_frac,type=GasCompartment;Compartment=Ambient;Substance=Oxygen;Name=VolumeFraction;Unit=unitless,fraction,mechanistic,Inspired O2 fraction of the ambient environment (0.21 room air; no ventilator or oxygen therapy is configured by this runner)
+creatinine,creatinine_mg_dL,type=LiquidCompartment;Compartment=Aorta;Substance=Creatinine;Name=Concentration;Unit=mg/dL,mg/dL,mechanistic,Aorta compartment concentration
+platelets,platelets_k_uL,none,k/uL,none,BioGears 8.2 has no platelet count request (Platelet substance file exists but is not tracked)
+white blood cell count,wbc_ct_uL,type=Physiology;Name=WhiteBloodCellCount;Unit=ct/uL,ct/uL,mechanistic,
+neutrophil count,neutrophil_ct_uL,type=Physiology;Name=NeutrophilCellCount;Unit=ct/uL,ct/uL,mechanistic,Stays at its 3000 baseline in short sepsis runs; not informative
+cerebral perfusion pressure,cpp_mmHg,type=Physiology;Name=CerebralPerfusionPressure;Unit=mmHg,mmHg,empirical_mapping,Proxy only for the GCS component of SOFA: BioGears has no consciousness score; map by threshold in a downstream step
+intracranial pressure,icp_mmHg,type=Physiology;Name=IntracranialPressure;Unit=mmHg,mmHg,empirical_mapping,Proxy only for neurological SOFA/GCS (see cerebral perfusion pressure)
+cardiac output,cardiac_output_L_min,type=Physiology;Name=CardiacOutput;Unit=L/min,L/min,mechanistic,
+stroke volume,stroke_volume_mL,type=Physiology;Name=HeartStrokeVolume;Unit=mL,mL,mechanistic,
+systemic vascular resistance,svr_mmHg_s_mL,type=Physiology;Name=SystemicVascularResistance;Unit=mmHg s/mL,mmHg s/mL,mechanistic,
+blood volume,blood_volume_L,type=Physiology;Name=BloodVolume;Unit=L,L,mechanistic,
+hematocrit,hematocrit_frac,type=Physiology;Name=Hematocrit;Unit=unitless,fraction,mechanistic,
+glomerular filtration rate,gfr_mL_min,type=Physiology;Name=GlomerularFiltrationRate;Unit=mL/min,mL/min,mechanistic,
+glucose,glucose_mg_dL,type=LiquidCompartment;Compartment=Aorta;Substance=Glucose;Name=Concentration;Unit=mg/dL,mg/dL,mechanistic,Aorta compartment concentration
+arterial pH,ph,type=Physiology;Name=ArterialBloodPH;Unit=unitless,pH,mechanistic,
+bicarbonate,bicarbonate_mmol_L,type=LiquidCompartment;Compartment=Aorta;Substance=Bicarbonate;Name=Molarity;Unit=mmol/L,mmol/L,mechanistic,
+tissue integrity,ir_tissue_integrity,type=Physiology;Name=InflammatoryResponse-TissueIntegrity,unitless,internal_scalar,BioGears inflammatory model state (0-1; 1 = intact)
+blood pathogen,ir_blood_pathogen,type=Physiology;Name=InflammatoryResponse-BloodPathogen,unitless,internal_scalar,Dimensionless pathogen load in blood
+local pathogen,ir_local_pathogen,type=Physiology;Name=InflammatoryResponse-LocalPathogen,unitless,internal_scalar,Dimensionless pathogen load at the infection site
+local macrophage,ir_local_macrophage,type=Physiology;Name=InflammatoryResponse-LocalMacrophage,unitless,internal_scalar,
+local neutrophil,ir_local_neutrophil,type=Physiology;Name=InflammatoryResponse-LocalNeutrophil,unitless,internal_scalar,
+active macrophage,ir_macrophage_active,type=Physiology;Name=InflammatoryResponse-MacrophageActive,unitless,internal_scalar,
+active neutrophil,ir_neutrophil_active,type=Physiology;Name=InflammatoryResponse-NeutrophilActive,unitless,internal_scalar,
+interleukin 6,ir_il6,type=Physiology;Name=InflammatoryResponse-Interleukin6,unitless,internal_scalar,Dimensionless model state not a pg/mL concentration
+interleukin 10,ir_il10,type=Physiology;Name=InflammatoryResponse-Interleukin10,unitless,internal_scalar,Dimensionless model state
+interleukin 12,ir_il12,type=Physiology;Name=InflammatoryResponse-Interleukin12,unitless,internal_scalar,Dimensionless model state
+tumor necrosis factor,ir_tnf,type=Physiology;Name=InflammatoryResponse-TumorNecrosisFactor,unitless,internal_scalar,Dimensionless model state
+nitric oxide,ir_nitric_oxide,type=Physiology;Name=InflammatoryResponse-NitricOxide,unitless,internal_scalar,Dimensionless model state
+inducible NOS,ir_inos,type=Physiology;Name=InflammatoryResponse-InducibleNOS,unitless,internal_scalar,Dimensionless model state
+trauma,ir_trauma,type=Physiology;Name=InflammatoryResponse-Trauma,unitless,internal_scalar,
+norepinephrine plasma concentration,norepinephrine_ug_L,type=Substance;Substance=Norepinephrine;Name=PlasmaConcentration;Unit=ug/L,ug/L,mechanistic,Zero until norepinephrine is infused
+piperacillin plasma concentration,piperacillin_mg_L,type=Substance;Substance=Piperacillin;Name=PlasmaConcentration;Unit=mg/L,mg/L,mechanistic,Zero until piperacillin is infused

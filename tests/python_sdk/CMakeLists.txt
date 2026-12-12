@@ -50,4 +50,16 @@ if(PRAENORA_WITH_PYTHON_ENVIRONMENT AND PRAENORA_BUILD_EXAMPLES)
         LABELS python
         TIMEOUT 120
         ENVIRONMENT "${_praenora_example_python_environment}")
+
+    set(_praenora_biogears_python_dir "${PROJECT_SOURCE_DIR}/examples/modules/biogears-python")
+    add_test(NAME python.example_biogears
+        COMMAND "${PRAENORA_PYTHON_ENVIRONMENT_EXECUTABLE}" -I -B
+            "${_praenora_biogears_python_dir}/test_biogears_python.py" -v)
+    set(_praenora_biogears_python_environment
+        "PRAENORA_SDK_PYTHON_DIR=${PROJECT_SOURCE_DIR}/python"
+        "PRAENORA_BIOGEARS_PYTHON_DIR=${_praenora_biogears_python_dir}")
+    set_tests_properties(python.example_biogears PROPERTIES
+        LABELS python
+        TIMEOUT 120
+        ENVIRONMENT "${_praenora_biogears_python_environment}")
 endif()

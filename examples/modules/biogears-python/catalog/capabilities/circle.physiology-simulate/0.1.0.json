@@ -1,0 +1,22 @@
+{
+  "kind": "capability-definition",
+  "format_version": "0.1.0",
+  "id": "circle.physiology-simulate",
+  "version": "0.1.0",
+  "status": "draft",
+  "summary": "Simulates whole-body physiology with a locally installed BioGears 8.2.0 engine.",
+  "inputs": {
+    "observations": {
+      "type": "pmp.observation-batch",
+      "type_version": "0.1.0",
+      "required": false
+    }
+  },
+  "outputs": {
+    "predictions": {
+      "type": "pmp.prediction-set",
+      "type_version": "0.1.0",
+      "required": true
+    }
+  }
+}
