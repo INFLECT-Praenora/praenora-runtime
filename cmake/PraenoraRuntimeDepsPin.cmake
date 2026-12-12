@@ -12,27 +12,27 @@
 # with every archive name and SHA-256 of that release, or corrected within one
 # (docs/releasing.md).
 
-set(PRAENORA_RUNTIME_DEPS_VERSION "0.1.1")
+set(PRAENORA_RUNTIME_DEPS_VERSION "0.2.0")
 set(PRAENORA_RUNTIME_DEPS_REPOSITORY "https://github.com/INFLECT-Praenora/praenora-runtime-deps")
 set(PRAENORA_RUNTIME_DEPS_PLATFORMS
     "linux-x64-release;macos-arm64-release;windows-x64-release;windows-x64-debug")
 
 set(PRAENORA_RUNTIME_DEPS_LINUX_X64_RELEASE_ARCHIVE
-    "praenora-runtime-deps-0.1.1-linux-x86_64-gcc13-release.tar.xz")
+    "praenora-runtime-deps-0.2.0-linux-x86_64-gcc13-release.tar.xz")
 set(PRAENORA_RUNTIME_DEPS_LINUX_X64_RELEASE_SHA256
-    "a426eddff1551911e62d0eddde63675e4bb070d03df2498e0193929f77640901")
+    "63cde091bfef1a64e48c67fc81c3f9af105fee5dd1a3b8509f1258f66a04fca1")
 
 set(PRAENORA_RUNTIME_DEPS_MACOS_ARM64_RELEASE_ARCHIVE
-    "praenora-runtime-deps-0.1.1-macos-arm64-appleclang21-release.tar.xz")
+    "praenora-runtime-deps-0.2.0-macos-arm64-appleclang21-release.tar.xz")
 set(PRAENORA_RUNTIME_DEPS_MACOS_ARM64_RELEASE_SHA256
-    "fa328c4130869b57323e90034bd7b78102026ef661f6fd2f05440beaeb67a98f")
+    "cd91a7bef11d7110cec4e9cf23a18dda7de61543c47385ddd166c5da48607db2")
 
 set(PRAENORA_RUNTIME_DEPS_WINDOWS_X64_RELEASE_ARCHIVE
-    "praenora-runtime-deps-0.1.1-windows-x86_64-msvc143-release.zip")
+    "praenora-runtime-deps-0.2.0-windows-x86_64-msvc143-release.zip")
 set(PRAENORA_RUNTIME_DEPS_WINDOWS_X64_RELEASE_SHA256
-    "9029c3d07c1ee075791fa793d2b34acb9c28a3f1deb0883db32de9a39a242594")
+    "25fa86003aa72f7d64b6f62fc26d95b676d8cea26b8bf17f892f532481485d58")
 
 set(PRAENORA_RUNTIME_DEPS_WINDOWS_X64_DEBUG_ARCHIVE
-    "praenora-runtime-deps-0.1.1-windows-x86_64-msvc143-debug.zip")
+    "praenora-runtime-deps-0.2.0-windows-x86_64-msvc143-debug.zip")
 set(PRAENORA_RUNTIME_DEPS_WINDOWS_X64_DEBUG_SHA256
-    "cac90ebb82a6aee6f080b95b2585533842d1f5004e77bf8be6117f8d29f2b5fa")
+    "b39da4c0e1e330f7e91c4afc799fe8ee8731171a27546b2c15191f66b5cac93b")

@@ -99,13 +99,17 @@ may ship another version, which `find_package` then does not accept. When this w
 | Ubuntu (`libjsoncons-dev`) | none in 24.04, 1.3.2 in 25.10, 1.5.0 in 26.04 |
 | vcpkg | 1.9.0 |
 
-Two ways to get it:
+Three ways to get it:
 
 - Configure with `-DPRAENORA_FETCH_DEPENDENCIES=ON`. `find_package(jsoncons CONFIG)` is tried first;
   otherwise CMake downloads the sources at the commit that
   [`cmake/PraenoraDependencies.cmake`](../cmake/PraenoraDependencies.cmake) pins (v1.10.0) and
   defines an interface target for their include directory. The project is not added to the build,
   so it installs nothing and builds no tests.
+- List the `jsoncons` directory of a dependency bundle of praenora-runtime-deps 0.2.0 or later
+  in `CMAKE_PREFIX_PATH` ([developer-guide.md](developer-guide.md#using-a-dependency-bundle)).
+  It is header-only, so the compiler that built the bundle does not matter: a Debug build with
+  AppleClang 17 against the macOS bundle of 0.2.0 (built with AppleClang 21) passed every test.
 - Install it into a prefix of your own and list that prefix in `CMAKE_PREFIX_PATH`
   ([developer-guide.md](developer-guide.md#local-presets)). Not yet verified on this host's
   platforms other than Windows: the commands download the sources.
@@ -117,8 +121,10 @@ cmake -S "${TMPDIR:-/tmp}/jsoncons" -B "${TMPDIR:-/tmp}/jsoncons/build" \
 cmake --install "${TMPDIR:-/tmp}/jsoncons/build"
 ```
 
-The dependency bundle of praenora-runtime-deps does not hold jsoncons yet, so the `ci-*` presets
-(which set `PRAENORA_FETCH_DEPENDENCIES=ON`) fetch it.
+The dependency bundles of praenora-runtime-deps hold jsoncons 1.10.0 from 0.2.0, in
+`<bundle>/jsoncons`, and the `ci-*` presets take it from there: they list that directory in
+`CMAKE_PREFIX_PATH` and set `CMAKE_REQUIRE_FIND_PACKAGE_jsoncons`, so a bundle without it stops
+the configuration instead of a download ([developer-guide.md](developer-guide.md#ci-presets)).
 
 ## cpp-httplib
 
@@ -340,8 +346,9 @@ license files of libAntimony, libSBML, SBMLNetwork and expat only from a directo
 ## The CI presets
 
 The `ci-*` presets, for continuous-integration jobs, do not use the installations of the sections
-above. They take nlohmann/json (from the bundle's `json-schema-validator` directory),
-libRoadRunner with libroadrunner-deps' libraries, LLVM and libAntimony from a dependency bundle of
+above. They take nlohmann/json (from the bundle's `json-schema-validator` directory), jsoncons
+(from its `jsoncons` directory, required: `CMAKE_REQUIRE_FIND_PACKAGE_jsoncons`), libRoadRunner
+with libroadrunner-deps' libraries, LLVM and libAntimony from a dependency bundle of
 [praenora-runtime-deps](https://github.com/INFLECT-Praenora/praenora-runtime-deps), one per
 platform key, at the release that
 [`cmake/PraenoraRuntimeDepsPin.cmake`](../cmake/PraenoraRuntimeDepsPin.cmake) pins

@@ -32,9 +32,11 @@ The third-party libraries link privately into the runtime, so neither the instal
 installed CMake package mention them. The commands that install them on each platform are in
 [platforms.md](platforms.md); jsoncons, which a package manager may not package or may ship at
 another version than the exact 1.10.0 the build requires, comes with
-`PRAENORA_FETCH_DEPENDENCIES=ON` or from an installation of your own ([platforms.md](platforms.md#jsoncons)), and cpp-httplib is installed
-header-only into a local prefix as [platforms.md](platforms.md#cpp-httplib) shows (a package whose
-header is compiled into a library is refused).
+`PRAENORA_FETCH_DEPENDENCIES=ON`, from an installation of your own or from a dependency bundle
+([platforms.md](platforms.md#jsoncons), [Using a dependency bundle](#using-a-dependency-bundle)),
+and cpp-httplib is installed header-only into a local prefix as
+[platforms.md](platforms.md#cpp-httplib) shows (a package whose header is compiled into a library
+is refused).
 
 **Offline by default.** A default configuration uses installed packages only and never touches the
 network. With `PRAENORA_FETCH_DEPENDENCIES=ON`, CMake's FetchContent still tries `find_package`
@@ -103,15 +105,16 @@ version, for example `"15.0"`. The project default stays 11.0; the setting is lo
 The repository [praenora-runtime-deps](https://github.com/INFLECT-Praenora/praenora-runtime-deps)
 builds the dependencies that no package manager offers ready to use into a bundle, one per
 platform: nlohmann/json (in its `json-schema-validator` directory, next to the validator that the
-runtime no longer uses; the bundle has no jsoncons yet, so CI fetches it), libRoadRunner with
-its dependencies, the LLVM it was built with, and libAntimony, with their license files and a
-manifest, `praenora-runtime-deps.json`. Its releases publish each bundle as an archive.
+runtime no longer uses), jsoncons 1.10.0 (in its `jsoncons` directory, since 0.2.0),
+libRoadRunner with its dependencies, the LLVM it was built with, and libAntimony, with their
+license files and a manifest, `praenora-runtime-deps.json`. Its releases publish each bundle as an
+archive.
 [`cmake/PraenoraRuntimeDepsPin.cmake`](../cmake/PraenoraRuntimeDepsPin.cmake) pins the release
 that this repository builds against and, for each platform key of
 `PRAENORA_RUNTIME_DEPS_PLATFORMS` (such as `macos-arm64-release`), the archive's name and SHA-256.
 The archive's name gives the bundle's version, platform, compiler and build type; for example, for
-0.1.1 and `macos-arm64-release`:
-`praenora-runtime-deps-0.1.1-macos-arm64-appleclang21-release.tar.xz`.
+0.2.0 and `macos-arm64-release`:
+`praenora-runtime-deps-0.2.0-macos-arm64-appleclang21-release.tar.xz`.
 
 The script [`cmake/praenora_fetch_runtime_deps.cmake`](../cmake/praenora_fetch_runtime_deps.cmake),
 which needs only CMake, downloads one platform's archive from the release into a directory of your
@@ -125,10 +128,10 @@ cmake -DPLATFORM=macos-arm64-release -DDESTINATION="$HOME/praenora-runtime-deps"
 ```
 
 It prints one line to standard output, which names the bundle's directory, an absolute path
-(here, for 0.1.1):
+(here, for 0.2.0):
 
 ```text
-PRAENORA_RUNTIME_DEPS=<DESTINATION>/praenora-runtime-deps-0.1.1-macos-arm64-appleclang21-release
+PRAENORA_RUNTIME_DEPS=<DESTINATION>/praenora-runtime-deps-0.2.0-macos-arm64-appleclang21-release
 ```
 
 Its other messages go to standard error, so a Linux or macOS shell sets the variable with
@@ -147,17 +150,21 @@ archives; a download from the release is verified by CI, whose jobs download the
 
 **The bundle's compiler.** A bundle is built with one compiler, which its name gives (such as
 `appleclang21`; the manifest's `compiler` member gives its full version). Build the runtime with
-that compiler or a newer one of the same family. The macOS bundle of 0.1.1 is built with
+that compiler or a newer one of the same family. The macOS bundle of 0.2.0 is built with
 AppleClang 21, so with an older Xcode, build the bundle locally from a clone of
 praenora-runtime-deps instead (its `docs/building.md` says how) and use the directory it installs
 (`install/<preset>` of that clone) as the bundle below. On macOS, `CMAKE_OSX_DEPLOYMENT_TARGET`
-must also be at least the bundle's (the manifest's `platform.os_min_version`, 14.0 for 0.1.1).
+must also be at least the bundle's (the manifest's `platform.os_min_version`, 14.0 for 0.2.0).
+jsoncons and nlohmann/json are header-only, so a build without the providers can take them from
+a released bundle with an older Xcode (checked with AppleClang 17 against the macOS bundle of
+0.2.0, every test passing).
 
 **Local presets.** With `<bundle>` the bundle's directory, the hidden presets of
 `CMakeUserPresets.json` ([Local presets](#local-presets)) list the bundle's directories as
 praenora-runtime-deps' `docs/outputs.md` gives them ("The Praenora runtime's local presets"). The
 runtime takes the bundle's nlohmann/json from `<bundle>/json-schema-validator`, which comes first,
-before any prefix that holds an nlohmann/json of its own, such as Homebrew's `/opt/homebrew`, which
+and its jsoncons from `<bundle>/jsoncons`, which follows it, before any prefix that holds an
+nlohmann/json of its own, such as Homebrew's `/opt/homebrew`, which
 stands here for the prefixes of the other dependencies:
 
 ```json
@@ -165,7 +172,7 @@ stands here for the prefixes of the other dependencies:
   "name": "dev-local",
   "hidden": true,
   "cacheVariables": {
-    "CMAKE_PREFIX_PATH": "<bundle>/json-schema-validator;/opt/homebrew",
+    "CMAKE_PREFIX_PATH": "<bundle>/json-schema-validator;<bundle>/jsoncons;/opt/homebrew",
     "PRAENORA_THIRD_PARTY_LICENSE_DIRS": "<bundle>/licenses"
   }
 },
@@ -173,7 +180,7 @@ stands here for the prefixes of the other dependencies:
   "name": "dev-engines-local",
   "hidden": true,
   "cacheVariables": {
-    "CMAKE_PREFIX_PATH": "<bundle>/json-schema-validator;/opt/homebrew;<bundle>/roadrunner;<bundle>/roadrunner/lib/cmake;<bundle>/roadrunner/lib/cmake/Poco;<bundle>/llvm;<bundle>/antimony",
+    "CMAKE_PREFIX_PATH": "<bundle>/json-schema-validator;<bundle>/jsoncons;/opt/homebrew;<bundle>/roadrunner;<bundle>/roadrunner/lib/cmake;<bundle>/roadrunner/lib/cmake/Poco;<bundle>/llvm;<bundle>/antimony",
     "LLVM_INSTALL_PREFIX": "<bundle>/llvm",
     "PRAENORA_WITH_ROADRUNNER": "ON",
     "PRAENORA_WITH_ANTIMONY": "ON"
@@ -184,8 +191,8 @@ stands here for the prefixes of the other dependencies:
 Their other cache variables stay as [Local presets](#local-presets) gives them.
 `PRAENORA_THIRD_PARTY_LICENSE_DIRS` brings the bundle's license files into installations
 ([License files](#license-files)). The presets for one provider take part of the list after
-`<bundle>/json-schema-validator;/opt/homebrew`: `dev-roadrunner-local` the `roadrunner`
-directories and `<bundle>/llvm`, with `LLVM_INSTALL_PREFIX`
+`<bundle>/json-schema-validator;<bundle>/jsoncons;/opt/homebrew`: `dev-roadrunner-local` the
+`roadrunner` directories and `<bundle>/llvm`, with `LLVM_INSTALL_PREFIX`
 ([The roadrunner provider](#the-roadrunner-provider)), and `dev-antimony-local`
 `<bundle>/roadrunner`, `<bundle>/roadrunner/lib/cmake` and `<bundle>/antimony`
 ([The antimony provider](#the-antimony-provider)). On Windows the list also holds
@@ -212,11 +219,12 @@ environment bundle's from `PRAENORA_RUNTIME_PYENV` (below), and set these cache 
 | `PRAENORA_RUNTIME_DEPS` | `$env{PRAENORA_RUNTIME_DEPS}`, which the configuration checks (below). |
 | `PRAENORA_RUNTIME_PYENV` | `$env{PRAENORA_RUNTIME_PYENV}`, which the configuration checks too. |
 | `PraenoraRuntimePyenv_DIR` | `$env{PRAENORA_RUNTIME_PYENV}/lib/cmake/PraenoraRuntimePyenv`, the Python environment's CMake package. |
-| `CMAKE_PREFIX_PATH` | The bundle's `json-schema-validator`, `roadrunner`, `roadrunner/lib/cmake`, `roadrunner/lib/cmake/Poco`, `llvm` and `antimony`, in the order of the manifest's `consumer.cmake_prefix_path`; on Windows also `roadrunner/cmake`, after `roadrunner/lib/cmake/Poco`. |
+| `CMAKE_PREFIX_PATH` | The bundle's `json-schema-validator`, `jsoncons`, `roadrunner`, `roadrunner/lib/cmake`, `roadrunner/lib/cmake/Poco`, `llvm` and `antimony`, in the order of the manifest's `consumer.cmake_prefix_path`; on Windows also `roadrunner/cmake`, after `roadrunner/lib/cmake/Poco`. |
 | `LLVM_INSTALL_PREFIX` | The bundle's `llvm`. |
 | `PRAENORA_THIRD_PARTY_LICENSE_DIRS` | The bundle's `licenses` ([License files](#license-files)). |
 | `PRAENORA_WITH_ROADRUNNER`, `PRAENORA_WITH_ANTIMONY`, `PRAENORA_WITH_PYTHON_ENVIRONMENT`, `PRAENORA_BUILD_PYTHON`, `PRAENORA_WARNINGS_AS_ERRORS`, `PRAENORA_FETCH_DEPENDENCIES` | `ON` |
 | `CMAKE_DISABLE_FIND_PACKAGE_yaml-cpp`, `CMAKE_DISABLE_FIND_PACKAGE_spdlog`, `CMAKE_DISABLE_FIND_PACKAGE_googletest`, `CMAKE_DISABLE_FIND_PACKAGE_httplib` | `ON` |
+| `CMAKE_REQUIRE_FIND_PACKAGE_jsoncons` | `ON`: jsoncons must come from the bundle; a bundle without it stops the configuration instead of a download. |
 | `CMAKE_OSX_DEPLOYMENT_TARGET` | `ci-macos-arm64-release` only: `14.0`, the macOS bundles'. |
 | `CMAKE_TRY_COMPILE_CONFIGURATION` | `ci-windows-x64-*` only: `Release` or `Debug`, the configuration of the bundle. The antimony provider's probe links the bundle's libraries when the build is configured, and the Visual Studio generator builds such a program in Debug unless this says otherwise, with another MSVC runtime library than a Release bundle's. |
 
@@ -224,10 +232,12 @@ A tree of these presets builds both providers, the provider `python` with the Py
 tests and the example, the Python bindings and the tests, with warnings as errors. nlohmann/json
 comes from the dependency bundle, which is first on `CMAKE_PREFIX_PATH`; the Python environment,
 from its bundle's CMake package, which `PraenoraRuntimePyenv_DIR` names (the Python bindings are
-still built for `Python3_EXECUTABLE`, not for the environment's interpreter). jsoncons, which the
-bundle does not hold, is fetched at the commit that
-[`cmake/PraenoraDependencies.cmake`](../cmake/PraenoraDependencies.cmake) pins. yaml-cpp, spdlog,
-GoogleTest and cpp-httplib (header-only) are built from the commits it pins too, whatever is
+still built for `Python3_EXECUTABLE`, not for the environment's interpreter). jsoncons comes from
+the bundle's `jsoncons` directory, and `CMAKE_REQUIRE_FIND_PACKAGE_jsoncons` makes its
+`find_package()` call required, so a bundle without it (before 0.2.0) stops the configuration
+rather than letting FetchContent download it. yaml-cpp, spdlog, GoogleTest and cpp-httplib
+(header-only) are built from the commits that
+[`cmake/PraenoraDependencies.cmake`](../cmake/PraenoraDependencies.cmake) pins, whatever is
 installed, so that what a job builds does not depend on what its runner has installed:
 FetchContent first looks for an installed package with `find_package()` under the dependency's
 content name (`googletest` for GoogleTest; `CMAKE_DISABLE_FIND_PACKAGE_GTest` would have no
@@ -314,7 +324,7 @@ instead of being downloaded. The presets' `CMAKE_PREFIX_PATH` names only the bun
 are then searched in CMake's default places, such as the prefix of each directory on `PATH`
 (`/opt/homebrew` for `/opt/homebrew/bin`), in the order of `PATH`; the environment variable
 `CMAKE_PREFIX_PATH` is searched before those (after the bundle, so the bundle's
-nlohmann/json still wins). Name there cpp-httplib's prefix too, such as
+nlohmann/json and jsoncons still win). Name there cpp-httplib's prefix too, such as
 `$HOME/.local/opt/praenora-deps`, where [platforms.md](platforms.md#cpp-httplib) installs it.
 Homebrew's libraries target the macOS release they were built on, so with them also raise the
 deployment target to that release, or the linker warns about each of them
@@ -466,7 +476,7 @@ its own license, so installations hold license files in `share/praenora/licenses
 | `praenora-runtime/LICENSE` | This repository's license. |
 | `ode-uq-spec/LICENSE` | The MIT license of [ode-uq-spec](https://github.com/INFLECT-Praenora/ode-uq-spec) (copyright ODE-UQ Specification contributors), whose target descriptor schema is embedded in the runtime library as published: a copy of `spec/ode-uq/LICENSE` ([spec/ode-uq/README.md](../spec/ode-uq/README.md#license-and-attribution)). In every installation, whatever the build's options. |
 | `<name>/` | For each dependency built in the tree with FetchContent (`nlohmann_json`, `jsoncons`, `yaml-cpp`, `spdlog`, `httplib`, which is header-only and compiled into the runtime; never GoogleTest, which only the tests link), the files at the top of its sources whose names begin with `LICENSE`, `COPYING` or `NOTICE`, in any case, for jsoncons also the four headers that carry the license text of code they include (MIT: `a5hash.hpp`, `grisu3.hpp`; Apache 2.0: the BSON headers `bson_decimal128.hpp` and `bson_oid.hpp`), and, for spdlog, the license of the fmt library it bundles (a file whose name holds `license` in `include/spdlog/fmt/bundled/`), each under its path in the sources. A dependency built in the tree without a `LICENSE` or `COPYING` file stops the configuration. Checked with the sources of jsoncons 1.10.0, nlohmann/json 3.12.0 and cpp-httplib 0.67.0 (`httplib/LICENSE`); not yet verified with fetched yaml-cpp and spdlog sources, nor the name of spdlog 1.17.0's fmt license file (`fmt.license.rst` is expected: a file named otherwise is not installed, and nothing says so). |
-| the entries of each directory of `PRAENORA_THIRD_PARTY_LICENSE_DIRS` | Its contents, as they are. A dependency bundle's `licenses/` directory holds `<component>/` with the license files of each library in the bundle (libRoadRunner, LLVM, libroadrunner-deps' libraries, libAntimony, nlohmann/json, and the json-schema-validator the runtime no longer uses) and `praenora-runtime-deps/LICENSE`. An entry that is not the absolute path of a directory stops the configuration. |
+| the entries of each directory of `PRAENORA_THIRD_PARTY_LICENSE_DIRS` | Its contents, as they are. A dependency bundle's `licenses/` directory holds `<component>/` with the license files of each library in the bundle (libRoadRunner, LLVM, libroadrunner-deps' libraries, libAntimony, nlohmann/json, jsoncons since 0.2.0, with the same files at the same paths as a fetched jsoncons above, and the json-schema-validator the runtime no longer uses) and `praenora-runtime-deps/LICENSE`. An entry that is not the absolute path of a directory stops the configuration. |
 | `python-environment/` | With `PRAENORA_WITH_PYTHON_ENVIRONMENT`, a copy of the Python environment's `licenses/` directory: the licenses of CPython, of each package of the environment and of the environment's build, as the environment ships them (they are in `lib/praenora/python-environment/licenses/` too). |
 
 The build cannot tell where an installed package keeps its license files, so a static or

@@ -219,7 +219,7 @@ need the maintainer's decision.
 ## The dependency bundles
 
 [`cmake/PraenoraRuntimeDepsPin.cmake`](../cmake/PraenoraRuntimeDepsPin.cmake) pins a release of
-praenora-runtime-deps (`PRAENORA_RUNTIME_DEPS_VERSION`, now 0.1.1) and, for each platform key of
+praenora-runtime-deps (`PRAENORA_RUNTIME_DEPS_VERSION`, now 0.2.0) and, for each platform key of
 `PRAENORA_RUNTIME_DEPS_PLATFORMS`, the name and SHA-256 of its archive there. Each build job runs
 [`cmake/praenora_fetch_runtime_deps.cmake`](../cmake/praenora_fetch_runtime_deps.cmake) for its own
 key, so it builds against the bundle of the same name: `linux-x64-release` against the bundle
@@ -236,8 +236,8 @@ the compiler of its runner image, which its name gives, and the runtime must be 
 compiler or a newer one of the same family: GCC 13 on `ubuntu-24.04`, the AppleClang of
 `macos-26`, and Visual Studio 2022 on `windows-2022` (Visual Studio 2022 cannot link static
 libraries that Visual Studio 2026 built, as on `windows-2025`). The same labels give the same
-compilers, as long as GitHub keeps the images' compilers. The macOS bundle of 0.1.1 is named
-`appleclang21`, while praenora-runtime-deps' own documentation expects AppleClang 17 on
+compilers, as long as GitHub keeps the images' compilers. The macOS bundles of 0.1.1 and 0.2.0
+are named `appleclang21`, while praenora-runtime-deps' own documentation expects AppleClang 17 on
 `macos-26`: the image's compiler is newer than that documentation says, and the runtime's macOS
 job, on the same label, got AppleClang 21.0.0, the major version that the bundle's name gives. The
 test
