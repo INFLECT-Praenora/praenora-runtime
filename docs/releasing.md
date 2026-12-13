@@ -120,6 +120,7 @@ Its jobs:
    cmake --build --preset ci-<key> --parallel
    ctest --preset ci-<key>
    cmake --build --preset ci-<key> --target package    # PACKAGE on the windows-* keys
+   cmake --build --preset ci-<key> --target package_examples
    ```
 
    The presets are those of [developer-guide.md](developer-guide.md#ci-presets): both providers,
@@ -131,13 +132,29 @@ Its jobs:
    should the runner refuse a listener on `127.0.0.1`, `::1` or a Unix socket
    ([testing.md](testing.md#listeners)); a job's run never passes without them.
 
-   **The archive's libraries.** The job then checks that the archive needs only the system's
+   **The examples archive.** The target `package_examples` (the same name with every generator)
+   makes the job's second archive, in `build/ci-<key>/package-examples/`:
+   `praenora-examples-<version>-<os>-<arch>-<compiler>-<config>`, with the suffix of the job's
+   runtime archive in the table above, and its `.sha256` file. It holds the example modules
+   (`example-estimator`, `example-predictor` and `example-predictor-python`; not
+   `circle-biogears-python`, which needs a physiology engine that the user installs), the example
+   workflow and the license files, below one directory named as the runtime archive, so that the
+   two, unpacked into one directory, give one installation
+   ([developer-guide.md](developer-guide.md#the-examples-archive)). It goes to its own directory
+   and its name does not begin with `praenora-runtime-`, so that the steps that look for the
+   runtime archive find only that one.
+
+   **The archives' libraries.** The job then checks that each archive needs only the system's
    libraries and its own, as the presets' static third-party libraries should make it. No test of
    the tree checks this, and a run on a machine where the libraries are installed would not show
-   it. It unpacks the archive into the runner's temporary directory and lists the libraries that
-   each program and library of `bin/`, `lib/` (the providers included) and `libexec/` names: with
+   it. The step *Check the archives' libraries* unpacks each archive, the runtime's and the
+   examples archive, into a directory of the runner's temporary directory of its own
+   (`archive-check`, `examples-check`) and lists the libraries that each program and library of
+   `bin/`, `lib/` (the providers and the modules included) and `libexec/` names: with
    `readelf -d` on Linux (its `NEEDED` entries), `otool -L` on macOS, and `dumpbin -dependents` on
-   Windows (that of Visual Studio 2022, found with `vswhere`). It accepts:
+   Windows (that of Visual Studio 2022, found with `vswhere`). One shell function checks either
+   archive. The examples archive holds no runtime library, so each example module must need only
+   the system's libraries. It accepts:
 
    | Platform | Libraries accepted |
    |---|---|
@@ -161,17 +178,35 @@ Its jobs:
    GitHub the step passed on every key, before the Python environment
    ([What the runs verified](#what-the-runs-verified)). With the environment (skipping it,
    accepting the core's libpython and, on Windows, the rule for `python3*.dll`), the step is not
-   yet verified, on GitHub or on a local archive.
+   yet verified, on GitHub or on a local archive, and neither is its check of the examples
+   archive.
+
+   **The examples from the archives.** The step *Run the examples from the archives* unpacks the
+   runtime archive and the examples archive into one new directory, `<runner temp>/examples`, and
+   checks that they give one directory, the runtime archive's name. Its tool,
+   `bin/praenora` (`bin/praenora.exe` on Windows; the step runs in bash on every key), must then
+   list `example-estimator`, `example-predictor` and `example-predictor-python`, and not
+   `circle-biogears-python`, with `modules list --json`, without `--module-path`; and run the
+   installed `share/praenora/examples/workflows/estimate-predict/workflow.yaml` and
+   `workflow-python.yaml`, each with `--output-dir` and `--json`, in its process: each run must
+   complete. The Python that `actions/setup-python` set up reads the tool's JSON. Not yet
+   verified.
 
    Last, the job uploads the archive and its `.sha256` file from `build/ci-<key>/package/` as a
-   workflow artifact named after the key, kept for 7 days.
-3. **Draft release**, with `publish` only: downloads the archives, checks that their names carry
-   the version and that they match their `.sha256` files, unpacks the Linux archive and runs its
+   workflow artifact named after the key, and the examples archive and its `.sha256` file from
+   `build/ci-<key>/package-examples/` as the artifact `examples-<key>`, each kept for 7 days.
+3. **Draft release**, with `publish` only: downloads the archives (both artifacts of every key),
+   checks that their names carry the version, that they match their `.sha256` files, and that
+   each runtime archive has the examples archive of the same name after the prefix
+   (`praenora-runtime-`, `praenora-examples-`) and each examples archive its runtime archive,
+   unpacks the Linux archive and runs its
    `bin/praenora version --json` and `providers list --json` for the release notes (the versions
    of the runtime, the module SDK, PMP and the module ABI, and each provider with its services and
    engine), names the pinned releases of the dependency bundles and of the Python environment
    bundles, each linked, says that the Python environment's licenses are in each archive (its
-   license files in `share/praenora/licenses/python-environment/`), and creates the draft release
+   license files in `share/praenora/licenses/python-environment/`) and that each examples archive
+   holds the other license files, says what the examples archives hold and how they are unpacked
+   beside the runtime archives to run the example workflow, and creates the draft release
    `v<version>` of the built commit, with every archive and `.sha256` file. A draft is visible only
    to users with write access, and creates no tag; publishing it creates the tag `v<version>` on
    that commit.
@@ -199,12 +234,26 @@ archive name `praenora-runtime-<version>-windows-x86_64-msvc143-release` (53 cha
 | The archive unpacked by `install.package`, `build\ci-<key>\pkg\u\<archive name>\` | 301 |
 | The moved installation of `install.consumer`, `build\ci-<key>\tests\install\work\moved prëfix\` | 273 |
 | The installation of `install.consumer`, `build\ci-<key>\tests\install\work\prefix\` | 267 |
-| The archive unpacked by the step *Check the archive's libraries*, `D:\a\_temp\archive-check\<archive name>\` | 252 |
+| The archive unpacked by the step *Check the archives' libraries*, `D:\a\_temp\archive-check\<archive name>\` | 252 |
+| The archives unpacked by the step *Run the examples from the archives*, `D:\a\_temp\examples\<archive name>\` | 247 |
 | The installation of `install.package`, `build\ci-<key>\pkg\i\` | 247 |
+| The default installation of `install.examples_package`, `build\ci-<key>\pkx\i\` | 247 |
 | The Python environment bundle, `D:\a\_temp\pyenv\<bundle name>\` (12 more while the fetch script unpacks it) | 224 |
 
+The examples archive holds no Python environment, but its staging directories hold two archive
+names, `praenora-examples-<version>-windows-x86_64-msvc143-release` (54 characters) and the runtime
+archive's, below which the Python sources of `example-predictor-python` are 114 characters deep
+(`lib\praenora\modules\example-predictor-python\example-predictor-python.python\...`):
+
+| Where | Longest path |
+|---|---|
+| CPack's staging directory of the target `package_examples`, `build\ci-windows-x64-release\package-examples\_CPack_Packages\win64\ZIP\<examples archive name>\<archive name>\` | 334 |
+| The staging directory of `install.examples_package`, `build\ci-<key>\pkx\_CPack_Packages\win64\ZIP\<examples archive name>\<archive name>\` | 321 |
+| The examples archive unpacked by `install.examples_package`, `build\ci-<key>\pkx\u\<archive name>\` | 242 |
+
 The `windows-x64-debug` job's are up to 4 characters shorter (`debug` for `release` in the tree's
-and the archive's names). Only CMake and CPack open the paths beyond 259 (they install, archive,
+and the archive's names), and up to 8 where a path holds both archive names. Only CMake and CPack
+open the paths beyond 259 (they install, archive,
 unpack, hash, compare and remove the environment's files), so the jobs rely on CMake and CPack
 handling long paths: praenora-runtime-pyenv's workflow shows that CPack archives paths of about 300
 characters on `windows-2022` (not yet verified for this workflow). The Python files that an
@@ -381,29 +430,31 @@ The release procedure relies on these settings:
    ```
 
    The run stops at once if the tag `v<version>` exists; then the version was not raised.
-4. **Check the draft release** `v<version>` when the run has finished. It holds four archives and
-   four `.sha256` files.
+4. **Check the draft release** `v<version>` when the run has finished. It holds eight archives,
+   a runtime archive and an examples archive per platform key, and eight `.sha256` files.
    - The archive names carry the version and the expected compiler labels
      ([The workflow](#the-workflow)). Another label means that a runner image changed its
      compiler, so that the runtime and the bundles may differ in compilers: compare the labels with
      those of the bundles before publishing ([Raising the deps pin](#raising-the-deps-pin)).
-   - Download the archive of your platform and check it:
+   - Download the archives of your platform, the runtime archive and the examples archive, and
+     check them:
 
      ```sh
      gh release download v<version> --repo INFLECT-Praenora/praenora-runtime \
          --pattern '*-macos-arm64-*'
      shasum -a 256 -c praenora-runtime-<version>-macos-arm64-appleclang21-release.tar.xz.sha256
+     shasum -a 256 -c praenora-examples-<version>-macos-arm64-appleclang21-release.tar.xz.sha256
      ```
 
-   - Unpack it, then run its `bin/praenora version` and `bin/praenora providers list` (the three
-     providers, `roadrunner`, `antimony` and `python`, usable), and the example workflow with that
-     tool, given the example modules of a
-     local build of the same commit with `--module-path` (the archive holds none)
-     ([user-guide.md](user-guide.md#getting-the-tool),
-     [user-guide.md](user-guide.md#running-the-example-workflow)). On a Mac with Homebrew's
-     libraries this does not show whether the archive needs them; each build job's step
-     *Check the archive's libraries* does ([The workflow](#the-workflow)), and its log lists the
-     libraries of each file.
+   - Unpack both into one directory, then run its `bin/praenora version` and
+     `bin/praenora providers list` (the three providers, `roadrunner`, `antimony` and `python`,
+     usable), and the example workflow from `share/praenora/examples/workflows/estimate-predict/`
+     with that tool, without `--module-path`: the examples archive holds the example modules, so
+     no local build is needed ([user-guide.md](user-guide.md#getting-the-tool),
+     [user-guide.md](user-guide.md#from-an-installation-or-the-archives)). On a Mac with
+     Homebrew's libraries this does not show whether the archives need them; each build job's
+     step *Check the archives' libraries* does ([The workflow](#the-workflow)), and its log lists
+     the libraries of each file.
    - Check that the archives may be published under the licenses of what they hold
      ([developer-guide.md](developer-guide.md#license-files)): for the NLEQ1 and NLEQ2 solvers
      that libRoadRunner links, this is open (OQ-27), and libSBML (LGPL-2.1) is linked statically

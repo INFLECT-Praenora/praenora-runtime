@@ -69,6 +69,7 @@ WebAssembly and compiling module code through libRoadRunner are designs only
 A GitHub Actions workflow builds and tests every pull request to `main` on the four platform keys
 of the dependency bundles (Linux x86-64, macOS arm64, Windows x86-64 Release and Debug), against
 the pinned bundles of praenora-runtime-deps, and drafts the releases, with an archive per platform
+and, beside it, an archive of the example modules and workflow that unpacks into it
 ([docs/releasing.md](docs/releasing.md)). It first passed on every platform key on 2026-11-22,
 and the first release, v0.2.0, was published from it the same day.
 

@@ -38,7 +38,9 @@ are installed too, and a build with the Python environment installs the environm
 provider `python`
 ([The Python environment in an installation](#the-python-environment-in-an-installation)). The
 example modules are installed only on request, as the component `Examples`, into the
-installation's module directory, where the tool finds them without a search path. An installation
+installation's module directory, where the tool finds them without a search path; the component
+also holds the example workflow, in `share/praenora/examples/workflows/estimate-predict/`, and the
+license files ([Running the example workflow](#running-the-example-workflow)). An installation
 can be moved:
 
 ```bash
@@ -67,11 +69,32 @@ tar -xJf <name>.tar.xz
 ./<name>/bin/praenora providers list           # the three providers, usable
 ```
 
+Beside each archive, a release made by the workflow of [releasing.md](releasing.md) holds the
+examples archive of the same platform key,
+`praenora-examples-<version>-<os>-<arch>-<compiler>-<config>` (v0.2.0 holds none): the example
+modules, but `circle-biogears-python`, which needs a physiology engine that the user installs
+([its README](../examples/modules/biogears-python/README.md)), the example workflow and the license
+files, below one directory named as the runtime archive, `<name>`. Unpacked into the directory
+where the runtime archive was unpacked, it adds them to that installation, changing none of its
+files
+([developer-guide.md](developer-guide.md#the-examples-archive)); check it in the same way
+(`<examples>` stands for its name):
+
+```bash
+shasum -a 256 -c <examples>.tar.xz.sha256      # sha256sum -c on Linux
+tar -xJf <examples>.tar.xz                     # into <name>/, beside the runtime's files
+./<name>/bin/praenora modules list             # the example modules
+```
+
+The tool then runs the example workflow from the installation
+([Running the example workflow](#running-the-example-workflow)).
+
 On macOS, a browser marks what it downloads as quarantined, and Gatekeeper may then refuse to run
 the tool, whose programs have no Developer ID signature and are not notarized (OQ-13 in
-[open-questions.md](open-questions.md)). `gh release download` and `curl` set no such mark. For an
-archive downloaded with a browser, remove the mark from the directory it was unpacked into (the
-command was run on macOS 15; a browser's download of an archive is not yet verified):
+[open-questions.md](open-questions.md)). `gh release download` and `curl` set no such mark. For
+archives downloaded with a browser, remove the mark from the directory they were unpacked into,
+which, with the examples archive unpacked beside the runtime archive, covers both (the command was
+run on macOS 15; a browser's download of an archive is not yet verified):
 
 ```bash
 xattr -dr com.apple.quarantine <name>
@@ -88,7 +111,12 @@ $expected = (-split (Get-Content <name>.zip.sha256))[0]
 Expand-Archive <name>.zip -DestinationPath .
 .\<name>\bin\praenora.exe version
 .\<name>\bin\praenora.exe providers list
+Expand-Archive <examples>.zip -DestinationPath . -Force   # the examples archive, into <name>\
 ```
+
+`-Force` lets `Expand-Archive` write the examples archive's license files over those of the runtime
+archive, which are already there with the same bytes; without it, it refuses each of them with an
+error. On Linux and macOS, `tar` as above merges the two archives into one directory.
 
 Each archive needs:
 
@@ -103,7 +131,9 @@ Such an archive was made and run on macOS arm64 from a local build. The workflow
 libraries, and its release job runs the Linux archive's tool
 ([releasing.md](releasing.md#what-the-runs-verified)). The releases `v<version>` of the repository
 on GitHub hold one archive per platform key with its `.sha256` file; the first, v0.2.0, was
-published on 2026-11-22.
+published on 2026-11-22. A release made by the workflow as it is now also holds the examples archive
+of each key, which the workflow checks and runs the example workflow from, unpacked with the
+runtime archive ([releasing.md](releasing.md#the-workflow)); no release holds one yet.
 
 ## Commands
 
@@ -161,7 +191,9 @@ The example workflow (`examples/workflows/estimate-predict/`, described in its
 [README](../examples/workflows/estimate-predict/README.md)) has two steps: `estimate` blends each
 tick's observations with the predictions of the tick before, through a delayed feedback connection,
 and `predict` predicts forward from the new estimates. Its configuration names no module search
-path, so each command gives the directory of the built example modules.
+path, so each command below gives the directory of the built example modules; an installation that
+holds the examples needs none
+([From an installation or the archives](#from-an-installation-or-the-archives)).
 
 Validate it first; every problem would be reported, located in its file:
 
@@ -249,6 +281,35 @@ and so does the fingerprint. Python steps are best run in module hosts:
 ./build/dev-python/bin/praenora run examples/workflows/estimate-predict/workflow-python.yaml \
     --module-path build/dev-python/modules --output-dir "$RUN-python" --isolation process
 ```
+
+### From an installation or the archives
+
+The component `Examples` installs the example workflow in
+`share/praenora/examples/workflows/estimate-predict/` of the installation, beside the example
+modules in its module directory, where its tool finds them without `--module-path`; so does the
+examples archive, unpacked into the directory where the runtime archive was unpacked
+([Getting the tool](#getting-the-tool)). With `<name>` the directory of the archives (or an
+installation's prefix):
+
+```bash
+EXAMPLE=<name>/share/praenora/examples/workflows/estimate-predict
+./<name>/bin/praenora run "$EXAMPLE/workflow.yaml" --output-dir "${TMPDIR:-/tmp}/example-run"
+```
+
+With the Python environment, the installation has `workflow-python.yaml` too, and so do the
+archives that
+the workflow of [releasing.md](releasing.md) makes; it is best run in module hosts on macOS and
+Linux:
+
+```bash
+./<name>/bin/praenora run "$EXAMPLE/workflow-python.yaml" \
+    --output-dir "${TMPDIR:-/tmp}/example-run-python" --isolation process
+```
+
+On Windows, the archives' tool is `<name>\bin\praenora.exe`, and the Python step runs in its
+process, as there is no module host there. The examples archive leaves out `circle-biogears-python`
+([its README](../examples/modules/biogears-python/README.md)); an installation with the component
+`Examples` of a build with the Python environment holds it.
 
 ## Process isolation
 

@@ -37,9 +37,24 @@ holds, and builds the module
 
 ## Running it
 
-The configuration names no module search path: whoever runs it names the directory of the built
-example modules, `build/<preset>/modules` (`build/<preset>/modules/<config>` with a
-multi-configuration generator). From C++:
+The configuration names no module search path: whoever runs it from the source tree names the
+directory of the built example modules, `build/<preset>/modules` (`build/<preset>/modules/<config>`
+with a multi-configuration generator).
+
+An installation with the install component `Examples` (`cmake --install <build> --component
+Examples`) holds this directory, but `workflow-python.yaml` in a build without the Python
+environment, in `share/praenora/examples/workflows/estimate-predict/`, and the example modules in
+its module directory, where its tool finds them without a module path; so do a runtime archive and
+the examples archive of the same platform key, unpacked into one directory
+([docs/user-guide.md](../../../docs/user-guide.md#from-an-installation-or-the-archives)). From the
+installation's (or the archives') directory:
+
+```bash
+./bin/praenora run share/praenora/examples/workflows/estimate-predict/workflow.yaml \
+    --output-dir "${TMPDIR:-/tmp}/estimate-predict"
+```
+
+From C++, in the source tree:
 
 ```cpp
 #include <praenora/runtime/runtime.hpp>

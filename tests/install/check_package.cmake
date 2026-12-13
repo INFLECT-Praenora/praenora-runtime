@@ -22,7 +22,9 @@
 #      "<SHA-256>  <archive>\n", the archive's SHA-256 in the format of sha256sum.
 #   4. Unpacked, the archive holds one directory, <name>, whose files are those of
 #      cmake --install <BUILD_DIR> --config <CONFIG> (into <WORK_DIR>/i) without the example
-#      modules (<LIBDIR>/praenora/modules/), byte for byte, among them this project's LICENSE at
+#      modules (<LIBDIR>/praenora/modules/) and the example workflow
+#      (<DATADIR>/praenora/examples/), which a default installation holds with
+#      PRAENORA_INSTALL_EXAMPLES, byte for byte, among them this project's LICENSE at
 #      <DATADIR>/praenora/licenses/praenora-runtime/LICENSE and that of the embedded ode-uq-spec
 #      schemas at <DATADIR>/praenora/licenses/ode-uq-spec/LICENSE; a symbolic link of the
 #      installation (the Python environment has some) is a link in the archive, to the same target.
@@ -133,6 +135,7 @@ if(NOT install_EXIT STREQUAL "0")
 endif()
 file(GLOB_RECURSE expected LIST_DIRECTORIES false RELATIVE "${prefix}" "${prefix}/*")
 list(FILTER expected EXCLUDE REGEX "^${LIBDIR}/praenora/modules/")
+list(FILTER expected EXCLUDE REGEX "^${DATADIR}/praenora/examples/")
 list(SORT expected)
 
 set(unpacked "${WORK_DIR}/u")
@@ -148,7 +151,7 @@ if(NOT found STREQUAL expected)
     string(REPLACE ";" "\n  " found "${found}")
     string(REPLACE ";" "\n  " expected "${expected}")
     message(FATAL_ERROR "step 4: the archive's files differ from the installation's.\n"
-        "installed (without the example modules):\n  ${expected}\narchived:\n  ${found}\n")
+        "installed (without the examples):\n  ${expected}\narchived:\n  ${found}\n")
 endif()
 set(links 0)
 foreach(file IN LISTS expected)
@@ -189,7 +192,8 @@ foreach(pair IN ITEMS "${license}|LICENSE" "${spec_license}|spec/ode-uq/LICENSE"
 endforeach()
 list(LENGTH found file_count)
 message(STATUS "step 4: the archive holds ${name}/, with the ${file_count} files of the "
-    "installation, without the example modules, byte for byte (${links} of them symbolic links), "
+    "installation, without the example modules and workflow, byte for byte (${links} of them "
+    "symbolic links), "
     "${license} and ${spec_license} among them")
 foreach(scratch IN ITEMS i u _CPack_Packages s)
     file(REMOVE_RECURSE "${WORK_DIR}/${scratch}")

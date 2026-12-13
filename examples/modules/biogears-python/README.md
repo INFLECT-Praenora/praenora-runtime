@@ -46,7 +46,10 @@ binary requires glibc 2.29 or newer. Run it inside an Ubuntu 22.04 Apptainer/Sin
 When `praenora-runtime` is configured with `PRAENORA_WITH_PYTHON_ENVIRONMENT=ON` and
 `PRAENORA_BUILD_EXAMPLES=ON`, `examples/modules/biogears-python` is built automatically with
 `praenora_add_python_module()` into `<build>/modules/circle-biogears-python/` and installed with the
-`Examples` component.
+`Examples` component. The examples archive that the target `package_examples` makes from that
+component leaves it out, since it needs a physiology engine that the user installs; so do the
+examples archives that the CI workflow adds to the releases it drafts from now on (v0.2.0 has
+none). Build the module, or install the component, to use it.
 
 The generated native library is a thin ABI shim that loads `praenora_biogears` through
 `praenora.python@0` and embeds the SHA-256 digest of `praenora_biogears/` (including

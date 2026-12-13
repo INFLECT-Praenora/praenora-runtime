@@ -28,6 +28,8 @@
 #                               installation holds in licenses/<name>/
 #   LICENSE_DIRS                PRAENORA_THIRD_PARTY_LICENSE_DIRS: the directories whose contents
 #                               the installation holds in licenses/
+#   DOCUMENTATION_URL           PRAENORA_DOCUMENTATION_BASE_URL, which the installed README of
+#                               the example workflow links to
 #   PYTHON_ENVIRONMENT          with PRAENORA_WITH_PYTHON_ENVIRONMENT, the directory of the Python
 #                               environment the build used, which a default installation holds;
 #                               empty without it
@@ -47,8 +49,13 @@
 #      byte. No file of the Python package
 #      praenora.runtime is installed (the Python files of an installation with the environment are
 #      the environment's, praenora.sdk's beside the Python core and those of Python modules), and
-#      no example module unless INSTALL_EXAMPLES. With example modules built,
-#      cmake --install ... --component Examples then installs them, with their manifests. The
+#      no example module and no example workflow unless INSTALL_EXAMPLES. With example modules
+#      built, cmake --install ... --component Examples then installs them, with their manifests,
+#      and the example workflow in <prefix>/<DATADIR>/praenora/examples/workflows/estimate-predict:
+#      README.md, workflow.yaml and data/observations.csv, and workflow-python.yaml with
+#      PYTHON_ENVIRONMENT, and no other file, each the source tree's, byte for byte, but README.md,
+#      whose links to the source tree's docs/ name DOCUMENTATION_URL instead (example_readme.cmake:
+#      no relative link left, each link naming a file of <SOURCE_DIR>/docs). The
 #      installation's provider directory holds each of PROVIDERS, its manifest and library side by
 #      side, and nothing else (no directory at all without PROVIDERS); the provider python's
 #      directory holds the Python core and its files too (below). On POSIX hosts the module
@@ -108,11 +115,13 @@
 #      --module-path, lists them (example-predictor-python too, with PYTHON_ENVIRONMENT) from the
 #      installation's module directory, and praenora modules check passes for each installed
 #      manifest (the module loads from the installation and passes its contract checks with its
-#      installed test vectors). With PYTHON_ENVIRONMENT, the installed tool runs the example
-#      workflow (examples/workflows/estimate-predict/workflow.yaml) and its variant whose predict
-#      step is the Python module (workflow-python.yaml), with the installed modules: both complete,
-#      with the same outputs, byte for byte but for the start of each envelope's id, which names
-#      the run.
+#      installed test vectors). The installed tool runs the installed example workflow
+#      (<DATADIR>/praenora/examples/workflows/estimate-predict/workflow.yaml) without
+#      --module-path: it completes, and its run record found each step's module in the
+#      installation's module directory. With PYTHON_ENVIRONMENT it also runs the installed variant
+#      whose predict step is the Python module (workflow-python.yaml) so: it completes too, with
+#      the same outputs, byte for byte but for the start of each envelope's id, which names the
+#      run.
 #   7. The installation is moved to another directory, whose name holds a space and a non-ASCII
 #      character; there it still holds the license files of step 1, and from there,
 #      steps 5 and 6 succeed again, with the modules found in their new place. With
@@ -131,6 +140,7 @@
 # fails the test.
 cmake_minimum_required(VERSION 3.24)
 include("${CMAKE_CURRENT_LIST_DIR}/../support/run_command.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/example_readme.cmake")
 
 foreach(variable IN ITEMS BUILD_DIR SOURCE_DIR WORK_DIR TEST_DIR CATALOG_DIR GENERATOR BINDIR
                           LIBDIR INCLUDEDIR DATADIR)
@@ -143,7 +153,7 @@ foreach(variable IN ITEMS GENERATOR_PLATFORM GENERATOR_TOOLSET MULTI_CONFIG MAKE
                           SHARED_LINKER_FLAGS MODULE_LINKER_FLAGS OSX_ARCHITECTURES
                           OSX_DEPLOYMENT_TARGET WITH_CLI WITH_EXAMPLES INSTALL_EXAMPLES
                           PROVIDERS LICENSE_DEPENDENCIES LICENSE_DIRS PYTHON_ENVIRONMENT
-                          PYTHON_MODULES_DIR)
+                          PYTHON_MODULES_DIR DOCUMENTATION_URL)
     if(NOT DEFINED ${variable})
         set(${variable} "")
     endif()
@@ -598,21 +608,41 @@ function(_check_python_module tool step)
     endforeach()
 endfunction()
 
-# Step 6's runs of the example workflow and of its variant with the Python predictor, with the
-# installed tool `tool` and the installed example modules: the same outputs, byte for byte.
-function(_check_python_example tool step)
-    set(example "${SOURCE_DIR}/examples/workflows/estimate-predict")
-    foreach(variant IN ITEMS workflow workflow-python)
+# Step 6's runs of the example workflow of the installation in `root`, with its tool `tool` and
+# without a module path: workflow.yaml and, with PYTHON_ENVIRONMENT, its variant with the Python
+# predictor, which must give the same outputs, byte for byte.
+function(_check_example root tool step)
+    set(example "${root}/${DATADIR}/praenora/examples/workflows/estimate-predict")
+    set(variants workflow)
+    if(NOT PYTHON_ENVIRONMENT STREQUAL "")
+        list(APPEND variants workflow-python)
+    endif()
+    foreach(variant IN LISTS variants)
         set(out_dir "${WORK_DIR}/example/${variant}")
         file(REMOVE_RECURSE "${out_dir}")
         _run(EXAMPLE "${step}: praenora run ${variant}.yaml" "${tool}" run
             "${example}/${variant}.yaml" --output-dir "${out_dir}" --json)
         string(JSON state ERROR_VARIABLE json_error GET "${EXAMPLE_OUT}" result state)
         if(json_error OR NOT state STREQUAL "completed")
-            message(FATAL_ERROR "${step}: the example's ${variant}.yaml did not complete:\n"
-                "${EXAMPLE_OUT}\n${EXAMPLE_ERR}")
+            message(FATAL_ERROR "${step}: the installed example's ${variant}.yaml did not "
+                "complete:\n${EXAMPLE_OUT}\n${EXAMPLE_ERR}")
         endif()
+        file(READ "${out_dir}/run-record.json" record)
+        foreach(name IN ITEMS estimate predict)
+            string(JSON origin ERROR_VARIABLE origin_error GET "${record}" execution manifests
+                steps ${name} search_path origin)
+            if(origin_error OR NOT origin STREQUAL "installation")
+                message(FATAL_ERROR "${step}: the run record of the installed example's "
+                    "${variant}.yaml did not find the module of step ${name} in the "
+                    "installation's module directory: ${origin_error}${origin}")
+            endif()
+        endforeach()
+        message(STATUS "${step}: the installed tool ran ${example}/${variant}.yaml without "
+            "--module-path, with the installation's example modules")
     endforeach()
+    if(PYTHON_ENVIRONMENT STREQUAL "")
+        return()
+    endif()
     # Each envelope's id starts with the name of its run (16 hexadecimal digits), which differ.
     foreach(output IN ITEMS predictions state)
         set(cpp "${WORK_DIR}/example/workflow/outputs/${output}.jsonl")
@@ -842,8 +872,8 @@ function(_check_tool root step)
         endif()
         message(STATUS "${step}: the contract checks of circle-biogears-python pass from the "
             "installation")
-        _check_python_example("${tool}" "${step}")
     endif()
+    _check_example("${root}" "${tool}" "${step}")
 endfunction()
 
 file(REMOVE_RECURSE "${WORK_DIR}")
@@ -921,19 +951,46 @@ function(_expect_example_modules how)
         endif()
     endforeach()
 endfunction()
-if(NOT INSTALL_EXAMPLES AND EXISTS "${modules_dir}")
-    _files_below("${modules_dir}" installed_modules)
-    message(FATAL_ERROR "step 1: a default installation installed example modules, although "
-        "PRAENORA_INSTALL_EXAMPLES is OFF: ${installed_modules}")
+set(examples_dir "${prefix}/${DATADIR}/praenora/examples")
+set(example_workflow_files README.md workflow.yaml data/observations.csv)
+if(NOT PYTHON_ENVIRONMENT STREQUAL "")
+    list(APPEND example_workflow_files workflow-python.yaml)
 endif()
+# Fails unless the example workflow's files, and no other, are installed, each the source tree's,
+# byte for byte; `how` names the installation.
+function(_expect_example_workflow how)
+    set(workflow_dir "${examples_dir}/workflows/estimate-predict")
+    set(expected ${example_workflow_files})
+    list(TRANSFORM expected PREPEND "workflows/estimate-predict/")
+    _expect_files("example workflow's files" "${examples_dir}" "${expected}")
+    foreach(file IN LISTS example_workflow_files)
+        if(file STREQUAL "README.md")
+            praenora_test_check_example_readme("step 1" "${workflow_dir}/${file}" "${SOURCE_DIR}"
+                "${DOCUMENTATION_URL}")
+            continue()
+        endif()
+        _expect_same_file("step 1" "the example workflow's ${file}" "${workflow_dir}/${file}"
+            "${SOURCE_DIR}/examples/workflows/estimate-predict/${file}")
+    endforeach()
+    message(STATUS "step 1: ${how} installed the example workflow in ${workflow_dir}")
+endfunction()
+foreach(kind IN ITEMS modules_dir examples_dir)
+    if(NOT INSTALL_EXAMPLES AND EXISTS "${${kind}}")
+        _files_below("${${kind}}" installed_examples)
+        message(FATAL_ERROR "step 1: a default installation installed examples in ${${kind}}, "
+            "although PRAENORA_INSTALL_EXAMPLES is OFF: ${installed_examples}")
+    endif()
+endforeach()
 if(WITH_EXAMPLES)
     if(INSTALL_EXAMPLES)
         _expect_example_modules("a default installation (PRAENORA_INSTALL_EXAMPLES is ON)")
+        _expect_example_workflow("a default installation (PRAENORA_INSTALL_EXAMPLES is ON)")
     endif()
     _run(EXAMPLES "step 1: cmake --install --component Examples"
         "${CMAKE_COMMAND}" --install "${BUILD_DIR}" --prefix "${prefix}" ${config_args}
         --component Examples)
     _expect_example_modules("cmake --install --component Examples")
+    _expect_example_workflow("cmake --install --component Examples")
 else()
     message(STATUS "step 1: the build has no example modules; the steps with them are skipped")
 endif()

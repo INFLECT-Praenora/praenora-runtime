@@ -92,10 +92,11 @@ distributing the providers stay open. The builder notes are Proposed.
   build the fetched dependencies. nlohmann/json and jsoncons come from the bundle, whose
   directories are first on `CMAKE_PREFIX_PATH`; `CMAKE_REQUIRE_FIND_PACKAGE_jsoncons` stops the
   configuration rather than downloading jsoncons when the bundle does not hold it.
-- **A step checks the archive's libraries** after the archive is made, since no test of the tree
-  shows what an archive needs, and the smoke test of the release procedure, on a Mac with
-  Homebrew, would pass with an archive that loads Homebrew's libraries. A bash step unpacks the
-  archive and lists what each program and library of `bin/`, `lib/` and `libexec/` names, with
+- **A step checks the archives' libraries** after the archives are made, since no test of the
+  tree shows what an archive needs, and the smoke test of the release procedure, on a Mac with
+  Homebrew, would pass with an archive that loads Homebrew's libraries. A bash step unpacks each
+  archive, the runtime's and the examples archive (below), with one shell function, and lists what
+  each program and library of `bin/`, `lib/` and `libexec/` names, with
   `readelf -d`, `otool -L` or `dumpbin -dependents` (found with `vswhere`), and accepts only the
   system's libraries (glibc's, `libstdc++` and `libgcc_s` on Linux; `/usr/lib/*` and
   `/System/*` on macOS; the API sets, the Visual C++ runtime and the DLLs of
@@ -164,11 +165,48 @@ distributing the providers stay open. The builder notes are Proposed.
   inside it as if those quotes began or ended string literals, so an assertion of GoogleTest, which
   stringizes its condition, breaks where a backslash that it then takes for code comes before a
   quote. Such an assertion builds its expected text in a variable first.
+- **An examples archive per platform key** (decided by the maintainer on 2026-12-13: it overlays
+  the runtime archive, it leaves out `circle-biogears-python`, which needs a physiology engine
+  that the user installs, and it is a workflow artifact of its own, `examples-<key>`, which the
+  release job checks and publishes with the runtime archives). It is named
+  `praenora-examples-<version>-<os>-<arch>-<compiler>-<config>` and written to
+  `build/<preset>/package-examples/`, rather than `praenora-runtime-examples-...` beside the
+  runtime archive, since the workflow's steps look for `praenora-runtime-*` (one archive in
+  `package/`; the release job's version prefix) and would take it for a runtime archive. Its one
+  top-level directory is the runtime archive's name, so the two archives, unpacked into one
+  directory, give one installation whose tool finds the example modules in its module directory.
+  It holds the install component `Examples`, which gains the example workflow
+  (`share/praenora/examples/workflows/estimate-predict/`, `workflow-python.yaml` only with the
+  Python environment, which builds its module) and the license files of the default component
+  but the Python environment's, at the same paths and from the same sources: the example modules
+  compile in this repository's code and nlohmann/json, so an archive passed on alone carries the
+  notices, and identical files keep the overlay from changing a file of the runtime archive. The
+  component itself keeps `circle-biogears-python`, so a local installation still holds it; a
+  pre-build script of CPack (`CPACK_PRE_BUILD_SCRIPTS`) removes its directory from the staging
+  directory, from a list in `cmake/PraenoraPackage.cmake`. The target `package_examples` (one
+  name with every generator) runs cpack with a configuration of its own that includes the
+  generated `CPackConfig.cmake` and changes the component, the top-level directory, the package
+  directory and the pre-build script, rather than a second `include(CPack)`, which a project
+  cannot have; the project configuration file names the archive and its directory at package
+  time, as it does the runtime archive's, since a multi-configuration generator knows the
+  configuration only then. The installed `README.md` of the example workflow is a copy that the
+  configuration writes, its links to `../../../docs/` naming `PRAENORA_DOCUMENTATION_URL`
+  (when empty: `docs/` at the tag `v<project version>` on GitHub), since an installation holds no
+  `docs/` and the archives come from releases, whose tag is `v<project version>`; the variable is
+  empty by default and the URL computed at each configuration, so that a raised version reaches
+  an existing tree too, which a cache default would keep at its first value; the source README
+  keeps its relative links, which `docs.consistency` checks. `install.examples_package`
+  also builds the target `package_examples`, so the target's own command is tested, not only cpack
+  with the same configuration. The workflow runs the example workflow from the two archives unpacked
+  into one directory, in the tool's process on every key, so that the archives are shown to work
+  together as a user unpacks them; the Python that `actions/setup-python` set up reads the tool's
+  JSON, on Windows too, rather than `jq`.
 - **What the runs verified** is kept in [releasing.md](../releasing.md#what-the-runs-verified), and
   each platform's status in [platforms.md](../platforms.md#verification-status), not in these
   notes. The runs that failed found warnings, a few defects of the runtime and its build, and
   tests that assumed POSIX paths and behavior; the fixes are in the repository's history, and the
-  calls they needed are the two notes above.
+  calls they needed are the notes "Warnings on Linux and Windows" and "MSVC's traditional
+  preprocessor is kept".
 
 ## Alternatives considered
 

@@ -391,6 +391,7 @@ Options are cache variables, set in a preset or on the configure line
 | `PRAENORA_INSTALL` | ON at top level | The install rules (none in a Python wheel build). |
 | `PRAENORA_INSTALL_EXAMPLES` | OFF | Install the example modules with every installation. |
 | `PRAENORA_THIRD_PARTY_LICENSE_DIRS` | empty | Absolute paths of directories (a `;`-list) whose contents every installation holds in `share/praenora/licenses/`, such as the `licenses/` directory of a dependency bundle ([below](#license-files)). |
+| `PRAENORA_DOCUMENTATION_URL` | empty | The documentation that installed files link to, since an installation holds no `docs/`: the installed `README.md` of the example workflow links here where the source tree's links to `../../../docs/` ([The installation](#the-installation)). Empty means `https://github.com/INFLECT-Praenora/praenora-runtime/blob/v<version>/docs`, `docs/` at the release tag `v<version>` of this repository, `<version>` being `project(VERSION)` at each configuration, so a raised version reaches an existing tree too; a fork names its own. Trailing slashes are ignored. |
 | `PRAENORA_WARNINGS_AS_ERRORS` | OFF | Turn compiler warnings into errors. |
 | `PRAENORA_SANITIZERS` | empty | `address;undefined` or `thread`, for GCC and Clang. |
 | `PRAENORA_WITH_ROADRUNNER` | OFF | The roadrunner service provider ([below](#the-roadrunner-provider)). |
@@ -426,8 +427,8 @@ The build tree holds:
 | `build/<preset>/python/` | The importable Python package, with `PRAENORA_BUILD_PYTHON`. |
 | `build/<preset>/include/` | Generated headers: `praenora/runtime/export.h`, `praenora/sdk/version.h`. |
 
-An installation goes elsewhere with `--prefix`; the example modules come with the component
-`Examples`:
+An installation goes elsewhere with `--prefix`; the example modules and the example workflow come
+with the component `Examples`:
 
 ```bash
 cmake --install build/dev --prefix "${TMPDIR:-/tmp}/praenora-install"
@@ -452,6 +453,7 @@ some Linux systems):
 | `lib/praenora/providers/<name>/` | Each service provider built in the tree, its library beside its manifest: `roadrunner`, `antimony`, and, with `PRAENORA_WITH_PYTHON_ENVIRONMENT`, `python`, whose directory holds the Python core, the environment file `python-environment.json` (`{"environment": "../../python-environment", "core": "<core's file name>"}`) and `python/praenora/sdk/` too. |
 | `lib/praenora/python-environment/` | With `PRAENORA_WITH_PYTHON_ENVIRONMENT`, the Python environment the build used, unchanged: every file with its permissions, symbolic links as links. |
 | `lib/praenora/modules/<name>/` | The example modules, with the component `Examples` (or `PRAENORA_INSTALL_EXAMPLES`): library, manifest and test vectors, and for `example-predictor-python` its sources in `example-predictor-python.python/`. |
+| `share/praenora/examples/workflows/estimate-predict/` | The example workflow, with the component `Examples` too: `README.md`, `workflow.yaml` and `data/observations.csv`, and, with `PRAENORA_WITH_PYTHON_ENVIRONMENT`, `workflow-python.yaml`. The installation's tool finds the example modules in its module directory, so it runs these configurations without `--module-path`. The files are the source tree's, but `README.md`: the configuration writes a copy into the build tree (`build/<preset>/examples/workflows/estimate-predict/README.md`) whose links to `../../../docs/` name `PRAENORA_DOCUMENTATION_URL` instead, since an installation holds no `docs/`, and installs that; its other bytes are the source's. A change of the source README configures the tree again. |
 
 Nothing installed names the build tree, the source tree or the Python environment the build used:
 the CMake package, the manifests and the environment files name what they need relative to
@@ -478,6 +480,12 @@ its own license, so installations hold license files in `share/praenora/licenses
 | `<name>/` | For each dependency built in the tree with FetchContent (`nlohmann_json`, `jsoncons`, `yaml-cpp`, `spdlog`, `httplib`, which is header-only and compiled into the runtime; never GoogleTest, which only the tests link), the files at the top of its sources whose names begin with `LICENSE`, `COPYING` or `NOTICE`, in any case, for jsoncons also the four headers that carry the license text of code they include (MIT: `a5hash.hpp`, `grisu3.hpp`; Apache 2.0: the BSON headers `bson_decimal128.hpp` and `bson_oid.hpp`), and, for spdlog, the license of the fmt library it bundles (a file whose name holds `license` in `include/spdlog/fmt/bundled/`), each under its path in the sources. A dependency built in the tree without a `LICENSE` or `COPYING` file stops the configuration. Checked with the sources of jsoncons 1.10.0, nlohmann/json 3.12.0 and cpp-httplib 0.67.0 (`httplib/LICENSE`); not yet verified with fetched yaml-cpp and spdlog sources, nor the name of spdlog 1.17.0's fmt license file (`fmt.license.rst` is expected: a file named otherwise is not installed, and nothing says so). |
 | the entries of each directory of `PRAENORA_THIRD_PARTY_LICENSE_DIRS` | Its contents, as they are. A dependency bundle's `licenses/` directory holds `<component>/` with the license files of each library in the bundle (libRoadRunner, LLVM, libroadrunner-deps' libraries, libAntimony, nlohmann/json, jsoncons since 0.2.0, with the same files at the same paths as a fetched jsoncons above, and the json-schema-validator the runtime no longer uses) and `praenora-runtime-deps/LICENSE`. An entry that is not the absolute path of a directory stops the configuration. |
 | `python-environment/` | With `PRAENORA_WITH_PYTHON_ENVIRONMENT`, a copy of the Python environment's `licenses/` directory: the licenses of CPython, of each package of the environment and of the environment's build, as the environment ships them (they are in `lib/praenora/python-environment/licenses/` too). |
+
+With the example modules (`PRAENORA_BUILD_EXAMPLES`), the component `Examples` holds the same
+license files at the same paths, but `python-environment/`: the example modules compile in this
+repository's code and nlohmann/json, so the examples archive, which can be passed on alone, carries
+their notices ([The examples archive](#the-examples-archive)), and since the files are the same,
+installing the component beside a default installation changes none of its files.
 
 The build cannot tell where an installed package keeps its license files, so a static or
 header-only library found with `find_package()` brings them into the installation only through
@@ -538,6 +546,8 @@ cmake --build --preset ci-windows-x64-debug --target PACKAGE   # ...-msvc143-deb
 So a job of the [CI presets](#ci-presets) makes its archive, after its build and tests, with
 `cmake --build --preset ci-<key> --target package`, and with `--target PACKAGE` for the keys
 `windows-x64-release` and `windows-x64-debug`; each archive is then in `build/ci-<key>/package/`.
+It then makes the examples archive with `--target package_examples`
+([The examples archive](#the-examples-archive)).
 
 After a build, `cpack` makes the same archive with any generator, without building first. `-C`
 names the configuration, which a multi-configuration tree needs; a single-configuration tree
@@ -550,6 +560,51 @@ cpack --config build/dev/CPackConfig.cmake -C Debug
 There is no source package: the build tree has no target `package_source`, and cpack stops for the
 source configuration that CPack writes all the same, `build/<preset>/cmake/CPackSourceConfig.cmake`.
 A source archive is made from the repository, for example with `git archive`.
+
+#### The examples archive
+
+With the example modules, the target `package_examples` (the same name with every generator) builds
+them, then archives the component `Examples` into `build/<preset>/package-examples/`:
+
+```bash
+cmake --build --preset dev --target package_examples
+```
+
+| File | Content |
+|---|---|
+| `praenora-examples-<version>-<os>-<arch>-<compiler>-<config>.tar.xz` (`.zip` on Windows) | What `cmake --install --component Examples` installs: the example modules, the example workflow and the license files ([The installation](#the-installation), [License files](#license-files)), but the module `circle-biogears-python`, which needs a physiology engine that the user installs ([its README](../examples/modules/biogears-python/README.md)); the component itself keeps it. Its one top-level directory is named as the runtime's archive of the same tree and configuration, `praenora-runtime-<version>-<os>-<arch>-<compiler>-<config>/`, so the two archives, unpacked into one directory, give one installation, whose tool runs the example workflow without `--module-path` ([user-guide.md](user-guide.md#running-the-example-workflow)). |
+| `<archive>.sha256` | Its SHA-256, in the format of `sha256sum`, as for the runtime's archive. |
+
+The labels are those of the runtime's archive, and the configuration prints the name too (ending
+in `-<config>` with a multi-configuration generator):
+
+```text
+-- Praenora: examples package praenora-examples-0.2.0-macos-arm64-appleclang17-debug
+```
+
+The target runs `cpack --config build/<preset>/cmake/CPackExamplesConfig.cmake` (with `-C <config>`
+for a multi-configuration generator), a configuration that the build writes: it includes
+`CPackConfig.cmake`, then sets the component `Examples`, the package directory and a pre-build
+script, and turns CPack's own top-level directory off. At package time
+`PraenoraCPackProjectConfig.cmake` names the archive and the one directory that the component is
+installed below (the fourth field of `CPACK_INSTALL_CMAKE_PROJECTS`), so a multi-configuration
+tree gets the configuration that `cpack -C` names; then the pre-build script,
+`build/<preset>/cmake/PraenoraCPackExamplesPrune.cmake`, removes `circle-biogears-python` from
+cpack's staging directory, `package-examples/_CPack_Packages/`, before cpack archives it. After a
+build, cpack makes the same archive:
+
+```bash
+cpack --config build/dev/cmake/CPackExamplesConfig.cmake -C Debug
+```
+
+The archive goes to `package-examples/` and its name begins with `praenora-examples-`, so that
+`package/` holds the runtime's archive alone and every `praenora-runtime-*` file is a runtime
+archive (the workflow's steps rely on both; [releasing.md](releasing.md#the-workflow)). A tree
+without the example modules has no target `package_examples`. The test `install.examples_package`
+checks the archive, made with cpack and by the target itself ([testing.md](testing.md#labels)).
+Checked on macOS arm64 with Ninja, in Debug trees with and without the Python environment; not
+yet verified with a multi-configuration generator, Visual Studio among them. The workflow makes
+one per platform key ([releasing.md](releasing.md#the-workflow)).
 
 The archive of a `ci-*` tree holds the three providers, `roadrunner`, `antimony` and `python`, the
 Python environment in `lib/praenora/python-environment/`, and the license files of the dependency
