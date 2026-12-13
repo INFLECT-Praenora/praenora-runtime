@@ -239,8 +239,9 @@ with headers.
   (`find_package(jsoncons 1.10.0 EXACT CONFIG)`). A package manager may have no jsoncons package
   or may ship another version than that one; what each had when it was last checked is in
   [docs/platforms.md](docs/platforms.md#jsoncons). So configure with
-  `-DPRAENORA_FETCH_DEPENDENCIES=ON`, or install 1.10.0 into a prefix of your own and list that
-  prefix in `CMAKE_PREFIX_PATH`.
+  `-DPRAENORA_FETCH_DEPENDENCIES=ON`, or list a prefix that holds 1.10.0 in `CMAKE_PREFIX_PATH`:
+  one you install it into, or `<bundle>/jsoncons` of a dependency bundle (below), from which the
+  `ci-*` presets take it.
 - cpp-httplib 0.67 is needed on every platform, header-only, for the runtime's OTLP export, the
   control API and the listener tests. Install it into a local prefix with the commands in
   [docs/platforms.md](docs/platforms.md#cpp-httplib), which clone it outside the checkout, then
@@ -261,8 +262,9 @@ with headers.
   dependencies, never downloaded; [docs/platforms.md](docs/platforms.md#the-antimony-provider) says
   how to build it and how CMake finds it.
 - A dependency bundle of praenora-runtime-deps holds nlohmann/json (in its `json-schema-validator`
-  directory, with the validator the runtime no longer uses), libRoadRunner, LLVM and libAntimony, built; `cmake/PraenoraRuntimeDepsPin.cmake`
-  pins its release and, for each platform key of `PRAENORA_RUNTIME_DEPS_PLATFORMS` (such as
+  directory, with the validator the runtime no longer uses), jsoncons 1.10.0 (in `jsoncons`, since
+  0.2.0), and libRoadRunner, LLVM and libAntimony, built; `cmake/PraenoraRuntimeDepsPin.cmake`
+  pins its release (0.2.0) and, for each platform key of `PRAENORA_RUNTIME_DEPS_PLATFORMS` (such as
   `macos-arm64-release`), the archive's name and SHA-256.
   `cmake -DPLATFORM=<key> -DDESTINATION=<dir> -P cmake/praenora_fetch_runtime_deps.cmake`
   downloads the archive (up to 3 attempts), checks the pinned SHA-256, unpacks it into `<dir>` and
@@ -410,7 +412,8 @@ their key and build against the dependency bundle that the environment variable
 `cmake/PraenoraRuntimePyenvPin.cmake` pins), with both providers, the Python environment
 (`PRAENORA_WITH_PYTHON_ENVIRONMENT`, its CMake package in `PraenoraRuntimePyenv_DIR`), the Python
 bindings and warnings as errors, and with yaml-cpp, spdlog, GoogleTest and cpp-httplib built from
-their pinned commits (`CMAKE_DISABLE_FIND_PACKAGE_{yaml-cpp,spdlog,googletest,httplib}`); a
+their pinned commits (`CMAKE_DISABLE_FIND_PACKAGE_{yaml-cpp,spdlog,googletest,httplib}`) and
+jsoncons required from the bundle (`CMAKE_REQUIRE_FIND_PACKAGE_jsoncons`); a
 configuration stops when either variable names no bundle
 ([docs/developer-guide.md](docs/developer-guide.md#ci-presets)); CI has not yet run them with the
 Python environment.

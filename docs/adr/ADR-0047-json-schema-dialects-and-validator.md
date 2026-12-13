@@ -215,9 +215,14 @@ the runtime today.
   ThreadSanitizer stays within that margin, so its builds keep the sizes. The callers of the
   stack tests have 1 MiB under AddressSanitizer and 512 KiB under ThreadSanitizer, for the JSON
   values that the tests build on them.
-- The dependency bundles of praenora-runtime-deps do not hold jsoncons yet; until they do, the `ci-*`
-  presets, which set `PRAENORA_FETCH_DEPENDENCIES=ON`, fetch it. The bundle keeps nlohmann/json in
-  its `json-schema-validator` directory, which `CMAKE_PREFIX_PATH` still names.
+- The dependency bundles of praenora-runtime-deps hold jsoncons 1.10.0 from 0.2.0, in their
+  `jsoncons` directory, which the `ci-*` presets list in `CMAKE_PREFIX_PATH` after
+  `json-schema-validator` (where the bundle keeps nlohmann/json). They also set
+  `CMAKE_REQUIRE_FIND_PACKAGE_jsoncons`: with `PRAENORA_FETCH_DEPENDENCIES=ON`, a jsoncons missing
+  from the bundle would otherwise be downloaded without notice, and CI would no longer build
+  against the bundle it pins. The bundle's `licenses/jsoncons/` holds the same five files that
+  the install rules take from fetched sources, so an installation holds the same license files
+  either way.
 
 ## Alternatives considered
 

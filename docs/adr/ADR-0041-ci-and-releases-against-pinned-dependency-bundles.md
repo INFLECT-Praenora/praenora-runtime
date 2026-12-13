@@ -12,7 +12,7 @@ only: Linux x86-64 and Windows x86-64 have presets and portable code but have ne
 there were no release archives. The engines of the service providers (libRoadRunner with its LLVM,
 libAntimony) come from no package manager ready to use (json-schema-validator did too, until
 [ADR-0047](ADR-0047-json-schema-dialects-and-validator.md) replaced it with the header-only jsoncons,
-which the `ci-*` presets fetch), so a build on
+which the bundles hold from praenora-runtime-deps 0.2.0), so a build on
 another machine first needs them built.
 
 The repository praenora-runtime-deps builds them, with nlohmann/json, into one dependency bundle
@@ -51,7 +51,8 @@ distributing the providers stay open. The builder notes are Proposed.
   `v<version>` of the built commit with every archive. An administrator publishes it, which
   creates the tag. Each action is pinned to a commit, with its version in a comment.
 - **The pin.** [`cmake/PraenoraRuntimeDepsPin.cmake`](../../cmake/PraenoraRuntimeDepsPin.cmake)
-  pins praenora-runtime-deps 0.1.1 and the names and SHA-256 of its four archives, and
+  pins a release of praenora-runtime-deps (now 0.2.0) and the names and SHA-256 of its four
+  archives, and
   [`cmake/praenora_fetch_runtime_deps.cmake`](../../cmake/praenora_fetch_runtime_deps.cmake)
   downloads, checks and unpacks one of them, for the jobs and for developers. The pin is changed
   only after the maintainer confirms the change, together with the runner labels when that release
@@ -88,8 +89,9 @@ distributing the providers stay open. The builder notes are Proposed.
   FetchContent's content name, for GoogleTest), rather than taken from apt, Homebrew or vcpkg: the
   archives then link yaml-cpp and spdlog statically and need only the system's libraries, what a
   job builds does not depend on the packages of its runner image, and these jobs are the first to
-  build the fetched dependencies. nlohmann/json comes from the bundle (and jsoncons is fetched, as the bundle does not hold it),
-  which is first on `CMAKE_PREFIX_PATH`.
+  build the fetched dependencies. nlohmann/json and jsoncons come from the bundle, whose
+  directories are first on `CMAKE_PREFIX_PATH`; `CMAKE_REQUIRE_FIND_PACKAGE_jsoncons` stops the
+  configuration rather than downloading jsoncons when the bundle does not hold it.
 - **A step checks the archive's libraries** after the archive is made, since no test of the tree
   shows what an archive needs, and the smoke test of the release procedure, on a Mac with
   Homebrew, would pass with an archive that loads Homebrew's libraries. A bash step unpacks the
@@ -104,9 +106,9 @@ distributing the providers stay open. The builder notes are Proposed.
 - **The runners follow praenora-runtime-deps.** A bundle holds static libraries built with the
   compiler of its runner image, and the runtime must be built with that compiler or a newer one of
   the same family; the same fixed labels give the same images, so the runtime's jobs use exactly
-  the labels of praenora-runtime-deps' jobs, never `-latest`. The macOS bundle of 0.1.1 is named
-  `appleclang21`, although praenora-runtime-deps' documentation expects AppleClang 17 on
-  `macos-26`: the name, not that documentation, gives the compiler of the image
+  the labels of praenora-runtime-deps' jobs, never `-latest`. The macOS bundles of 0.1.1 and
+  0.2.0 are named `appleclang21`, although praenora-runtime-deps' documentation expects
+  AppleClang 17 on `macos-26`: the name, not that documentation, gives the compiler of the image
   ([releasing.md](../releasing.md#the-dependency-bundles)).
 - **Windows** uses the Visual Studio 2022 generator of the project's Windows presets, which finds
   MSVC itself, so the jobs need neither Ninja nor the developer environment that

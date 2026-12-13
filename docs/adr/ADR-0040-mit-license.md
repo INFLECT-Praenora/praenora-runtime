@@ -14,7 +14,7 @@ project.
 
 The repository praenora-runtime-deps, which builds the third-party libraries that the runtime and
 its providers link (LLVM, libRoadRunner with libroadrunner-deps' libraries, libAntimony,
-nlohmann/json, and the json-schema-validator that the runtime used before
+nlohmann/json, jsoncons from 0.2.0, and the json-schema-validator that the runtime used before
 [ADR-0047](ADR-0047-json-schema-dialects-and-validator.md)) into dependency bundles, is under the MIT license, copyright
 The Praenora developers. Each bundle holds the license files of its libraries in `licenses/`.
 
@@ -86,11 +86,12 @@ to travel with copies of the code.
   "license", in any case, in `include/spdlog/fmt/bundled/`, where spdlog keeps `fmt.license.rst`
   (not checked against spdlog 1.17.0, whose sources were not at hand offline: a substitute source
   tree checked the rule); none is required.
-- The build cannot tell where an installed package keeps its license files, so a static library
-  found with `find_package()`, such as a bundle's jsoncons (once it holds one) or the providers' engines,
-  brings them only through `PRAENORA_THIRD_PARTY_LICENSE_DIRS`. Its entries are checked when the
-  install rules are generated, the only time they are used; a relative path is refused rather than
-  read against a directory that the configure line does not show.
+- The build cannot tell where an installed package keeps its license files, so a library found
+  with `find_package()`, such as a bundle's jsoncons (from praenora-runtime-deps 0.2.0, header-only)
+  or the providers' engines (static), brings them only through
+  `PRAENORA_THIRD_PARTY_LICENSE_DIRS`. Its entries are checked when the install rules are
+  generated, the only time they are used; a relative path is refused rather than read against a
+  directory that the configure line does not show.
 - Checked on macOS arm64: `install.consumer` requires `praenora-runtime/LICENSE`, equal to `LICENSE`
   by SHA-256, in the installation and in the moved one; in a tree with a dependency built
   from local sources (at the time of writing json-schema-validator, which ADR-0047 replaced with
