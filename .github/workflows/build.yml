@@ -1,8 +1,10 @@
 # Builds the runtime on each platform against its dependency bundle and its Python environment
-# bundle, tests it and archives the installation (docs/releasing.md).
+# bundle, tests it, and archives the installation and the examples (docs/releasing.md).
 #
-# - On a pull request to main: builds and tests every platform, checks that each archive needs only
-#   the system's libraries and its own, and keeps the archives as workflow artifacts for 7 days.
+# - On a pull request to main: builds and tests every platform, makes the runtime archive and the
+#   examples archive of each, checks that each archive needs only the system's libraries and its
+#   own, runs the example workflow from the two archives unpacked into one directory, and keeps the
+#   archives as workflow artifacts for 7 days.
 # - Run manually (Actions > Build > Run workflow, or gh workflow run build.yml --ref <branch>): the
 #   same, for the chosen branch. With the input publish, which only main accepts, it then creates a
 #   draft release v<version> with the archives and their checksums; an administrator publishes it.
@@ -203,11 +205,16 @@ jobs:
       # 329 in CPack's staging directory, build\ci-windows-x64-release\package\_CPack_Packages\
       # win64\ZIP\<archive name>\lib\praenora\python-environment\python\Lib\site-packages\...,
       # 325 in that of install.package (build\ci-<key>\pkg\) and 273 in install.consumer's moved
-      # installation. The jobs rely on CMake and CPack, which alone open those paths, handling
-      # paths longer than 259 characters, as praenora-runtime-pyenv's workflow shows on
-      # windows-2022, where CPack archives paths of about 300 characters (not yet verified for this
-      # workflow); a shorter checkout path would not bring them below 259. The Python files that an
-      # installation's programs open stay below it (docs/releasing.md).
+      # installation. The examples archive's staging directory holds two archive names, so the
+      # Python sources of example-predictor-python reach about 334 characters there,
+      # build\ci-<key>\package-examples\_CPack_Packages\win64\ZIP\<examples archive name>\<archive
+      # name>\lib\praenora\modules\example-predictor-python\example-predictor-python.python\...,
+      # and 321 in that of install.examples_package (build\ci-<key>\pkx\). The jobs rely on CMake
+      # and CPack, which alone open those paths, handling paths longer than 259 characters, as
+      # praenora-runtime-pyenv's workflow shows on windows-2022, where CPack archives paths of about
+      # 300 characters (not yet verified for this workflow); a shorter checkout path would not
+      # bring them below 259. The Python files that an installation's programs open stay below it
+      # (docs/releasing.md).
       - name: Configure
         run: >-
           cmake --preset ci-${{ matrix.key }}
@@ -223,37 +230,35 @@ jobs:
         run: >-
           cmake --build --preset "ci-${{ matrix.key }}"
           --target "${{ startsWith(matrix.key, 'windows-') && 'PACKAGE' || 'package' }}"
-      # The archive must need only the system's libraries and its own: the CI presets build
+      # The examples archive: the example modules, but circle-biogears-python, and the example
+      # workflow, below one directory named as the runtime's archive. The target is
+      # package_examples with every generator (docs/developer-guide.md#archiving-an-installation).
+      - name: Archive the example modules
+        run: cmake --build --preset "ci-${{ matrix.key }}" --target package_examples
+      # Each archive must need only the system's libraries and its own: the CI presets build
       # yaml-cpp, spdlog and GoogleTest from their pinned commits, and the bundle holds static
-      # libraries. The step unpacks the archive into the runner's temporary directory and lists the
-      # libraries that each program and library of bin/, lib/ (the service providers included) and
-      # libexec/ names, with readelf -d (Linux), otool -L (macOS) or dumpbin -dependents
-      # (Windows); a library that is neither the system's nor in the archive fails it, named with
-      # its file, and the archive is not uploaded (docs/releasing.md#the-workflow). It skips the
-      # Python environment, lib/praenora/python-environment/, which the archive holds as
+      # libraries. For each archive, the runtime's in package/ and the examples archive in
+      # package-examples/, the step unpacks it into a directory of the runner's temporary directory
+      # of its own and lists the libraries that each program and library of bin/, lib/ (the service
+      # providers and the modules included) and libexec/ names, with readelf -d (Linux), otool -L
+      # (macOS) or dumpbin -dependents (Windows); a library that is neither the system's nor in the
+      # archive fails it, named with its file, and the archives are not uploaded
+      # (docs/releasing.md#the-workflow). The examples archive holds no runtime library, so each of
+      # its modules must need the system's libraries only. The step skips the Python environment,
+      # lib/praenora/python-environment/, which the runtime's archive holds as
       # praenora-runtime-pyenv's workflow checked it. On Windows it also accepts python3*.dll for
       # the files of lib/praenora/providers/python/ (the Python core needs it) when the archive
       # holds it in lib/praenora/python-environment/python/.
-      - name: Check the archive's libraries
+      - name: Check the archives' libraries
         shell: bash
         env:
           KEY: ${{ matrix.key }}
         run: |
           set -o pipefail
           shopt -s nullglob
-          archives=(build/ci-"$KEY"/package/praenora-runtime-*.tar.xz
-                    build/ci-"$KEY"/package/praenora-runtime-*.zip)
-          if [ "${#archives[@]}" -ne 1 ]; then
-            echo "::error::build/ci-$KEY/package holds ${#archives[@]} archives, not one"
-            exit 1
-          fi
-          archive="$PWD/${archives[0]}"
-          name=$(basename "$archive")
-          name=${name%.tar.xz}
-          name=${name%.zip}
-          work="$RUNNER_TEMP/archive-check"
+          temp=$RUNNER_TEMP
           if [ "$RUNNER_OS" = Windows ]; then
-            work="$(cygpath -u "$RUNNER_TEMP")/archive-check"
+            temp=$(cygpath -u "$RUNNER_TEMP")
             programs=$(cygpath -u "$(printenv 'ProgramFiles(x86)')")
             vswhere="$programs/Microsoft Visual Studio/Installer/vswhere.exe"
             dumpbin=$("$vswhere" -latest -products '*' -version '[17.0,18.0)' \
@@ -266,10 +271,6 @@ jobs:
             dumpbin=$(cygpath -u "$dumpbin")
             system32=$(cygpath -u -S)
           fi
-          rm -rf "$work"
-          mkdir -p "$work"
-          (cd "$work" && cmake -E tar xf "$archive")
-          cd "$work/$name"
           environment=lib/praenora/python-environment
 
           # libraries <file>: the libraries that <file> names, one per line.
@@ -327,60 +328,153 @@ jobs:
             esac
           }
 
-          dirs=()
-          for dir in bin lib libexec; do
-            if [ -d "$dir" ]; then dirs+=("$dir"); fi
-          done
-          if [ "${#dirs[@]}" -eq 0 ]; then
-            echo "::error::$name holds none of bin/, lib/ and libexec/"
-            exit 1
-          fi
-          if [ "$RUNNER_OS" = Windows ]; then
-            files=$(find "${dirs[@]}" -type f ! -path "$environment/*" \
-                \( -iname '*.exe' -o -iname '*.dll' \) | sort)
-          else
-            files=$(find "${dirs[@]}" -type f ! -path "$environment/*" \
-                \( -path 'bin/*' -o -path 'libexec/*' -o -name '*.so' -o -name '*.so.*' \
-                -o -name '*.dylib' \) | sort)
-          fi
-          if [ -d "$environment" ]; then
-            echo "$environment/: skipped, as praenora-runtime-pyenv's workflow checked it"
-          fi
-          if [ -z "$files" ]; then
-            echo "::error::$name holds no program or library to check"
-            exit 1
-          fi
-          checked=0
-          problems=0
-          while IFS= read -r file; do
-            checked=$((checked + 1))
-            if ! names=$(libraries "$file"); then
-              echo "::error::$file: its libraries could not be listed"
-              problems=$((problems + 1))
-              continue
+          # check <directory> <prefix> <work>: checks the one archive <prefix>*.tar.xz (or .zip)
+          # of <directory>, unpacked into <work>, whose one directory is named as the runtime's
+          # archive (praenora-runtime-<the rest of its name>). It runs in a subshell of its own.
+          check() (
+            archives=("$1/$2"*.tar.xz "$1/$2"*.zip)
+            if [ "${#archives[@]}" -ne 1 ]; then
+              echo "::error::$1 holds ${#archives[@]} archives $2*, not one"
+              exit 1
             fi
-            # Each program and library names at least the system's C library, so an empty list
-            # means that the list was not read.
-            if [ -z "$names" ]; then
-              echo "::error::$file: no library was listed, so the list was not read"
-              problems=$((problems + 1))
-              continue
+            archive="$PWD/${archives[0]}"
+            name=$(basename "$archive")
+            name=${name%.tar.xz}
+            name=${name%.zip}
+            top="praenora-runtime-${name#"$2"}"
+            rm -rf "$3"
+            mkdir -p "$3"
+            (cd "$3" && cmake -E tar xf "$archive")
+            if [ ! -d "$3/$top" ]; then
+              echo "::error::$name holds no directory $top"
+              exit 1
             fi
-            echo "$file: $(printf '%s' "$names" | tr '\n' ' ')"
-            while IFS= read -r library; do
-              if ! allowed "$library" "$file"; then
-                echo "::error::$file needs $library, which is neither the system's nor in" \
-                    "the archive"
+            cd "$3/$top"
+
+            dirs=()
+            for dir in bin lib libexec; do
+              if [ -d "$dir" ]; then dirs+=("$dir"); fi
+            done
+            if [ "${#dirs[@]}" -eq 0 ]; then
+              echo "::error::$name holds none of bin/, lib/ and libexec/"
+              exit 1
+            fi
+            if [ "$RUNNER_OS" = Windows ]; then
+              files=$(find "${dirs[@]}" -type f ! -path "$environment/*" \
+                  \( -iname '*.exe' -o -iname '*.dll' \) | sort)
+            else
+              files=$(find "${dirs[@]}" -type f ! -path "$environment/*" \
+                  \( -path 'bin/*' -o -path 'libexec/*' -o -name '*.so' -o -name '*.so.*' \
+                  -o -name '*.dylib' \) | sort)
+            fi
+            if [ -d "$environment" ]; then
+              echo "$environment/: skipped, as praenora-runtime-pyenv's workflow checked it"
+            fi
+            if [ -z "$files" ]; then
+              echo "::error::$name holds no program or library to check"
+              exit 1
+            fi
+            checked=0
+            problems=0
+            while IFS= read -r file; do
+              checked=$((checked + 1))
+              if ! names=$(libraries "$file"); then
+                echo "::error::$file: its libraries could not be listed"
                 problems=$((problems + 1))
+                continue
               fi
-            done <<< "$names"
-          done <<< "$files"
-          if [ "$problems" -gt 0 ]; then
-            echo "::error::$name: $problems problem(s) in the $checked files checked"
+              # Each program and library names at least the system's C library, so an empty
+              # list means that the list was not read.
+              if [ -z "$names" ]; then
+                echo "::error::$file: no library was listed, so the list was not read"
+                problems=$((problems + 1))
+                continue
+              fi
+              echo "$file: $(printf '%s' "$names" | tr '\n' ' ')"
+              while IFS= read -r library; do
+                if ! allowed "$library" "$file"; then
+                  echo "::error::$file needs $library, which is neither the system's nor in" \
+                      "the archive"
+                  problems=$((problems + 1))
+                fi
+              done <<< "$names"
+            done <<< "$files"
+            if [ "$problems" -gt 0 ]; then
+              echo "::error::$name: $problems problem(s) in the $checked files checked"
+              exit 1
+            fi
+            echo "$name: $checked files checked, each needs only the system's libraries and the" \
+                "archive's own"
+          )
+
+          check "build/ci-$KEY/package" praenora-runtime- "$temp/archive-check"
+          check "build/ci-$KEY/package-examples" praenora-examples- "$temp/examples-check"
+      # The two archives, unpacked into one directory, give one installation, whose tool finds the
+      # example modules in its module directory, without --module-path: the step lists them
+      # (circle-biogears-python, which the examples archive leaves out, must not be listed) and
+      # runs the installed example workflow, workflow.yaml, and its variant with the Python
+      # predictor, workflow-python.yaml, in the tool's process; each run must complete
+      # (docs/user-guide.md#running-the-example-workflow). The set-up Python reads the tool's JSON.
+      - name: Run the examples from the archives
+        shell: bash
+        env:
+          KEY: ${{ matrix.key }}
+          PYTHON: ${{ steps.python.outputs.python-path }}
+        run: |
+          set -o pipefail
+          shopt -s nullglob
+          archives=(build/ci-"$KEY"/package/praenora-runtime-*.tar.xz
+                    build/ci-"$KEY"/package/praenora-runtime-*.zip
+                    build/ci-"$KEY"/package-examples/praenora-examples-*.tar.xz
+                    build/ci-"$KEY"/package-examples/praenora-examples-*.zip)
+          if [ "${#archives[@]}" -ne 2 ]; then
+            echo "::error::Found ${#archives[@]} archives, not the runtime's and the examples'"
             exit 1
           fi
-          echo "$name: $checked files checked, each needs only the system's libraries and the" \
-              "archive's own"
+          work="$RUNNER_TEMP/examples"
+          if [ "$RUNNER_OS" = Windows ]; then
+            work="$(cygpath -u "$RUNNER_TEMP")/examples"
+          fi
+          rm -rf "$work"
+          mkdir -p "$work"
+          for archive in "${archives[@]}"; do
+            (cd "$work" && cmake -E tar xf "$OLDPWD/$archive")
+          done
+          name=$(basename "${archives[0]}")
+          name=${name%.tar.xz}
+          name=${name%.zip}
+          unpacked=("$work"/*)
+          if [ "${#unpacked[@]}" -ne 1 ] || [ ! -d "$work/$name" ]; then
+            echo "::error::The archives unpacked into ${unpacked[*]}, not into $work/$name alone"
+            exit 1
+          fi
+          cd "$work/$name"
+          praenora=bin/praenora
+          if [ "$RUNNER_OS" = Windows ]; then praenora=bin/praenora.exe; fi
+
+          "$praenora" modules list --json | "$PYTHON" -c '
+          import json, sys
+          listed = sorted(module["name"] for module in json.load(sys.stdin.buffer)["result"])
+          print("Modules:", ", ".join(listed))
+          expected = ["example-estimator", "example-predictor", "example-predictor-python"]
+          missing = [name for name in expected if name not in listed]
+          if missing or "circle-biogears-python" in listed:
+              print(f"::error::modules list lists {listed}: expected {expected},"
+                    " without circle-biogears-python")
+              sys.exit(1)
+          '
+          examples=share/praenora/examples/workflows/estimate-predict
+          for variant in workflow workflow-python; do
+            "$praenora" run "$examples/$variant.yaml" --output-dir "../runs/$variant" --json \
+                | "$PYTHON" -c '
+          import json, sys
+          state = json.load(sys.stdin.buffer)["result"]["state"]
+          print(f"{sys.argv[1]}.yaml: {state}")
+          if state != "completed":
+              print(f"::error::{sys.argv[1]}.yaml ended {state}, not completed")
+              sys.exit(1)
+          ' "$variant"
+          done
       - name: Upload the archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -389,6 +483,17 @@ jobs:
             build/ci-${{ matrix.key }}/package/*.tar.xz
             build/ci-${{ matrix.key }}/package/*.zip
             build/ci-${{ matrix.key }}/package/*.sha256
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Upload the examples archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: examples-${{ matrix.key }}
+          path: |
+            build/ci-${{ matrix.key }}/package-examples/*.tar.xz
+            build/ci-${{ matrix.key }}/package-examples/*.zip
+            build/ci-${{ matrix.key }}/package-examples/*.sha256
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
@@ -418,18 +523,36 @@ jobs:
         working-directory: dist
         run: |
           shopt -s nullglob
-          archives=(praenora-runtime-*.tar.xz praenora-runtime-*.zip)
-          if [ "${#archives[@]}" -eq 0 ]; then
+          runtime=(praenora-runtime-*.tar.xz praenora-runtime-*.zip)
+          examples=(praenora-examples-*.tar.xz praenora-examples-*.zip)
+          if [ "${#runtime[@]}" -eq 0 ]; then
             echo "::error::No archives were downloaded"
             exit 1
           fi
-          for archive in "${archives[@]}"; do
+          for archive in "${runtime[@]}" "${examples[@]}"; do
             case "$archive" in
-              "praenora-runtime-$VERSION-"*) ;;
+              "praenora-runtime-$VERSION-"* | "praenora-examples-$VERSION-"*) ;;
               *) echo "::error::$archive is not of version $VERSION"; exit 1 ;;
             esac
             sha256sum -c "$archive.sha256"
           done
+          # Each runtime archive has the examples archive of its platform key, and each examples
+          # archive its runtime archive: the same name after the prefix.
+          for archive in "${runtime[@]}"; do
+            if [ ! -f "praenora-examples-${archive#praenora-runtime-}" ]; then
+              echo "::error::$archive has no examples archive" \
+                  "praenora-examples-${archive#praenora-runtime-}"
+              exit 1
+            fi
+          done
+          for archive in "${examples[@]}"; do
+            if [ ! -f "praenora-runtime-${archive#praenora-examples-}" ]; then
+              echo "::error::$archive has no runtime archive" \
+                  "praenora-runtime-${archive#praenora-examples-}"
+              exit 1
+            fi
+          done
+          echo "${#runtime[@]} runtime archives and ${#examples[@]} examples archives, checked"
       # The versions come from the Linux archive's own tool, run on this runner, whose image is
       # the one the archive was built on.
       - name: Write the release notes
@@ -463,10 +586,21 @@ jobs:
             echo
             paragraph "Built against the dependency bundles of" \
                 "[praenora-runtime-deps $DEPS_VERSION]($deps), with the Python environment of" \
-                "[praenora-runtime-pyenv $PYTHON_ENVIRONMENT_VERSION]($pyenv), which each archive" \
-                "holds in \`lib/praenora/python-environment/\`." \
+                "[praenora-runtime-pyenv $PYTHON_ENVIRONMENT_VERSION]($pyenv), which each" \
+                "runtime archive holds in \`lib/praenora/python-environment/\`." \
                 "Each archive has a \`.sha256\` file beside it. Checking, unpacking and running" \
                 "an archive: [docs/user-guide.md]($docs/user-guide.md#getting-the-tool)."
+            echo
+            paragraph "Beside each runtime archive, an examples archive," \
+                "\`praenora-examples-$VERSION-<os>-<arch>-<compiler>-<config>\`, holds the" \
+                "example modules (but \`circle-biogears-python\`, which needs a physiology" \
+                "engine that the user installs) and the example workflow \`estimate-predict\`," \
+                "below one directory named as the runtime archive. Unpacked into the directory" \
+                "into which the runtime archive was unpacked, it adds them to that installation," \
+                "whose tool then runs" \
+                "\`share/praenora/examples/workflows/estimate-predict/workflow.yaml\` without a" \
+                "module path" \
+                "([docs/user-guide.md]($docs/user-guide.md#from-an-installation-or-the-archives))."
             echo
             paragraph "This repository's files are under the MIT license. The runtime and the" \
                 "service providers in the archives hold third-party code, linked statically or" \
@@ -477,8 +611,10 @@ jobs:
                 "(\`antimony\`), and nlohmann/json (\`python\` and its Python core). The" \
                 "Python environment, which the provider \`python\` runs, holds" \
                 "CPython and the Python packages it pins, each under its own license. Each" \
-                "archive holds their license files in \`share/praenora/licenses/\` (the Python" \
-                "environment's in \`python-environment/\` there)" \
+                "runtime archive holds their license files in \`share/praenora/licenses/\` (the" \
+                "Python environment's in \`python-environment/\` there), and each examples" \
+                "archive the same files, but the Python environment's, since its modules compile" \
+                "in this repository's code and nlohmann/json" \
                 "([docs/developer-guide.md]($docs/developer-guide.md#license-files)). The terms" \
                 "of the NLEQ1 and NLEQ2 solvers that libRoadRunner links are an open question" \
                 "([docs/open-questions.md]($docs/open-questions.md), OQ-27)."

@@ -23,6 +23,21 @@ option(PRAENORA_INSTALL_EXAMPLES "Install the example modules" OFF)
 # entry must be the absolute path of a directory, or the configuration stops.
 set(PRAENORA_THIRD_PARTY_LICENSE_DIRS "" CACHE STRING
     "Directories (;-list) whose contents are installed into share/praenora/licenses/")
+# The documentation that installed files link to: an installation holds no docs/, so the installed
+# copy of the example workflow's README (examples/CMakeLists.txt) links to this URL where the source
+# links to ../../../docs/; a fork names its own. Empty (the default) means the docs/ of the release
+# tag v<version> of this repository on GitHub, whose archives hold that README, <version> being
+# project(VERSION) at each configuration, so a raised version reaches an existing tree too.
+# PRAENORA_DOCUMENTATION_BASE_URL is the URL used, this one or that, without trailing slashes;
+# examples/ and the install tests (tests/install/) read it.
+set(PRAENORA_DOCUMENTATION_URL "" CACHE STRING
+    "Base URL of the docs/ directory that installed files link to (empty: the release tag's)")
+if(PRAENORA_DOCUMENTATION_URL STREQUAL "")
+    set(PRAENORA_DOCUMENTATION_BASE_URL
+        "https://github.com/INFLECT-Praenora/praenora-runtime/blob/v${PROJECT_VERSION}/docs")
+else()
+    string(REGEX REPLACE "/+$" "" PRAENORA_DOCUMENTATION_BASE_URL "${PRAENORA_DOCUMENTATION_URL}")
+endif()
 # PRAENORA_INSTALL_RULES: ON when this build generates the install rules of the package
 # (cmake/PraenoraInstall.cmake and the install() rules of each directory): PRAENORA_INSTALL is ON
 # and the build is not a Python wheel build. scikit-build-core (which sets SKBUILD) packs every

@@ -75,13 +75,14 @@ CI and releases: the GitHub Actions workflow `.github/workflows/build.yml` build
 pull request to `main` with the CI presets of the four platform keys, against the dependency
 bundles that `cmake/PraenoraRuntimeDepsPin.cmake` pins and, since the Python environment (below),
 the Python environment bundles that `cmake/PraenoraRuntimePyenvPin.cmake` pins, archives each
-installation and checks that the archive needs only the system's libraries and its own; run by
+installation and its examples, checks that each archive needs only the system's libraries and its
+own, and runs the example workflow from the two archives unpacked into one directory; run by
 hand on `main` with the input `publish`, it drafts a release `v<version>` with the archives, which
 an administrator publishes ([docs/releasing.md](docs/releasing.md)). It first passed on all four
 keys on 2026-11-22, in its fifth and sixth runs; the sixth, on `main` with `publish`, drafted the
 first release, v0.2.0, which an administrator published the same day
 ([docs/releasing.md](docs/releasing.md#what-the-runs-verified)). No run has yet used the Python
-environment's pin.
+environment's pin, nor made the examples archives.
 
 Control and status API and OTLP export (OQ-9, resolved: the maintainer accepted
 [ADR-0042](docs/adr/ADR-0042-control-and-status-api-over-http.md) and
@@ -329,8 +330,9 @@ ctest --preset dev --output-junit junit.xml    # JUnit XML in build/dev/junit.xm
 ctest --preset dev -L python -V                # the Python tests, each one listed
 PYTHONPATH=build/dev/python python3 -c 'import praenora.runtime as pr; print(pr.version())'
 cmake --install build/dev                      # into install/dev; --prefix <dir> for another
-cmake --install build/dev --component Examples # the example modules, into lib/praenora/modules
+cmake --install build/dev --component Examples # the example modules and workflow, and licenses
 cmake --build --preset dev --target package    # its archive and .sha256, in build/dev/package
+cmake --build --preset dev --target package_examples  # the examples archive, package-examples/
 ctest --preset dev -L perf -V                  # the performance probe's JSON reports
 ctest --preset dev -L isolation                # process isolation: module hosts, white-box
 ctest --preset dev -L docs -V                  # the documentation checked against the tree
@@ -371,6 +373,7 @@ cmake --preset ci-<key> -DPython3_EXECUTABLE=<python>
 cmake --build --preset ci-<key> --parallel
 ctest --preset ci-<key>
 cmake --build --preset ci-<key> --target package      # PACKAGE on the windows-* keys
+cmake --build --preset ci-<key> --target package_examples
 gh workflow run build.yml --ref main -f publish=true  # by a maintainer: drafts v<version>
 ```
 
@@ -388,16 +391,30 @@ also the provider `python`, with the Python core, its environment file and `prae
 (`lib/praenora/providers/python`), the Python environment the build used, unchanged
 (`lib/praenora/python-environment`, about a gigabyte), and a copy of its license files
 (`share/praenora/licenses/python-environment`); it can be moved. The example modules
-(`example-predictor-python` with the Python environment) are installed only with
-`PRAENORA_INSTALL_EXAMPLES=ON` or `--component Examples`; the fixture providers of the tests
-(`build/<preset>/test-providers`) are never installed. The target `package` (`PACKAGE` with
-Visual Studio) archives the default install component, so never the example modules, into
+(`example-predictor-python` and `circle-biogears-python` with the Python environment), the example
+workflow (`share/praenora/examples/workflows/estimate-predict`, `workflow-python.yaml` with the
+Python environment) and a second copy of the license files (but the Python environment's) form the
+install component `Examples`, installed only with `PRAENORA_INSTALL_EXAMPLES=ON` or
+`--component Examples`; the installed tool runs the installed workflow without `--module-path`.
+The installed `README.md` of the workflow is a copy that the configuration writes, whose links to
+`../../../docs/` name `PRAENORA_DOCUMENTATION_URL` (cache variable; when empty, the default,
+`https://github.com/INFLECT-Praenora/praenora-runtime/blob/v<version>/docs`, `<version>` being
+`project(VERSION)` at each configuration), since an installation holds no `docs/`.
+The fixture providers of the tests (`build/<preset>/test-providers`) are never installed. The
+target `package` (`PACKAGE` with Visual Studio) archives the default install component, so never
+the example modules, into
 `build/<preset>/package/praenora-runtime-<version>-<os>-<arch>-<compiler>-<config>.tar.xz`
 (`.zip` on Windows), `<config>` being the configuration packaged, `release` or `debug`, with a
 `.sha256` file in the format of `sha256sum` beside it
 ([docs/developer-guide.md](docs/developer-guide.md#archiving-an-installation)); with the Python
-environment it is about 190 MB. A wheel build (scikit-build-core) has only the Python package's
-install rules, and the wheel holds `LICENSE` in its `.dist-info` (in `licenses/` there with
+environment it is about 190 MB. With the example modules, the target `package_examples` (every
+generator) archives the component `Examples`, without `circle-biogears-python`, into
+`build/<preset>/package-examples/praenora-examples-<version>-<os>-<arch>-<compiler>-<config>.tar.xz`
+(`.zip`) with its `.sha256` file, below one directory named as the runtime's archive, so that the
+two, unpacked into one directory, give one installation
+([docs/developer-guide.md](docs/developer-guide.md#the-examples-archive)). A wheel build
+(scikit-build-core) has only the Python package's install rules, and the wheel holds `LICENSE` in
+its `.dist-info` (in `licenses/` there with
 scikit-build-core 1.1.2; 0.10 not yet verified) and, since `wheel.packages` names
 `python/praenora`, `praenora/sdk/` beside `praenora/runtime/` (verified on macOS arm64); it
 holds no Python environment and no provider `python`.
@@ -523,24 +540,40 @@ file, the provider `python`'s directory, its relative environment file and run p
 sanitizer build on macOS also the compiler's sanitizer runtime directory), Python steps that the
 installed tool runs in its process and in module hosts, before and after the installation is moved
 to a directory whose name holds a space and a character that is not ASCII, the example with its
-Python predictor, and a spawn pool whose children run the moved installation's interpreter. A
-passing install test removes what is large (with the environment, about a gigabyte each), and a
+Python predictor, and a spawn pool whose children run the moved installation's interpreter. With
+the example modules, the installed tool runs the installed example workflow
+(`share/praenora/examples/workflows/estimate-predict/workflow.yaml`, and `workflow-python.yaml`
+with the Python environment) without `--module-path`, before and after the installation is moved.
+A passing install test removes what is large (with the environment, about a gigabyte each), and a
 failing one keeps everything. It also holds `install.package`, whose driver,
 `tests/install/check_package.cmake`, makes the archive of the target `package` with `cpack -C`
 and checks its name, its `.sha256` file and its files against an installation, byte for byte,
-and that there is no source package. Builds without install rules (`PRAENORA_INSTALL=OFF`) have
-neither. The `perf` label holds `perf.validation_strict` and `perf.validation_off`, which run
-`praenora_perf` for 2000 ticks and print its JSON report, `perf.timings`, the same with
-validation and the timing profile written (`--trace-timings`), and, except on Windows,
+and that there is no source package; and, with the example modules, `install.examples_package`,
+whose driver, `tests/install/check_examples_package.cmake`, makes the examples archive with
+`cpack -C` and checks its name, its `.sha256` file, its one top-level directory (the runtime
+archive's name), its files against an installation of the component `Examples` without
+`circle-biogears-python`, byte for byte, and its license files and every other file it shares
+with a default installation against that one, then builds the target `package_examples` as CI does
+(`cmake --build <build> --target package_examples`, `--config` with a multi-configuration
+generator) and checks that the archive it writes holds the same files. Both drivers check the
+installed `README.md` of the example workflow, whose links to `../../../docs/` name
+`PRAENORA_DOCUMENTATION_URL` (the release tag's `docs/` on GitHub when empty), against the source
+README and the source tree's `docs/` (`tests/install/example_readme.cmake`), without fetching
+anything. Builds without install rules
+(`PRAENORA_INSTALL=OFF`) have none of them. The `perf` label holds `perf.validation_strict` and
+`perf.validation_off`, which run `praenora_perf` for 2000 ticks and print its JSON report,
+`perf.timings`, the same with validation and the timing profile written (`--trace-timings`), and,
+except on Windows,
 `perf.process_isolation`, the same with validation and every step in a module host; they fail only
 when the probe fails or prints no report, never on timings. Both labels also pass in the sanitizer
 trees, whose flags reach the consumer builds. The `docs` label holds `docs.consistency`, the CMake
 script `tests/docs/check_docs.cmake`: every `ErrorCode` name is in `docs/specs/error-taxonomy.md`,
 every `spec/schemas/*.json` name in `docs/specs/protocol.md`, every ADR in `docs/adr/README.md`,
-every relative Markdown link of `README.md`, `AGENTS.md` and `docs/` resolves, and the
-open-questions register has its 33 rows. The `ci` label holds `ci.fetch_runtime_deps`, the CMake
-script `tests/ci/check_fetch_runtime_deps.cmake`: it runs `cmake/praenora_fetch_runtime_deps.cmake`
-on fake bundle archives (`.tar.xz` and `.zip`) from `file://` URLs, with pin files of its own, and
+every relative Markdown link of `README.md`, `AGENTS.md`, `docs/` and the example workflow's
+`README.md` resolves, and the open-questions register has its 33 rows. The `ci` label holds
+`ci.fetch_runtime_deps`, the CMake script `tests/ci/check_fetch_runtime_deps.cmake`: it runs
+`cmake/praenora_fetch_runtime_deps.cmake` on fake bundle archives (`.tar.xz` and `.zip`) from
+`file://` URLs, with pin files of its own, and
 checks the line it prints and appends to `GITHUB_ENV`'s file, what a second run reuses, that the
 leftovers of a stopped run are removed, the retried download, and its errors, and that it accepts
 each platform of `cmake/PraenoraRuntimeDepsPin.cmake`; it uses no network. `ci.fetch_runtime_pyenv`
@@ -622,8 +655,9 @@ pyproject.toml                Python distribution praenora-runtime (scikit-build
 cmake/                        options, versions, compiler checks, warnings, sanitizers,
                               dependencies, praenora_add_module(), praenora_embed_resources(),
                               install rules and package configuration (PraenoraInstall.cmake,
-                              PraenoraConfig.cmake.in); the target package, an archive of an
-                              installation (PraenoraPackage.cmake); praenora_add_provider()
+                              PraenoraConfig.cmake.in); the targets package and
+                              package_examples, archives of an installation and of its
+                              component Examples (PraenoraPackage.cmake); praenora_add_provider()
                               (PraenoraProvider.cmake, not installed); the roadrunner and
                               antimony providers' dependencies (PraenoraRoadrunner.cmake,
                               PraenoraAntimony.cmake and its probe praenora_antimony_probe.cpp,
@@ -724,8 +758,9 @@ tests/                        unit/, protocol/, negative/ (with, for the Python 
                               sources' CMake functions, with the tiny project
                               python-module-template/), install/ (install tests: the driver
                               run_install_test.cmake and the projects consumer-module/,
-                              consumer-python-module/ and consumer-app/; the archive's driver
-                              check_package.cmake), perf/
+                              consumer-python-module/ and consumer-app/; the archives' drivers
+                              check_package.cmake and check_examples_package.cmake; what both
+                              check of the installed README, example_readme.cmake), perf/
                               (performance probe praenora_perf and its driver run_perf.cmake),
                               providers/ (tests of provider libraries:
                               check_exports.cmake, run_twice.cmake, check_run_twice.cmake (its

@@ -10,8 +10,9 @@
 # generator, compilers, build type, macOS settings, dependency prefixes (CMAKE_PREFIX_PATH) and
 # compile and link flags, sanitizer options included, since they link the installed (in sanitizer
 # builds, instrumented) runtime library. install.package, below, checks the archive of an
-# installation that the target package makes. With PRAENORA_WITH_PYTHON_ENVIRONMENT an
-# installation holds the environment, about a gigabyte, so both take longer.
+# installation that the target package makes, and install.examples_package the examples archive
+# that the target package_examples makes. With PRAENORA_WITH_PYTHON_ENVIRONMENT an installation
+# holds the environment, about a gigabyte, so they take longer.
 
 get_property(_praenora_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 # The consumers' flags: this build's CMAKE_<LANG>_FLAGS and CMAKE_<KIND>_LINKER_FLAGS, plus its
@@ -100,12 +101,13 @@ add_test(NAME install.consumer
         # reaches the driver as one quoted argument, as the providers' list does.
         "-DLICENSE_DEPENDENCIES=${PRAENORA_FETCHED_DEPENDENCIES}"
         "-DLICENSE_DIRS=${PRAENORA_THIRD_PARTY_LICENSE_DIRS}"
+        "-DDOCUMENTATION_URL=${PRAENORA_DOCUMENTATION_BASE_URL}"
         "-DPYTHON_ENVIRONMENT=${_praenora_python_environment}"
         "-DPYTHON_MODULES_DIR=${_praenora_python_modules}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/run_install_test.cmake")
 # _praenora_test_environment (tests/CMakeLists.txt): what every test of a macOS
 # AddressSanitizer build needs. Each installation of this build writes install_manifest*.txt into
-# the build tree, so install.consumer and install.package never run at the same time.
+# the build tree, so the tests of this label never run at the same time.
 set_tests_properties(install.consumer PROPERTIES
     LABELS install
     TIMEOUT ${_praenora_install_timeout}
@@ -135,5 +137,42 @@ if(PRAENORA_TOP_LEVEL)
         LABELS install
         TIMEOUT ${_praenora_install_timeout}
         RESOURCE_LOCK praenora_install
+        ${_praenora_no_telemetry})
+endif()
+
+# The examples archive (the target package_examples, cmake/PraenoraPackage.cmake), with the example
+# modules: install.examples_package makes one with cpack and checks its name, its .sha256 file, its
+# one top-level directory, named as the runtime's archive, and its files against an installation
+# of the component Examples, without circle-biogears-python, and against a default installation
+# (check_examples_package.cmake); then it builds the target package_examples itself, as CI does,
+# and checks the archive the target writes against its own. That build does only cpack when nothing
+# changed since the tree was built, but a changed module source, CMake file or example README makes
+# it rebuild modules or configure the tree again, so the test runs alone (RUN_SERIAL; the driver's
+# header). The module it leaves out is named here, as the maintainers decided it, not read from the
+# build. It runs no installed program. Its scratch directory, pkx/
+# at the top of the build tree, is as short as install.package's: its default installation holds
+# the Python environment, whose paths are long, and the staging paths of its examples archive hold
+# two archive names (Windows limits a path to 260 characters).
+if(PRAENORA_TOP_LEVEL AND PRAENORA_BUILD_EXAMPLES)
+    add_test(NAME install.examples_package
+        COMMAND "${CMAKE_COMMAND}"
+            "-DBUILD_DIR=${PROJECT_BINARY_DIR}"
+            "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+            "-DWORK_DIR=${PROJECT_BINARY_DIR}/pkx"
+            "-DCPACK=${CMAKE_CPACK_COMMAND}"
+            "-DCONFIG=$<CONFIG>"
+            "-DVERSION=${PROJECT_VERSION}"
+            "-DLIBDIR=${CMAKE_INSTALL_LIBDIR}"
+            "-DDATADIR=${CMAKE_INSTALL_DATADIR}"
+            "-DEXCLUDED_MODULES=circle-biogears-python"
+            "-DPYTHON_ENVIRONMENT=${PRAENORA_WITH_PYTHON_ENVIRONMENT}"
+            "-DMULTI_CONFIG=${_praenora_multi_config}"
+            "-DDOCUMENTATION_URL=${PRAENORA_DOCUMENTATION_BASE_URL}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/check_examples_package.cmake")
+    set_tests_properties(install.examples_package PROPERTIES
+        LABELS install
+        TIMEOUT ${_praenora_install_timeout}
+        RESOURCE_LOCK praenora_install
+        RUN_SERIAL TRUE
         ${_praenora_no_telemetry})
 endif()
