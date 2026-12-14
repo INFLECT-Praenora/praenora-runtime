@@ -1633,9 +1633,13 @@ void Engine::teardown() noexcept {
                      {"praenora.step", step.resolved->id}});
             }
         } catch (const std::exception& e) {
-            log(LogLevel::warn, "step '" + step.resolved->id + "': finalize: " + e.what(),
-                {{"praenora.event", "teardown.finalize_failed"},
-                 {"praenora.step", step.resolved->id}});
+            try {
+                log(LogLevel::warn, "step '" + step.resolved->id + "': finalize: " + e.what(),
+                    {{"praenora.event", "teardown.finalize_failed"},
+                     {"praenora.step", step.resolved->id}});
+            } catch (...) {
+                // Out of memory while building the warning; it is lost, as in log().
+            }
         }
         sync_step_state(step);
     }
@@ -1674,9 +1678,13 @@ void Engine::teardown() noexcept {
                     {{"praenora.event", "teardown.destroy_failed"},
                      {"praenora.step", it->resolved->id}});
             } catch (const std::exception& e) {
-                log(LogLevel::warn, "step '" + it->resolved->id + "': destroy: " + e.what(),
-                    {{"praenora.event", "teardown.destroy_failed"},
-                     {"praenora.step", it->resolved->id}});
+                try {
+                    log(LogLevel::warn, "step '" + it->resolved->id + "': destroy: " + e.what(),
+                        {{"praenora.event", "teardown.destroy_failed"},
+                         {"praenora.step", it->resolved->id}});
+                } catch (...) {
+                    // Out of memory while building the warning; it is lost, as in log().
+                }
             }
         }
         sync_step_state(*it);
@@ -1716,7 +1724,11 @@ void Engine::shutdown() noexcept {
     try {
         stop_run(std::nullopt);
     } catch (const std::exception& e) {
-        log(LogLevel::error, std::string("shutdown: ") + e.what());
+        try {
+            log(LogLevel::error, std::string("shutdown: ") + e.what());
+        } catch (...) {
+            // Out of memory while building the message; it is lost, as in log().
+        }
     }
 }
 

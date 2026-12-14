@@ -690,7 +690,7 @@ def run_scenario(
             )
             (work / "scenario.xml").write_text(xml_text, encoding="utf-8", newline="\n")
         except OSError as exc:
-            raise BioGearsRunnerError(f"failed to stage BioGears workspace: {exc}", kind="io_error") from exc
+            raise BioGearsRunnerError(f"failed to prepare the BioGears workspace: {exc}", kind="io_error") from exc
 
         inner_cmd = [str(work / exe.name), "--scenario", "scenario.xml", "--results", "run"]
         if config.get("loglevel"):
