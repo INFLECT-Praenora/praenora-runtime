@@ -51,11 +51,11 @@ needs only a C or C++ compiler: no runtime library and no third-party package.
 | `PraenoraPythonModule.cmake` | `praenora_add_python_module()`, loaded by `find_package` ([Modules in Python](#praenora_add_python_module)). |
 
 ```cmake
-find_package(Praenora 0.2 REQUIRED COMPONENTS ModuleSDK)
+find_package(Praenora 0.3 REQUIRED COMPONENTS ModuleSDK)
 ```
 
 gives the target `Praenora::ModuleSDK`, `praenora_add_module()` and
-`praenora_add_python_module()`. The package accepts every 0.2.z installation (`SameMinorVersion`
+`praenora_add_python_module()`. The package accepts every 0.3.z installation (`SameMinorVersion`
 while the version is 0.x).
 
 ## A first module
@@ -83,7 +83,7 @@ files.
 cmake_minimum_required(VERSION 3.24)
 project(last_value_estimator VERSION 0.1.0 LANGUAGES CXX)
 
-find_package(Praenora 0.2 REQUIRED COMPONENTS ModuleSDK)
+find_package(Praenora 0.3 REQUIRED COMPONENTS ModuleSDK)
 find_package(nlohmann_json 3.11 REQUIRED)
 
 praenora_add_module(last_value_estimator
@@ -995,7 +995,7 @@ module's directory, for example `${TMPDIR:-/tmp}/last-value-py`, with these file
 cmake_minimum_required(VERSION 3.24)
 project(last_value_py VERSION 0.1.0 LANGUAGES CXX)
 
-find_package(Praenora 0.2 REQUIRED COMPONENTS ModuleSDK)
+find_package(Praenora 0.3 REQUIRED COMPONENTS ModuleSDK)
 
 praenora_add_python_module(last_value_py
     NAME last-value-py

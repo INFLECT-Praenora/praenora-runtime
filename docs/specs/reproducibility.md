@@ -1,6 +1,6 @@
 # Reproducibility
 
-- **Version:** runtime 0.2.0; document format `run-record` 0.2.0 (records of format 0.1.x are still
+- **Version:** runtime 0.3.0; document format `run-record` 0.2.0 (records of format 0.1.x are still
   read with the 0.1 schema)
 - **Status:** Normative, MVP. Proposed ([ADR-0016](../adr/ADR-0016-reproducibility.md)).
 - **Requirement keywords:** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as described in

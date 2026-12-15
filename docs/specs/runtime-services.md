@@ -1,6 +1,6 @@
 # Runtime services and service providers
 
-- **Version:** runtime 0.2.0; provider interface 0.0 (`PRAENORA_PROVIDER_ABI_MAJOR` 0,
+- **Version:** runtime 0.3.0; provider interface 0.0 (`PRAENORA_PROVIDER_ABI_MAJOR` 0,
   `PRAENORA_PROVIDER_ABI_MINOR` 0); document format `provider-manifest` 0.1.0 (schema
   [`provider-manifest.0.1.schema.json`](../../spec/schemas/provider-manifest.0.1.schema.json));
   service requirements in `module-manifest` 0.2.0 and services in the `run-record` 0.2.0
@@ -80,7 +80,7 @@ Here is an example manifest for a hypothetical provider `test-echo`, as `praenor
   "kind": "provider-manifest",
   "format_version": "0.1.0",
   "provider": { "name": "test-echo", "version": "0.1.0" },
-  "runtime_version": "0.2.0",
+  "runtime_version": "0.3.0",
   "abi": { "major": 0, "minor": 0 },
   "library": { "path": "test-echo.so" },
   "platform": { "os": "macos", "arch": "arm64" },

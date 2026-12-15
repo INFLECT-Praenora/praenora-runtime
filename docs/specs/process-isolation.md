@@ -1,6 +1,6 @@
 # Process isolation of module instances
 
-- **Version:** runtime 0.2.0; module ABI 0.0, which does not change
+- **Version:** runtime 0.3.0; module ABI 0.0, which does not change
 - **Status:** Normative. That a step's module instance can run in a module host of its own,
   chosen per step and with its providers, where its crash fails only that step and a call that
   never returns is killed, is Accepted

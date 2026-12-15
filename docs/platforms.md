@@ -471,7 +471,7 @@ the project default stays 11.0.
 **Run paths.** In the build tree, CMake's default run paths let the tool and the tests find the
 runtime library. An installation is relocatable: the installed `praenora` finds the runtime through
 the run path `@loader_path/../lib`, and the runtime's install name is
-`@rpath/libpraenora_runtime.0.2.dylib`; the runtime itself has no run path and finds its
+`@rpath/libpraenora_runtime.0.3.dylib`; the runtime itself has no run path and finds its
 third-party libraries by their own install names (Homebrew's are absolute). Modules are `MODULE`
 libraries with the suffix `.so`; a module's own dependencies belong beside it, found through an
 `@loader_path` run path of the module. On an installation:
@@ -483,7 +483,7 @@ otool -l "$PREFIX/bin/praenora" | grep -A2 LC_RPATH
 otool -D "$PREFIX/lib/libpraenora_runtime.dylib"
 ```
 
-shows `path @loader_path/../lib` and `@rpath/libpraenora_runtime.0.2.dylib`. (Inside some
+shows `path @loader_path/../lib` and `@rpath/libpraenora_runtime.0.3.dylib`. (Inside some
 sandboxes, Apple's developer tools also print a harmless `xcrun_db` cache warning.) With the Python
 environment, the installed Python core, `lib/praenora/providers/python/praenora-python-core.dylib`,
 has the one run path `@loader_path/../../python-environment/python/lib`, where the installation's

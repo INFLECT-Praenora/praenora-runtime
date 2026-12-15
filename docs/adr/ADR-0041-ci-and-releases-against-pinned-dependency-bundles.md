@@ -62,7 +62,7 @@ distributing the providers stay open. The builder notes are Proposed.
   `CMakeLists.txt`, is raised when a release is made, by the maintainers' decision, following
   [releasing.md](../releasing.md#release-procedure); every other version (the SDK, PMP, the module
   ABI, the provider interface, the services, the document formats, the catalog entries and this
-  repository's modules) stays frozen. The first release is v0.2.0, the current version, made
+  repository's modules) stays frozen. The first release is v0.2.0, the version then current, made
   without a raise. Decided by the maintainer on 2026-11-21.
 - **Releases only from the workflow.** No release, `v*` tag or release asset is made by hand: a
   release is a draft of the workflow, published by an administrator.

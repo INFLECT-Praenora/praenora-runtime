@@ -225,7 +225,7 @@ The Python environment takes other paths past 259. Its deepest file is about 140
 the bundle's root (`python\Lib\site-packages\jedi\third_party\typeshed\stubs\...`), and an
 installation holds the bundle in `lib\praenora\python-environment\` (32 characters). With the
 archive name `praenora-runtime-<version>-windows-x86_64-msvc143-release` (53 characters for
-0.2.0), the estimates for a `windows-x64-release` job are:
+0.3.0), the estimates for a `windows-x64-release` job are:
 
 | Where | Longest path |
 |---|---|

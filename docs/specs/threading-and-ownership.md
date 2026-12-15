@@ -1,6 +1,6 @@
 # Threading and ownership
 
-- **Version:** ABI 0.0 and runtime 0.2.0
+- **Version:** ABI 0.0 and runtime 0.3.0
 - **Status:** Normative, MVP. Proposed
   ([ADR-0005](../adr/ADR-0005-ownership-and-allocation-across-the-abi.md),
   [ADR-0006](../adr/ADR-0006-threading-model.md),

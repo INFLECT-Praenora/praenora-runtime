@@ -1,6 +1,6 @@
 # Error taxonomy
 
-- **Version:** runtime 0.2.0; the general codes 0 to 12 belong to ABI 0.0
+- **Version:** runtime 0.3.0; the general codes 0 to 12 belong to ABI 0.0
   ([`status.h`](../../include/praenora/sdk/status.h))
 - **Status:** Normative, MVP. The code space and its names are stable; the table is Proposed
   ([ADR-0013](../adr/ADR-0013-error-taxonomy-and-status-codes.md)).
