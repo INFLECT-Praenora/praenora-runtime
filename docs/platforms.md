@@ -26,6 +26,17 @@ arm64); Python 3.10 and 3.11; and the multi-configuration generators Xcode and N
 (Visual Studio's is verified by CI on Windows, one configuration per tree). macOS x86-64 is not a
 target.
 
+The timing profile of a run ([ADR-0046](adr/ADR-0046-timing-profile-of-a-run.md)) is verified on
+macOS arm64 with AppleClang, each preset built and tested from a shell outside any sandbox with
+`PRAENORA_TESTS_REQUIRE_LISTENERS=1`, every build without compiler warnings: every test of the
+Debug and Release builds (1347 each), of the AddressSanitizer and ThreadSanitizer builds (1345
+each; `python.unittest` disabled as in every sanitizer tree), of a build with the roadrunner and
+antimony providers (1485) and, with the Python environment, of the Debug build (1446), its
+ThreadSanitizer build (1444) and a build with both providers (1586); and `ci-macos-arm64-release`
+with warnings as errors (1586), with Homebrew's packages and a dependency bundle built locally, on
+which its linker printed notes. Not yet verified: Linux and Windows (CI), and the Python
+environment's AddressSanitizer build.
+
 The JSON Schema validator (jsoncons 1.10.0,
 [ADR-0047](adr/ADR-0047-json-schema-dialects-and-validator.md)) is verified on Windows x86-64 with
 MSVC 19.44, in the `windows-x64-release` preset with warnings as errors and every dependency
@@ -54,6 +65,36 @@ tree); in each, the comparison of the descriptor schema with a checkout of ode-u
 without `PRAENORA_ODE_UQ_SPEC_DIR`. Not yet verified with this validator: the `linux-x64-tsan`
 preset with the caller of the stack tests at 512 KiB, which it now has there, and a run of the
 workflow in this repository.
+
+Target descriptor intake ([ADR-0048](adr/ADR-0048-target-descriptor-intake.md)) is verified by the
+workflow of [releasing.md](releasing.md#the-workflow), run by hand on the change's branch in a fork
+of this repository: on every platform key (`linux-x64-release`, `macos-arm64-release`,
+`windows-x64-release` and `windows-x64-debug`) it configured, built and passed every test, the
+Python bindings' tests of the descriptor among them (`tests/python/test_workflow.py`, in
+`python.unittest`). Also on macOS arm64 with AppleClang 17: every test of a Debug build with both
+providers and the Python environment, and of the AddressSanitizer and ThreadSanitizer builds; and
+on Linux x86-64 with GCC 13.3, without warnings as errors: every test of the `linux-x64-asan`
+preset. Not yet verified: the `linux-x64-tsan` preset with this change, and a run of the workflow
+in this repository.
+
+The simulation core service `praenora.sim-core@0`
+([ADR-0049](adr/ADR-0049-sim-core-service.md)) is verified on macOS arm64 with AppleClang 17, its
+provider `sim-core` against the pinned Python environment 0.1.0 (inflect-sim-core `9a10a27`), every
+tree configured, built without warnings and fully tested from a shell outside any sandbox with
+`PRAENORA_TESTS_REQUIRE_LISTENERS=1`: `dev` and `dev-release`, 1653 tests each; `dev-asan`, 1650,
+without a sanitizer report (`python.unittest` disabled as in every sanitizer tree); `dev-tsan`,
+1650, of which one, `RunRegistry.ForcedIsolationRefusesAnotherOne`, ended once on a segmentation
+fault inside ThreadSanitizer's runtime (its list of loaded libraries, read while a module library
+was unloaded at a run's teardown) and then passed in ten runs of its suite in a row; `dev-python`,
+1790; `dev-python-engines`, with the roadrunner and antimony providers, 1930; `dev-python-tsan`,
+1787, without a sanitizer report; and `dev-python-engines` built again with
+`PRAENORA_WARNINGS_AS_ERRORS=ON`, 1930. In every tree the comparison of the descriptor schema with
+a checkout of ode-uq-spec skips without `PRAENORA_ODE_UQ_SPEC_DIR`, and with the Python
+environment `SimCore/SimCoreService.CompositeWhenOffered/SimCore` skips, since the provider
+`sim-core` offers no composite models. Not yet verified: `dev-python-release`, `dev-python-asan`
+and `ci-macos-arm64-release` with this change, Linux and Windows (CI), inflect-sim-core `3a5ef6c`,
+which the next release of the Python environment is to carry, and a cross-engine check in a module
+host with the restricted sandbox profile.
 
 ## Common to every platform
 

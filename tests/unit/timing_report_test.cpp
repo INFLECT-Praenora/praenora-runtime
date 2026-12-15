@@ -27,8 +27,10 @@ using praenora::detail::CallTiming;
 using praenora::detail::decode_timing_report;
 using praenora::detail::encode_timing_report;
 using praenora::detail::kLookupEvent;
+using praenora::detail::kMaxLookupKeys;
 using praenora::detail::kMaxTimedEventsPerCall;
 using praenora::detail::kMaxTimingReportBytes;
+using praenora::detail::kTimedServices;
 using praenora::detail::place_timing_report;
 using praenora::detail::TimedEvent;
 using praenora::detail::TimingReport;
@@ -200,7 +202,9 @@ TEST(TimingReport, RefusesMalformedReports) {
         {"calls of a service that is not timed",
          spoiled([](json& r) { r["services"]["test.other@1"] = {1, 10, 1, 20}; })},
         {"too many services", spoiled([](json& r) {
-             for (int i = 0; i < 66; ++i) {
+             // The sample holds two keys: this makes one more than the timed services' and
+             // kMaxLookupKeys others.
+             for (std::size_t i = 0; i < kTimedServices + kMaxLookupKeys - 1; ++i) {
                  r["services"]["test.s" + std::to_string(i) + "@0"] = {0, 0, 1, 1};
              }
          })},
@@ -258,6 +262,48 @@ TEST(TimingReport, RefusesMalformedReports) {
     // The sample itself, unspoiled, is a report.
     std::string problem;
     EXPECT_TRUE(decode_timing_report(sample_report().dump(), problem).has_value()) << problem;
+}
+
+TEST(TimingReport, ReadsTheKeysOfEveryTimedServiceAndTheOthers) {
+    // A report may hold the key of each timed service (the simulation, the model conversion, the
+    // Python and the simulation core services) and kMaxLookupKeys others, in its services and in
+    // its calls between; its events name the functions of each service.
+    const std::vector<std::string> timed = {"praenora.model-conversion@0", "praenora.python@0",
+                                            "praenora.sim-core@0", "praenora.simulation@0"};
+    ASSERT_EQ(timed.size(), kTimedServices);
+    json report = sample_report();
+    for (const std::string& key : timed) {
+        report["services"][key] = {1, 10, 1, 5};
+        report["between"][key] = {1, 10, 1, 5};
+    }
+    report["services"].erase("test.other@1");
+    for (std::size_t i = 0; i < kMaxLookupKeys; ++i) {
+        report["services"]["test.key" + std::to_string(i) + "@0"] = {0, 0, 1, 1};
+        report["between"]["test.key" + std::to_string(i) + "@0"] = {0, 0, 1, 1};
+    }
+    const std::string key = "praenora.sim-core@0";
+    report["events"] = json::array({
+        json::array({"praenora.sim-core.describe", key, 1000, 1100, false, false}),
+        json::array({"praenora.sim-core.simulate", key, 2000, 3000, false, false}),
+        json::array({kLookupEvent, key, 500, 600, false, true}),
+    });
+    std::string problem;
+    const std::optional<TimingReport> read = decode_timing_report(report.dump(), problem);
+    ASSERT_TRUE(read.has_value()) << problem;
+    EXPECT_EQ(read->call.services.size(), kTimedServices + kMaxLookupKeys);
+    EXPECT_EQ(read->between.size(), kTimedServices + kMaxLookupKeys);
+    ASSERT_EQ(read->call.events.size(), 3u);
+    EXPECT_EQ(read->call.events[1].name, "praenora.sim-core.simulate");
+    EXPECT_EQ(read->call.events[1].service, "praenora.sim-core@0");
+
+    // One more key is too many; calls of a service that is not timed are refused, and so are
+    // events whose name is another service's function.
+    json more = report;
+    more["services"]["test.more@0"] = {0, 0, 1, 1};
+    EXPECT_FALSE(decode_timing_report(more.dump(), problem).has_value());
+    json mixed = report;
+    mixed["events"][1][0] = "praenora.simulation.run";
+    EXPECT_FALSE(decode_timing_report(mixed.dump(), problem).has_value());
 }
 
 TEST(TimingReport, ReadsAmountsUpToTheirLargest) {

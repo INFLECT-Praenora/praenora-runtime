@@ -58,8 +58,8 @@ foreach(_praenora_template IN LISTS _praenora_layout_templates)
 endforeach()
 
 # praenora_add_gtest(<name> LABEL <label> [WHITEBOX] [SANDBOX_SKIP] [LISTENER_SKIP]
-#                    [EMBEDS_PYTHON] [LIBRARY_PATH <directory>] SOURCES <source>...
-#                    [LINK <library>...])
+#                    [EMBEDS_PYTHON] [LIBRARY_PATH <directory>] [TIMEOUT <seconds>]
+#                    SOURCES <source>... [LINK <library>...])
 # praenora_add_gtest(<name> NO_TESTS [WHITEBOX] [EMBEDS_PYTHON] SOURCES <source>...
 #                    [LINK <library>...])
 #
@@ -80,6 +80,8 @@ endforeach()
 # - EMBEDS_PYTHON: its tests run the Python environment in the test's process, so on Windows the
 #   executable gets the application manifest of the praenora tool, which allows long paths
 #   (praenora_add_long_path_manifest() below).
+# - TIMEOUT: the CTest timeout of each of its tests, in seconds (CTest's own default otherwise),
+#   for tests that each start something slow, such as a provider that imports a Python library.
 # - LIBRARY_PATH: a directory with a shared library that the executable needs (through a library
 #   of LINK) and that the dynamic loader must take from there. On Linux the loader looks in the
 #   caller's LD_LIBRARY_PATH before the RUNPATH of the build tree, so a library of the same name
@@ -133,7 +135,7 @@ endfunction()
 
 function(praenora_add_gtest name)
     cmake_parse_arguments(PARSE_ARGV 1 arg
-        "WHITEBOX;NO_TESTS;SANDBOX_SKIP;LISTENER_SKIP;EMBEDS_PYTHON" "LABEL;LIBRARY_PATH"
+        "WHITEBOX;NO_TESTS;SANDBOX_SKIP;LISTENER_SKIP;EMBEDS_PYTHON" "LABEL;LIBRARY_PATH;TIMEOUT"
         "SOURCES;LINK")
     if(arg_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR
@@ -206,11 +208,15 @@ function(praenora_add_gtest name)
         endif()
         set(library_path ENVIRONMENT "LD_LIBRARY_PATH=${arg_LIBRARY_PATH}")
     endif()
+    set(timeout "")
+    if(arg_TIMEOUT)
+        set(timeout TIMEOUT ${arg_TIMEOUT})
+    endif()
     if(NOT arg_NO_TESTS)
         gtest_discover_tests(${name}
             DISCOVERY_MODE PRE_TEST
             PROPERTIES LABELS ${arg_LABEL} ${_praenora_test_environment} ${library_path} ${skip}
-                ${_praenora_no_telemetry})
+                ${_praenora_no_telemetry} ${timeout})
     endif()
 endfunction()
 
@@ -225,11 +231,19 @@ praenora_add_gtest(praenora_unit_tests LABEL unit WHITEBOX
         unit/simulation_c99_check.c
         unit/model_conversion_abi_test.cpp
         unit/model_conversion_c99_check.c
+        unit/sim_core_abi_test.cpp
+        unit/sim_core_c99_check.c
+        unit/sim_core_request_test.cpp
+        ../src/providers/common/sim_core_request.hpp
+        unit/sim_core_documents_test.cpp
+        ../src/providers/sim-core/sim_core_documents.hpp
+        ../src/providers/sim-core/sim_core_documents.cpp
         unit/python_abi_test.cpp
         unit/python_c99_check.c
         unit/antimony_source_checks_test.cpp
         ../src/providers/antimony/source_checks.hpp
         ../src/providers/antimony/source_checks.cpp
+        ../src/providers/common/antimony_import_check.hpp
         unit/sdk_adapter_test.cpp
         unit/sdk_testkit_test.cpp
         unit/sdk_windows_macros_test.cpp
@@ -264,17 +278,23 @@ praenora_add_gtest(praenora_unit_tests LABEL unit WHITEBOX
         unit/otlp_exporter_test.cpp
         unit/otlp_runtime_test.cpp
     LINK Praenora::ModuleSDK)
-# sdk_abi_c99_check.c, simulation_c99_check.c, model_conversion_c99_check.c, python_c99_check.c
-# and provider_abi_c99_check.c prove that the SDK's C headers (those of the simulation, model
-# conversion and Python services included) and the provider interface header are valid C99.
+# sdk_abi_c99_check.c, simulation_c99_check.c, model_conversion_c99_check.c, sim_core_c99_check.c,
+# python_c99_check.c and provider_abi_c99_check.c prove that the SDK's C headers (those of the
+# simulation, model conversion, simulation core and Python services included) and the provider
+# interface header are valid C99.
 set_target_properties(praenora_unit_tests PROPERTIES
     C_STANDARD 99
     C_STANDARD_REQUIRED ON
     C_EXTENSIONS OFF)
 # The antimony provider's rules that read a source's text alone need no engine: their source file
-# is compiled into the unit tests of every build (unit/antimony_source_checks_test.cpp).
+# is compiled into the unit tests of every build (unit/antimony_source_checks_test.cpp). The request
+# checks that every provider of the simulation core service shares are a header, tested in every
+# build (unit/sim_core_request_test.cpp), and so are the documents of the provider sim-core's glue,
+# which need no Python (unit/sim_core_documents_test.cpp).
 target_include_directories(praenora_unit_tests PRIVATE
-    "${PROJECT_SOURCE_DIR}/src/providers/antimony")
+    "${PROJECT_SOURCE_DIR}/src/providers/antimony"
+    "${PROJECT_SOURCE_DIR}/src/providers/common"
+    "${PROJECT_SOURCE_DIR}/src/providers/sim-core")
 # The unit tests embed two fixture schemas of their own (praenora_test_find_resource()), beside the
 # runtime's embedded resources.
 # The fingerprint tests resolve and hash the fixture modules and providers (without loading them).
@@ -379,8 +399,9 @@ add_dependencies(praenora_negative_tests praenora_test_modules praenora_test_pro
 
 # Contract tests: manifests and discovery, the loader, module instances, the engine and the
 # contract checks, through the real loader and the fixture modules; and the service checks of the
-# simulation service (contract/simulation_service_checks.hpp) and of the model conversion service
-# (contract/model_conversion_service_checks.hpp), one instantiation per provider.
+# simulation service (contract/simulation_service_checks.hpp), of the model conversion service
+# (contract/model_conversion_service_checks.hpp) and of the simulation core service
+# (contract/sim_core_service_checks.hpp), one instantiation per provider.
 praenora_add_gtest(praenora_contract_tests LABEL contract WHITEBOX
     SOURCES
         contract/discovery_test.cpp
@@ -396,7 +417,14 @@ praenora_add_gtest(praenora_contract_tests LABEL contract WHITEBOX
         contract/simulation_service_test.cpp
         contract/model_conversion_service_checks.hpp
         contract/model_conversion_service_checks.cpp
-        contract/model_conversion_service_test.cpp)
+        contract/model_conversion_service_test.cpp
+        contract/sim_core_service_checks.hpp
+        contract/sim_core_service_checks.cpp
+        contract/sim_core_service_test.cpp)
+# The service checks compare a provider's refusals with the request checks that all providers of the
+# simulation core service share (src/providers/common/sim_core_request.hpp).
+target_include_directories(praenora_contract_tests PRIVATE
+    "${PROJECT_SOURCE_DIR}/src/providers/common")
 target_compile_definitions(praenora_contract_tests PRIVATE
     "PRAENORA_TEST_LAYOUTS_DIR=\"${PRAENORA_TEST_LAYOUTS_DIR}\"")
 add_dependencies(praenora_contract_tests praenora_test_modules praenora_test_providers)
@@ -466,11 +494,12 @@ add_subdirectory(isolation)
 
 # Integration tests: the public API through the shared library only, with the fixture modules and
 # the test catalog (integration/api_test.cpp), steps in module hosts
-# (integration/isolation_test.cpp), where the time of a run goes (integration/timings_test.cpp)
-# and, when the examples are built, the example workflow end to end
+# (integration/isolation_test.cpp), where the time of a run goes (integration/timings_test.cpp),
+# runs that use the simulation core service (integration/sim_core_run_test.cpp) and, when the
+# examples are built, the example workflow end to end
 # (integration/example_test.cpp), in module hosts too (integration/isolation_example_test.cpp).
 set(_praenora_integration_sources integration/api_test.cpp integration/isolation_test.cpp
-    integration/timings_test.cpp)
+    integration/timings_test.cpp integration/sim_core_run_test.cpp)
 if(PRAENORA_BUILD_EXAMPLES)
     list(APPEND _praenora_integration_sources integration/example_test.cpp
         integration/isolation_example_test.cpp)
@@ -680,11 +709,13 @@ set_tests_properties(python.module_template_check PROPERTIES
     LABELS unit
     TIMEOUT 300)
 
-# The pure-Python package praenora.sdk (tests/python_sdk), tested with the environment's interpreter
-# when the tree has the environment, and with the interpreter of the Python bindings when they are
-# built.
+# The pure-Python package praenora.sdk (tests/python_sdk) and the pure-Python adapter of the
+# provider sim-core (tests/python_sim_core, against stub libraries), tested with the environment's
+# interpreter when the tree has the environment, and with the interpreter of the Python bindings
+# when they are built.
 if(PRAENORA_WITH_PYTHON_ENVIRONMENT OR TARGET praenora_python_bindings)
     add_subdirectory(python_sdk)
+    add_subdirectory(python_sim_core)
 endif()
 
 # The Python core (src/providers/python), white-box, with the environment the build uses: the
@@ -871,4 +902,52 @@ if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
         "PRAENORA_TEST_PYTHON_MODULES_DIR=\"${PRAENORA_TEST_PYTHON_MODULES_DIR}\"")
     add_dependencies(praenora_python_module_check_tests
         praenora_test_python_modules praenora_provider_python)
+endif()
+
+# The provider sim-core (src/providers/sim-core), with the environment the build uses and its
+# library inflect-sim-core: praenora_python_sim_core_tests (label contract, white-box: the
+# runtime's provider loader; contract/sim_core_provider_test.cpp: the service checks of
+# contract/sim_core_service_checks.hpp instantiated for it with fixtures/models/sbml/decay.xml, and
+# SimCoreProvider.*, its engine object, values, refusals and engine rule) and
+# praenora_python_sim_core_run_tests (label integration; integration/sim_core_provider_run_test.cpp:
+# runs of sim-core-module that the build tree's provider sim-core serves, in the runtime's process
+# and in a module host, and the fingerprint's engine object). The provider's start imports the
+# library, seconds in the embedded interpreter, which reads no cached bytecode, and every test runs
+# in a process of its own: each test gets a timeout of its own. Both exist only with the
+# environment.
+if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
+    set(_praenora_sim_core_manifest
+        "$<GENEX_EVAL:$<TARGET_PROPERTY:praenora_provider_sim_core,PRAENORA_PROVIDER_MANIFEST>>")
+    set(_praenora_sim_core_definitions
+        "PRAENORA_TEST_SIM_CORE_MANIFEST=\"${_praenora_sim_core_manifest}\""
+        "PRAENORA_TEST_SIM_CORE_VERSION=\"${PRAENORA_PYTHON_SIM_CORE_VERSION}\""
+        "PRAENORA_TEST_SIM_CORE_COMMIT=\"${PRAENORA_PYTHON_SIM_CORE_COMMIT}\""
+        "PRAENORA_TEST_RUNTIME_VERSION=\"${PRAENORA_RUNTIME_VERSION}\""
+        "PRAENORA_TEST_PYTHON_ENVIRONMENT_NAME=\"${PRAENORA_PYTHON_ENVIRONMENT_NAME}\""
+        "PRAENORA_TEST_PYTHON_ENVIRONMENT_VERSION=\"${PRAENORA_PYTHON_ENVIRONMENT_VERSION}\""
+        "PRAENORA_TEST_PYTHON_ENVIRONMENT_PACKAGE=\"${PRAENORA_PYTHON_ENVIRONMENT_PACKAGE}\""
+        "PRAENORA_TEST_PYTHON_ENVIRONMENT_LOCK_SHA256=\"${_praenora_python_lock}\"")
+    praenora_add_gtest(praenora_python_sim_core_tests LABEL contract WHITEBOX EMBEDS_PYTHON
+        TIMEOUT 600
+        SOURCES
+            contract/sim_core_service_checks.hpp
+            contract/sim_core_service_checks.cpp
+            contract/sim_core_provider_test.cpp)
+    # The service checks compare the provider's refusals with the shared request checks.
+    target_include_directories(praenora_python_sim_core_tests PRIVATE
+        "${PROJECT_SOURCE_DIR}/src/providers/common")
+    target_compile_definitions(praenora_python_sim_core_tests PRIVATE
+        ${_praenora_sim_core_definitions})
+    add_dependencies(praenora_python_sim_core_tests praenora_provider_sim_core)
+
+    praenora_add_gtest(praenora_python_sim_core_run_tests LABEL integration SANDBOX_SKIP
+        EMBEDS_PYTHON TIMEOUT 600
+        SOURCES integration/sim_core_provider_run_test.cpp)
+    target_compile_definitions(praenora_python_sim_core_run_tests PRIVATE
+        ${_praenora_sim_core_definitions})
+    add_dependencies(praenora_python_sim_core_run_tests
+        praenora_provider_sim_core praenora_test_modules)
+    if(TARGET praenora_module_host)
+        add_dependencies(praenora_python_sim_core_run_tests praenora_module_host)
+    endif()
 endif()

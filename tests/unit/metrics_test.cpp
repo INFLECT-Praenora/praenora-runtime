@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -427,12 +428,19 @@ TEST(Metrics, ServiceTimesAccumulatePerKey) {
     lookup.lookups = 1;
     lookup.lookup_ns = 9;
     metrics.add_service_time("a", "praenora.model-conversion@0", lookup);
+    ServiceTimings core;
+    core.calls = 2;
+    core.total_ns = 40;
+    metrics.add_service_time("a", "praenora.sim-core@0", core);
     const auto snapshot = metrics.snapshot();
     const auto& services = step(snapshot, "a").timings.services;
-    ASSERT_EQ(services.size(), 2u);
+    ASSERT_EQ(services.size(), 3u);
     // Sorted by key.
     EXPECT_EQ(services.begin()->first, "praenora.model-conversion@0");
+    EXPECT_EQ(std::next(services.begin())->first, "praenora.sim-core@0");
     EXPECT_EQ(services.rbegin()->first, "praenora.simulation@0");
+    EXPECT_EQ(services.at("praenora.sim-core@0").calls, 2u);
+    EXPECT_EQ(services.at("praenora.sim-core@0").total_ns, 40);
     const ServiceTimings& simulation = services.at("praenora.simulation@0");
     EXPECT_EQ(simulation.calls, 3u);
     EXPECT_EQ(simulation.total_ns, 350);
@@ -828,6 +836,7 @@ TEST(StatusJson, WritesEveryTimingKey) {
     service.lookup_ns = 8;
     metrics.add_service_time("a", "praenora.simulation@0", service);
     metrics.add_service_time("a", "praenora.model-conversion@0", service);
+    metrics.add_service_time("a", "praenora.sim-core@0", service);
     const json full = json::parse(metrics.snapshot().to_json());
     expect_valid_status_document(full);
     const json& measured = full.at("workflow");
@@ -853,6 +862,8 @@ TEST(StatusJson, WritesEveryTimingKey) {
     EXPECT_EQ(timings.at("services"),
               json::parse(R"({"praenora.model-conversion@0":{"calls":3,"total_ns":90,
                                                               "lookups":1,"lookup_ns":8},
+                              "praenora.sim-core@0":{"calls":3,"total_ns":90,
+                                                     "lookups":1,"lookup_ns":8},
                               "praenora.simulation@0":{"calls":3,"total_ns":90,
                                                        "lookups":1,"lookup_ns":8}})"));
     // The second step has none of it.
@@ -1186,19 +1197,27 @@ TEST(MetricsJson, ServicePointsPerService) {
     conversion.total_ns = 0;
     conversion.lookups = 2;
     conversion.lookup_ns = 5;
+    ServiceTimings core;
+    core.calls = 2;
+    core.total_ns = 40;
+    core.lookups = 1;
+    core.lookup_ns = 3;
     metrics.add_service_time("a", "praenora.simulation@0", simulation);
     metrics.add_service_time("a", "praenora.model-conversion@0", conversion);
+    metrics.add_service_time("a", "praenora.sim-core@0", core);
 
     // One point of each name per service of the step, in the order of the keys; the lookups are
     // in no point.
     const StatusSnapshot snapshot = metrics.snapshot();
     const std::vector<json> calls = points_named(snapshot, "praenora.step.service.calls");
     const std::vector<json> time = points_named(snapshot, "praenora.step.service.time");
-    ASSERT_EQ(calls.size(), 2u);
-    ASSERT_EQ(time.size(), 2u);
+    ASSERT_EQ(calls.size(), 3u);
+    ASSERT_EQ(time.size(), 3u);
     const std::pair<const char*, std::pair<int, int>> expected[] = {
-        {"praenora.model-conversion@0", {0, 0}}, {"praenora.simulation@0", {3, 90}}};
-    for (std::size_t i = 0; i < 2; ++i) {
+        {"praenora.model-conversion@0", {0, 0}},
+        {"praenora.sim-core@0", {2, 40}},
+        {"praenora.simulation@0", {3, 90}}};
+    for (std::size_t i = 0; i < 3; ++i) {
         EXPECT_EQ(calls[i].at("kind"), "counter");
         EXPECT_EQ(calls[i].at("unit"), "{call}");
         EXPECT_EQ(calls[i].at("attributes"), json({{"praenora.step", "a"},

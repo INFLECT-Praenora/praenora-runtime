@@ -101,6 +101,7 @@ StatusSnapshot timed_snapshot() {
     timings.finalize = call;
     timings.services["praenora.simulation@0"] = {3, 90, 1, 8};
     timings.services["praenora.model-conversion@0"] = {0, 0, 2, 5};
+    timings.services["praenora.sim-core@0"] = {2, 40, 1, 3};
     return snapshot;
 }
 
@@ -424,8 +425,8 @@ TEST(OtlpJson, NewCountersAreMonotonicCumulativeSums) {
         kResource, "0.2.0", {run_metrics(timed_snapshot(), 7)}, std::nullopt));
     const std::pair<const char*, std::pair<const char*, std::size_t>> counters[] = {
         {"praenora.step.invocation.time", {"ns", 7}},
-        {"praenora.step.service.calls", {"{call}", 2}},
-        {"praenora.step.service.time", {"ns", 2}},
+        {"praenora.step.service.calls", {"{call}", 3}},
+        {"praenora.step.service.time", {"ns", 3}},
         {"praenora.workflow.tick.time", {"ns", 4}}};
     for (const auto& [name, shape] : counters) {
         const json metric = metric_named(document, name);
@@ -457,16 +458,18 @@ TEST(OtlpJson, NewCountersAreMonotonicCumulativeSums) {
     EXPECT_EQ(attribute_of(converting, "praenora.service"),
               json::parse(R"({"stringValue":"praenora.model-conversion@0"})"));
     EXPECT_EQ(converting.at("asInt"), "0");
-    const json& simulating = calls.at("sum").at("dataPoints").at(1);
+    const json& core = calls.at("sum").at("dataPoints").at(1);
+    EXPECT_EQ(attribute_of(core, "praenora.service"),
+              json::parse(R"({"stringValue":"praenora.sim-core@0"})"));
+    EXPECT_EQ(core.at("asInt"), "2");
+    const json& simulating = calls.at("sum").at("dataPoints").at(2);
     EXPECT_EQ(attribute_of(simulating, "praenora.service"),
               json::parse(R"({"stringValue":"praenora.simulation@0"})"));
     EXPECT_EQ(simulating.at("asInt"), "3");
-    EXPECT_EQ(metric_named(document, "praenora.step.service.time")
-                  .at("sum")
-                  .at("dataPoints")
-                  .at(1)
-                  .at("asInt"),
-              "90");
+    const json service_time =
+        metric_named(document, "praenora.step.service.time").at("sum").at("dataPoints");
+    EXPECT_EQ(service_time.at(1).at("asInt"), "40");
+    EXPECT_EQ(service_time.at(2).at("asInt"), "90");
     const json steps = metric_named(document, "praenora.workflow.tick.time")
                             .at("sum")
                             .at("dataPoints")

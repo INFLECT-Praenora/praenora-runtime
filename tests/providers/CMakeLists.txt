@@ -14,30 +14,37 @@
 #   praenora.simulation@0, simulates a model and runs a plan's batch and a kernel, printing every
 #   double exactly; praenora_conversion_print (conversion_print.cpp) loads a provider of
 #   praenora.model-conversion@0, converts a source and converts the result back, printing
-#   describe's document and both texts and reports verbatim; praenora_python_print
-#   (python_print.cpp) loads a provider of praenora.python@0, prints the provider's and the
-#   service's describe documents, creates an object of a Python class and prints what one of its
-#   methods returns; in its provider mode it loads a provider of test.echo@0 whose table is
-#   implemented in Python, and prints the provider's describe document, the table's header and
-#   what its echo returns.
+#   describe's document and both texts and reports verbatim; praenora_sim_core_print
+#   (sim_core_print.cpp) loads a provider of praenora.sim-core@0 and runs one simulation of a
+#   model and of observables it names on a grid of 5 points, printing describe's document and the
+#   result verbatim;
+#   praenora_python_print (python_print.cpp) loads a provider of praenora.python@0, prints the
+#   provider's and the service's describe documents, creates an object of a Python class and
+#   prints what one of its methods returns; in its provider mode it loads a provider of test.echo@0
+#   whose table is implemented in Python, and prints the provider's describe document, the table's
+#   header and what its echo returns.
 #
 # They run for the fixture provider test-simulation and, with PRAENORA_WITH_ROADRUNNER, for the
 # roadrunner provider (with tests/fixtures/models/sbml/decay.xml), both with
 # praenora_simulation_print, and for the fixture provider test-conversion (with
 # tests/fixtures/models/test-decay-text/two-states.txt) and, with PRAENORA_WITH_ANTIMONY, for the
 # antimony provider (with tests/fixtures/models/antimony/decay.ant, Antimony to SBML and back),
-# both with praenora_conversion_print, and, with PRAENORA_WITH_PYTHON_ENVIRONMENT, for the
-# provider python, with praenora_python_print and the fixture class core_fixtures.facts:Facts of
-# tests/fixtures/python-core (what the interpreter says of itself, its hash of a string among it),
-# and for the fixture provider test-python-echo, with praenora_python_print's provider mode (the
-# table of test.echo@0, and what its echo returns, through Python, for a text, no bytes and bytes
-# that are not text).
+# both with praenora_conversion_print, for the fixture provider test-sim-core (with
+# tests/fixtures/models/sbml/decay.xml and its species x and y as the observables), with
+# praenora_sim_core_print, and, with PRAENORA_WITH_PYTHON_ENVIRONMENT, for the provider sim-core
+# (the same model and observables), with praenora_sim_core_print, whose two processes each import
+# inflect-sim-core, for the provider
+# python, with praenora_python_print and the fixture class core_fixtures.facts:Facts of
+# tests/fixtures/python-core (what the interpreter says of itself, its hash of a string among
+# it), and for the fixture provider test-python-echo, with
+# praenora_python_print's provider mode (the table of test.echo@0, and what its echo returns,
+# through Python, for a text, no bytes and bytes that are not text).
 # One more test checks the driver of the second: providers.run_twice.shows_first_difference
 # (check_run_twice.cmake), how it shows two outputs that differ and a run that fails.
 
 # The tools load providers through the runtime's provider loader, an internal API, so they link
 # the runtime's object library, as the white-box tests do.
-set(_praenora_prints simulation conversion)
+set(_praenora_prints simulation conversion sim_core)
 if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
     list(APPEND _praenora_prints python)
 endif()
@@ -60,15 +67,22 @@ else()
     set(_praenora_binary_format elf)
 endif()
 
-# praenora_add_provider_file_tests(<name> <target> <print target> <first> <second> <third>)
+# praenora_add_provider_file_tests(<name> <target> <print target> <first> <second> <third>
+#                                  [<fourth>])
 # providers.<name>.exports, and providers.<name>.processes, which runs <print target>
-# (praenora_simulation_print, praenora_conversion_print or praenora_python_print) with the
-# provider's manifest and its three arguments after it: the model format, the model file and the
-# end time of praenora_simulation_print, the format to convert from, the source file and the
-# format to convert to of praenora_conversion_print, or the directory of the Python sources, the
-# class and the method of praenora_python_print (in its provider mode, --provider, the service and
-# the text to echo).
+# (praenora_simulation_print, praenora_conversion_print, praenora_sim_core_print or
+# praenora_python_print) with the provider's manifest and its three arguments after it: the model
+# format, the model file and the end time of praenora_simulation_print, the format to convert from,
+# the source file and the format to convert to of praenora_conversion_print, the model kind, the
+# model file (or id) and the duration of praenora_sim_core_print, or the directory of the Python
+# sources, the class and the method of praenora_python_print (in its provider mode, --provider, the
+# service and the text to echo); and <fourth>, when given: the observables of
+# praenora_sim_core_print's request, separated by commas, whose numbers the result must hold.
 function(praenora_add_provider_file_tests name target print first second third)
+    set(more "")
+    if(ARGC GREATER 6)
+        set(more "${ARGV6}")
+    endif()
     if(NOT WIN32 AND CMAKE_NM)
         add_test(NAME providers.${name}.exports
             COMMAND "${CMAKE_COMMAND}"
@@ -86,6 +100,7 @@ function(praenora_add_provider_file_tests name target print first second third)
             "-DFORMAT=${first}"
             "-DMODEL=${second}"
             "-DEND=${third}"
+            "-DMORE=${more}"
             "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/processes/${name}"
             -P "${_praenora_providers_dir}/run_twice.cmake")
     # _praenora_test_environment (tests/CMakeLists.txt): what every test of a macOS
@@ -101,6 +116,8 @@ praenora_add_provider_file_tests(test-simulation test_simulation praenora_simula
 praenora_add_provider_file_tests(test-conversion test_conversion praenora_conversion_print
     test-decay-text "${PROJECT_SOURCE_DIR}/tests/fixtures/models/test-decay-text/two-states.txt"
     test-decay)
+praenora_add_provider_file_tests(test-sim-core test_sim_core praenora_sim_core_print
+    sbml "${PROJECT_SOURCE_DIR}/tests/fixtures/models/sbml/decay.xml" 120 "x,y")
 if(PRAENORA_WITH_ROADRUNNER)
     add_dependencies(praenora_simulation_print praenora_provider_roadrunner)
     praenora_add_provider_file_tests(roadrunner praenora_provider_roadrunner
@@ -122,6 +139,12 @@ if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
         "${PROJECT_SOURCE_DIR}/tests/fixtures/python-core" core_fixtures.facts:Facts interpreter)
     praenora_add_provider_file_tests(test-python-echo test_python_echo praenora_python_print
         --provider test.echo@0 hello)
+    # The provider sim-core, whose table is implemented in Python: the print tool runs the
+    # environment in its process when it loads it.
+    add_dependencies(praenora_sim_core_print praenora_provider_sim_core)
+    praenora_add_long_path_manifest(praenora_sim_core_print)
+    praenora_add_provider_file_tests(sim-core praenora_provider_sim_core praenora_sim_core_print
+        sbml "${PROJECT_SOURCE_DIR}/tests/fixtures/models/sbml/decay.xml" 120 "x,y")
     # The Python core, which the provider python loads: its entry point is its only export.
     if(NOT WIN32 AND CMAKE_NM)
         add_test(NAME providers.python-core.exports

@@ -132,6 +132,38 @@ TEST(ServiceValidation, RequiredServiceWithoutAProviderIsUnavailable) {
     EXPECT_EQ(report.at("diagnostics").at(0).at("details"), details);
 }
 
+// sim-core-module requires praenora.sim-core@0.0: without a provider that offers it, validation
+// refuses the step at the module's first required service, naming the service as the other
+// public services are named, and with a provider of it the step validates.
+TEST(SimCoreValidation, WithoutAProviderIsServiceUnavailable) {
+    ScratchDir dir;
+    const auto context = context_with({dir.path() / "no-providers"});
+    const auto validated = validate_in(dir.path(), single("sim-core-module"), *context);
+    EXPECT_FALSE(validated.workflow.has_value());
+    const Diagnostic error = only_error(validated);
+    EXPECT_EQ(error.code, ErrorCode::SERVICE_UNAVAILABLE);
+    EXPECT_EQ(error.step, "a");
+    EXPECT_EQ(error.module, "sim-core-module@0.1.0");
+    EXPECT_EQ(error.location.pointer, "/requires/services/0");
+    EXPECT_TRUE(contains(error.message, "praenora.sim-core@0.0")) << error.message;
+    const json details = json::parse(error.details_json);
+    EXPECT_EQ(details.at("service"), "praenora.sim-core");
+    EXPECT_EQ(details.at("major"), 0);
+    EXPECT_EQ(details.at("minor"), 0);
+    EXPECT_EQ(details.at("providers"), json::array());
+
+    // A provider of another service does not serve it, and test-sim-core does.
+    ScratchDir other;
+    const auto echo = praenora::test::make_provider_context({"test-echo"});
+    EXPECT_EQ(only_error(validate_in(other.path(), single("sim-core-module"), *echo)).code,
+              ErrorCode::SERVICE_UNAVAILABLE);
+    ScratchDir served;
+    const auto sim_core = praenora::test::make_provider_context({"test-sim-core"});
+    const auto ok = validate_in(served.path(), single("sim-core-module"), *sim_core);
+    EXPECT_TRUE(ok.workflow.has_value()) << ok.report.to_text();
+    EXPECT_TRUE(ok.errors().empty()) << ok.report.to_text();
+}
+
 TEST(ServiceValidation, ProviderOfALowerMinorIsNamed) {
     ScratchDir dir;
     const auto context = praenora::test::make_provider_context({"test-echo"});

@@ -722,8 +722,21 @@ directories, and the Python code of the process's modules sees it in `sys.module
 fixed for the process, as a module's is. In a module host, a process of its own, the provider
 starts for the step.
 
+**The provider `sim-core`** (`src/providers/sim-core/`) is the product provider implemented in
+Python: it offers the simulation core service `praenora.sim-core@0.0`
+([sim-core-service.md](sim-core-service.md#the-provider-sim-core)) with the environment's library
+inflect-sim-core, through the class `praenora_sim_core:Service`. Its start creates the object, which
+imports the library, and calls the object's `describe` once (`call` without a module's host); its
+table's `simulate` checks each request in C++ with the checks that every provider of that service
+shares, then calls the object's `simulate` with the calling module's host API and the document
+`{"request": <the checked request>, "model_text": <the model's text, or null>}`, and writes the
+object's result as canonical JSON. A module's host API shorter than one of ABI v0, which the
+service accepts, reaches the core as a copy that holds what it covers, the callbacks beyond it
+NULL. Its engine object names the library's version and commit with the environment, and it is
+installed in `lib/praenora/providers/sim-core`.
+
 **The fixture provider `test-python-echo`** (`tests/fixtures/providers/test-python-echo/`) is the
-example; no product provider is implemented in Python in this version. It offers the test service
+smallest example. It offers the test service
 `test.echo@0.0` (`tests/support/test_echo.h`), its echo implemented by the class
 `test_python_echo:Echo`; its glue sends the input's bytes in hexadecimal (`{"input": "<hex>"}`),
 which carries any bytes in a JSON document, passes the calling module's host API when the echo is

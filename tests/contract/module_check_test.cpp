@@ -684,6 +684,34 @@ TEST(ModuleCheck, ConvertingModulePassesWithTheConversionService) {
         << shown(refused);
 }
 
+TEST(ModuleCheck, SimCoreModulePasses) {
+    // sim-core-module's own test vectors simulate a composite and an SBML model through the
+    // simulation core service of the fixture provider test-sim-core, one of them with a pole,
+    // which the service reports in its verification, not as a failure.
+    const auto context = praenora::test::make_provider_context({"test-sim-core"});
+    const ModuleCheckReport report = praenora::detail::check_module(
+        fixture_manifest("sim-core-module"), std::nullopt, *context, nullptr);
+    EXPECT_EQ(ids_of(report), kCheckIds);
+    EXPECT_TRUE(report.passed()) << shown(report);
+    for (const char* id : {"library.load", "lifecycle.full", "invoke.result_schema",
+                           "invoke.expected_outputs", "invoke.determinism"}) {
+        EXPECT_EQ(check_of(report, id).status, "pass") << id << "\n" << shown(report);
+    }
+    EXPECT_EQ(check_of(report, "unload").status, expected_unload_status()) << shown(report);
+    const std::string& load = check_of(report, "library.load").message;
+    EXPECT_TRUE(contains(load, "praenora.sim-core@0 from provider test-sim-core@0.1.0")) << load;
+
+    // Without the provider, the module cannot be checked.
+    const auto without = praenora::test::make_provider_context({});
+    const ModuleCheckReport refused = praenora::detail::check_module(
+        fixture_manifest("sim-core-module"), std::nullopt, *without, nullptr);
+    EXPECT_EQ(check_of(refused, "library.load").status, "fail") << shown(refused);
+    EXPECT_EQ(check_of(refused, "library.load").message.rfind("SERVICE_UNAVAILABLE: ", 0), 0u)
+        << shown(refused);
+    EXPECT_TRUE(contains(check_of(refused, "library.load").message, "praenora.sim-core"))
+        << shown(refused);
+}
+
 namespace {
 
 // A call into fixture module `name`'s library that was abandoned, as an unresponsive invoke of

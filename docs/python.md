@@ -149,9 +149,10 @@ installation.
 
 **Python steps run in a module host.** A step whose module uses the runtime's Python environment
 (its service `praenora.python@0`, from the provider `python` of a build with
-`PRAENORA_WITH_PYTHON_ENVIRONMENT`) cannot run in the Python process: a process holds one Python
-interpreter, and this one runs yours. The provider refuses to start there, and the run or
-`validate(load=True)` fails with `LIBRARY_LOAD_FAILED` (`details.reason` `"start"`), whose
+`PRAENORA_WITH_PYTHON_ENVIRONMENT`, or the simulation core service `praenora.sim-core@0`, from the
+provider `sim-core`, which runs that environment too) cannot run in the Python process: a process
+holds one Python interpreter, and this one runs yours. The provider refuses to start there, and the
+run or `validate(load=True)` fails with `LIBRARY_LOAD_FAILED` (`details.reason` `"start"`), whose
 `details.cause` has the status `UNSUPPORTED` (5) and says to run the step in a module host. Give
 such steps `isolation="process"` (or their configuration's `isolation.mode: process`): the module
 host is a process of its own, where the provider starts the environment's interpreter. On Windows,

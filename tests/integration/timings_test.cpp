@@ -1184,6 +1184,7 @@ namespace {
 
 constexpr const char* kSimulation = "praenora.simulation@0";
 constexpr const char* kConversion = "praenora.model-conversion@0";
+constexpr const char* kSimCore = "praenora.sim-core@0";
 
 // The fixture modules and providers `providers` (directories below the test providers').
 RuntimeOptions provider_options(const std::vector<std::string>& providers) {
@@ -1206,6 +1207,19 @@ std::string simulating_single(const fs::path& dir, int ticks, const std::string&
                          " }\n");
     write_text_file(dir / "source.json", R"({"values": [0.6931471805599453, 16]})");
     return file;
+}
+
+// test.single with step a bound to sim-core-module (its default model), which describes the
+// service in initialize and simulates through test-sim-core each tick, for `ticks` ticks, its
+// output written to `out` below `dir` with `outputs` (YAML flow mapping entries) beside the
+// directory.
+std::string sim_core_single(const fs::path& dir, int ticks, const std::string& outputs,
+                            const std::string& run = "") {
+    return write_config(dir, "test.single",
+                        "run: { ticks: " + std::to_string(ticks) + ", seed: 7" + run + " }\n",
+                        step("a", "sim-core-module"),
+                        "outputs: { directory: out" + (outputs.empty() ? "" : ", " + outputs) +
+                            " }\n");
 }
 
 // What step `id` of `status` used of the service `key`; the test fails when it is not listed.
@@ -1322,6 +1336,71 @@ TEST(RunTimings, ConversionServiceTimeIsCounted) {
     EXPECT_EQ(simulation.lookups, 0u);
 }
 
+TEST(RunTimings, SimCoreServiceTimeIsCounted) {
+    // sim-core-module looks the simulation core service up in create, describes it in initialize
+    // and simulates in each invoke, through test-sim-core: the step's service time counts the
+    // describe and the two simulations, and the calls' services parts hold them. The step lists
+    // the service before any call.
+    ScratchDir dir;
+    const Runtime runtime(provider_options({"test-sim-core"}));
+    const std::unique_ptr<Workflow> workflow = runtime.open(sim_core_single(dir.path(), 2, ""));
+    const ServiceTimings before = service_of(workflow->status(), "a", kSimCore);
+    EXPECT_EQ(before.calls, 0u);
+    EXPECT_EQ(before.total_ns, 0);
+    EXPECT_EQ(before.lookups, 0u);
+    ASSERT_EQ(workflow->run().final_state, WorkflowState::completed);
+
+    const StatusSnapshot status = workflow->status();
+    const praenora::StepTimings& timings = step_status(status, "a").timings;
+    EXPECT_EQ(timings.services.size(), 1u);
+    const ServiceTimings sim_core = service_of(status, "a", kSimCore);
+    EXPECT_EQ(sim_core.calls, 3u); // one describe, two simulations
+    EXPECT_GT(sim_core.total_ns, 0);
+    EXPECT_GE(sim_core.lookups, 1u);
+    EXPECT_GE(sim_core.lookup_ns, 0);
+    EXPECT_GT(timings.invocations.services_ns, 0);
+    ASSERT_TRUE(timings.initialize.has_value());
+    EXPECT_GT(timings.initialize->services_ns, 0);
+    EXPECT_LE(timings.invocations.services_ns + timings.initialize->services_ns,
+              sim_core.total_ns);
+    EXPECT_GE(timings.invocations.module_ns, 0);
+
+    const json recorded = final_step(*workflow, "a").at("timings").at("services").at(kSimCore);
+    EXPECT_EQ(recorded.at("calls"), sim_core.calls);
+    EXPECT_EQ(recorded.at("total_ns"), sim_core.total_ns);
+    EXPECT_EQ(recorded.at("lookups"), sim_core.lookups);
+}
+
+// Windows refuses steps in module hosts in this version: the test is built elsewhere only.
+#ifndef _WIN32
+TEST(RunTimings, SimCoreServiceTimedInTheModuleHost) {
+    // sim-core-module in its module host, where test-sim-core is loaded and its forwarding table
+    // times the module's calls: the step's service time counts them as in the runtime's process.
+    ScratchDir dir;
+    const Runtime runtime(provider_options({"test-sim-core"}));
+    const std::unique_ptr<Workflow> workflow = runtime.open(
+        sim_core_single(dir.path(), 2, "", ", isolation: { mode: process }"));
+    ASSERT_EQ(workflow->run().final_state, WorkflowState::completed);
+    workflow->close();
+
+    const StatusSnapshot status = workflow->status();
+    const praenora::StepTimings& timings = step_status(status, "a").timings;
+    EXPECT_EQ(timings.services.size(), 1u);
+    const ServiceTimings sim_core = service_of(status, "a", kSimCore);
+    EXPECT_EQ(sim_core.calls, 3u);
+    EXPECT_GT(sim_core.total_ns, 0);
+    EXPECT_GE(sim_core.lookups, 1u);
+    EXPECT_GT(timings.invocations.services_ns, 0);
+    ASSERT_TRUE(timings.initialize.has_value());
+    EXPECT_GT(timings.initialize->services_ns, 0);
+    EXPECT_GT(timings.invocations.transport_ns, 0);
+    EXPECT_LE(timings.invocations.services_ns + timings.initialize->services_ns,
+              sim_core.total_ns);
+    const json recorded = final_step(*workflow, "a").at("timings").at("services").at(kSimCore);
+    EXPECT_EQ(recorded.at("calls"), sim_core.calls);
+}
+#endif
+
 TEST(RunTimings, OutputsUnchangedWithForwardingTables) {
     // The module is served the runtime's forwarding table, which hands the provider's results
     // over as they are: simulating-module's recorded outputs are its known results (those of
@@ -1410,6 +1489,47 @@ TEST(TimingFile, ServiceEventsOnTheStepTrack) {
         ++runs;
     }
     EXPECT_EQ(runs, 2u);
+}
+
+TEST(TimingFile, SimCoreCallsAreEvents) {
+    // Each call sim-core-module makes of the simulation core service is a span of category service
+    // on its step's track, within the module span of its call, named after the function with the
+    // service's key: describe in initialize, simulate in each invoke; its lookup in create is a
+    // service.lookup span with the service's name, major and whether a table was provided.
+    ScratchDir dir;
+    const Runtime runtime(provider_options({"test-sim-core"}));
+    const std::vector<Span> spans = spans_of(profiled_run(
+        runtime, sim_core_single(dir.path(), 2, "trace_timings: true"), dir.path() / "out"));
+    const std::vector<Span> modules = named(spans, "module");
+    std::vector<Span> services;
+    std::copy_if(spans.begin(), spans.end(), std::back_inserter(services),
+                 [](const Span& span) { return span.cat == "service"; });
+    ASSERT_FALSE(services.empty());
+    for (const Span& span : services) {
+        EXPECT_EQ(span.tid, 2) << shown(span); // the first step's worker
+        EXPECT_EQ(holders(span, modules).size(), 1u) << shown(span);
+        EXPECT_FALSE(span.args.contains("thread")) << shown(span);
+        if (span.name == "service.lookup") {
+            EXPECT_EQ(span.args, json({{"service", "praenora.sim-core"},
+                                       {"major", 0},
+                                       {"provided", true}}))
+                << shown(span);
+        } else {
+            EXPECT_EQ(span.args, json({{"service", kSimCore}})) << shown(span);
+        }
+    }
+    const std::vector<Span> lookups = named(services, "service.lookup");
+    ASSERT_EQ(lookups.size(), 1u);
+    EXPECT_EQ(holders(lookups.front(), modules).front().args.at("call"), "create");
+    const std::vector<Span> describes = named(services, "praenora.sim-core.describe");
+    ASSERT_EQ(describes.size(), 1u);
+    EXPECT_EQ(holders(describes.front(), modules).front().args.at("call"), "initialize");
+    const std::vector<Span> simulations = named(services, "praenora.sim-core.simulate");
+    ASSERT_EQ(simulations.size(), 2u);
+    for (const Span& span : simulations) {
+        EXPECT_EQ(holders(span, modules).front().args.at("call"), "invoke");
+    }
+    EXPECT_EQ(services.size(), 4u);
 }
 
 // Windows refuses steps in module hosts in this version: the test is built elsewhere only.

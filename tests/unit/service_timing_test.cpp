@@ -11,6 +11,7 @@
 
 #include <praenora/sdk/model_conversion.h>
 #include <praenora/sdk/python.h>
+#include <praenora/sdk/sim_core.h>
 #include <praenora/sdk/simulation.h>
 #include <praenora/sdk/status.h>
 
@@ -290,6 +291,45 @@ struct FakeConversion {
     std::vector<praenora_sink*> sinks;
 };
 
+// A fake simulation core provider, as FakeSimulation.
+struct FakeSimCore {
+    FakeSimCore() {
+        table.header.abi_major = PRAENORA_SIM_CORE_SERVICE_MAJOR;
+        table.header.abi_minor = PRAENORA_SIM_CORE_SERVICE_MINOR;
+        table.header.struct_size = static_cast<std::uint32_t>(sizeof(praenora_sim_core_v0));
+        table.header.reserved = 0;
+        table.context = this;
+        table.describe = &describe;
+        table.simulate = &simulate;
+    }
+    FakeSimCore(const FakeSimCore&) = delete;
+    FakeSimCore& operator=(const FakeSimCore&) = delete;
+
+    static praenora_status PRAENORA_CALL describe(void* context, praenora_sink* out_json) {
+        auto* fake = static_cast<FakeSimCore*>(context);
+        ++fake->describes;
+        fake->sinks = {out_json};
+        return kStatus + 1;
+    }
+    static praenora_status PRAENORA_CALL simulate(void* context, const praenora_host_api* host,
+                                                  praenora_bytes request, praenora_bytes model,
+                                                  praenora_sink* result_json,
+                                                  praenora_sink* error_json) {
+        auto* fake = static_cast<FakeSimCore*>(context);
+        ++fake->simulates;
+        fake->host = host;
+        fake->data = {request.data, model.data};
+        fake->sinks = {result_json, error_json};
+        return kStatus + 2;
+    }
+
+    praenora_sim_core_v0 table{};
+    int describes = 0, simulates = 0;
+    const praenora_host_api* host = nullptr;
+    std::vector<const char*> data;
+    std::vector<praenora_sink*> sinks;
+};
+
 // A fake Python provider, as FakeSimulation.
 struct FakePython {
     FakePython() {
@@ -538,6 +578,71 @@ TEST(ServiceTiming, ForwardsEveryModelConversionFunction) {
     EXPECT_EQ(event_names(timing),
               (std::vector<std::string>{"praenora.model-conversion.describe",
                                         "praenora.model-conversion.convert"}));
+}
+
+TEST(ServiceTiming, SimCoreCallsAreForwardedAndTimed) {
+    // Both functions reach the provider with the arguments they were given and return its
+    // statuses; the header is the provider's; each call is charged to the instance whose call is
+    // in flight, as an event named after the function.
+    static FakeSimCore fake;
+    const auto* table = static_cast<const praenora_sim_core_v0*>(
+        timed_service_table(PRAENORA_SIM_CORE_SERVICE, 0, &fake.table));
+    ASSERT_NE(table, nullptr);
+    ASSERT_NE(table, &fake.table);
+    EXPECT_EQ(table->header.abi_major, PRAENORA_SIM_CORE_SERVICE_MAJOR);
+    EXPECT_EQ(table->header.abi_minor, PRAENORA_SIM_CORE_SERVICE_MINOR);
+    EXPECT_EQ(table->header.struct_size, sizeof(praenora_sim_core_v0));
+    EXPECT_EQ(table->header.reserved, 0u);
+    // One forwarding table per provider table.
+    EXPECT_EQ(timed_service_table(PRAENORA_SIM_CORE_SERVICE, 0, &fake.table), table);
+
+    const auto state = std::make_shared<TimingState>();
+    state->begin_call(true);
+    const praenora_host_api host{};
+    TextSink result, error;
+    const std::string request = "{\"model\":{\"kind\":\"sbml\"}}", model = "<sbml/>";
+    {
+        const CurrentCall current(*state);
+        EXPECT_EQ(table->describe(table->context, result.get()), kStatus + 1);
+        EXPECT_EQ(fake.sinks, (std::vector<praenora_sink*>{result.get()}));
+        EXPECT_EQ(table->simulate(table->context, &host, bytes(request), bytes(model),
+                                  result.get(), error.get()),
+                  kStatus + 2);
+        EXPECT_EQ(fake.host, &host);
+        EXPECT_EQ(fake.data, (std::vector<const char*>{request.data(), model.data()}));
+        EXPECT_EQ(fake.sinks, (std::vector<praenora_sink*>{result.get(), error.get()}));
+    }
+    EXPECT_EQ(fake.describes, 1);
+    EXPECT_EQ(fake.simulates, 1);
+    const CallTiming timing = state->end_call();
+    EXPECT_EQ(services_of(timing, "praenora.sim-core@0").calls, 2u);
+    EXPECT_EQ(event_names(timing), (std::vector<std::string>{"praenora.sim-core.describe",
+                                                             "praenora.sim-core.simulate"}));
+    for (const auto& event : timing.events) {
+        EXPECT_EQ(event.service, "praenora.sim-core@0");
+        EXPECT_FALSE(event.other_thread) << event.name;
+    }
+    EXPECT_EQ(timing.dropped, 0u);
+}
+
+TEST(ServiceTiming, SimCoreKeyAndLookup) {
+    using praenora::detail::is_timed_service;
+    using praenora::detail::kTimedServices;
+    using praenora::detail::timed_service_key;
+    using praenora::detail::timed_service_of;
+    using praenora::detail::TimedService;
+    EXPECT_EQ(kTimedServices, 4u);
+    EXPECT_STREQ(timed_service_key(TimedService::sim_core), "praenora.sim-core@0");
+    EXPECT_EQ(timed_service_of("praenora.sim-core", 0), TimedService::sim_core);
+    EXPECT_TRUE(is_timed_service("praenora.sim-core", 0));
+    EXPECT_FALSE(is_timed_service("praenora.sim-core", 1));
+    EXPECT_FALSE(is_timed_service("praenora.sim", 0));
+    // A provider table of another build's header is handed out as it is: untimed.
+    praenora_sim_core_v0 other{};
+    other.header.abi_major = PRAENORA_SIM_CORE_SERVICE_MAJOR;
+    other.header.abi_minor = PRAENORA_SIM_CORE_SERVICE_MINOR + 1;
+    other.header.struct_size = static_cast<std::uint32_t>(sizeof(praenora_sim_core_v0));
+    EXPECT_EQ(timed_service_table(PRAENORA_SIM_CORE_SERVICE, 0, &other), &other);
 }
 
 TEST(ServiceTiming, ForwardsEveryPythonFunction) {
@@ -1092,14 +1197,16 @@ TEST(ServiceTiming, ReportedNamesAreCappedAsLookups) {
 
 TEST(ServiceTiming, ReportedKeysWithoutAStateAreTheTimedServicesOnly) {
     // Without the instance's timing state, no cap can be shared: only the timed services' keys,
-    // at most three, come in.
-    CallTiming call = reported({"praenora.model-conversion@0", kSimulation, "test.other@1"});
+    // at most four, come in.
+    CallTiming call = reported(
+        {"praenora.model-conversion@0", "praenora.sim-core@0", kSimulation, "test.other@1"});
     std::vector<std::pair<std::string, ServiceTimings>> between = {{"praenora.python@0", huge()},
                                                                    {"test.other@1", huge()}};
     admit_reported_keys(nullptr, call, between);
     EXPECT_EQ(keys_of(call.services),
-              (std::vector<std::string>{"praenora.model-conversion@0", kSimulation}));
-    EXPECT_EQ(call.events.size(), 2u);
+              (std::vector<std::string>{"praenora.model-conversion@0", "praenora.sim-core@0",
+                                        kSimulation}));
+    EXPECT_EQ(call.events.size(), 3u);
     EXPECT_EQ(keys_of(between), (std::vector<std::string>{"praenora.python@0"}));
 }
 

@@ -42,10 +42,12 @@ Service providers are the runtime's own: separately built libraries, shipped wit
 bring heavy engines for runtime services, such as the simulation engine behind
 `praenora.simulation@0` and the conversion engine behind `praenora.model-conversion@0`
 ([Service providers](#service-providers)). The repository holds the optional providers `roadrunner`
-(`src/providers/roadrunner/`), `antimony` (`src/providers/antimony/`) and `python`
+(`src/providers/roadrunner/`), `antimony` (`src/providers/antimony/`), `python`
 (`src/providers/python/`), whose engine is the embedded interpreter of a pinned Python environment
-behind `praenora.python@0` ([Python modules](#python-modules)), and the fixture providers of the
-tests (`tests/fixtures/providers/`).
+behind `praenora.python@0` ([Python modules](#python-modules)), and `sim-core`
+(`src/providers/sim-core/`), which runs the environment's library inflect-sim-core in that
+interpreter behind `praenora.sim-core@0`. It also holds the fixture providers of the tests
+(`tests/fixtures/providers/`).
 
 ## Components
 
@@ -102,10 +104,10 @@ Outside the runtime:
 | Directory | Contents |
 |---|---|
 | `include/praenora/runtime/` | The public C++ API. |
-| `include/praenora/sdk/` | The module SDK: `abi.h`, `status.h`, `simulation.h` (the simulation service), `model_conversion.h` (the model conversion service), `python.h` (the Python service), `module.hpp`, `python_module.hpp` (the native side of Python modules), `testing.hpp`. |
+| `include/praenora/sdk/` | The module SDK: `abi.h`, `status.h`, `simulation.h` (the simulation service), `model_conversion.h` (the model conversion service), `sim_core.h` (the simulation core service), `python.h` (the Python service), `module.hpp`, `python_module.hpp` (the native side of Python modules), `testing.hpp`. |
 | `src/sdk/` | The `Praenora::ModuleSDK` target and the generated `version.h`. |
 | `python/praenora/sdk/` | The pure-Python package `praenora.sdk`: `Module`, the adapter, the Python core's hooks, the main module of child processes and the test kit. |
-| `src/providers/` | Service providers built with the runtime: `roadrunner/`, only with `PRAENORA_WITH_ROADRUNNER`; `antimony/`, only with `PRAENORA_WITH_ANTIMONY`; `python/`, only with `PRAENORA_WITH_PYTHON_ENVIRONMENT`: the Python core (`core/`), the loader and service glue that the providers that run Python link (`common/`) and the provider `python` (`provider/`); `common/`, what providers share (header-only, never installed). |
+| `src/providers/` | Service providers built with the runtime: `roadrunner/`, only with `PRAENORA_WITH_ROADRUNNER`; `antimony/`, only with `PRAENORA_WITH_ANTIMONY`; `python/`, only with `PRAENORA_WITH_PYTHON_ENVIRONMENT`: the Python core (`core/`), the loader and service glue that the providers that run Python link (`common/`) and the provider `python` (`provider/`); `sim-core/`, the provider `sim-core`, implemented in Python, also only with `PRAENORA_WITH_PYTHON_ENVIRONMENT`; `common/`, what providers share (header-only, never installed), among it the checks of a simulation core request that every provider of that service uses (`sim_core_request.hpp`). |
 | `src/module_host/` | The module host `praenora-module-host` (its `main.cpp`; POSIX only), installed in `libexec/praenora/`. |
 | `src/frontend/` | What the CLI, the Python extension and the control API's server share (header-only, internal), and `python_environment.hpp`, the variables of the Python environment that the tool and the module host set. |
 | `src/server/` | The control API's server, `praenora_server` (static, internal, linked by the tool only): addresses, tokens and scopes, the routes over a run source, the runs of both modes, the Prometheus text, the OpenAPI document, the listener and the client ([The control API](#the-control-api)). |
@@ -409,7 +411,9 @@ manifest, that brings an engine for one or more runtime services
   in between. The simulation service's table hands out sessions, plans and kernels, which the
   provider owns and the module closes ([specs/simulation-service.md](specs/simulation-service.md));
   the model conversion service's hands out nothing, and each call translates one source
-  ([specs/model-conversion-service.md](specs/model-conversion-service.md)).
+  ([specs/model-conversion-service.md](specs/model-conversion-service.md)); nor does the
+  simulation core service's, each call of which runs one simulation and its verification
+  ([specs/sim-core-service.md](specs/sim-core-service.md)).
 - **Records.** The run record names each service the run uses, with its provider's identity,
   digests and engine, so the run fingerprint changes when the engine does.
 
@@ -425,7 +429,7 @@ bundle of praenora-runtime-pyenv (CPython 3.12 and the packages its lock pins) t
 flowchart LR
     module["Python module's library<br/>(generated, no Python link)"]
     provider["provider python<br/>(no Python link)"]
-    echo["a provider implemented in Python<br/>(test-python-echo)"]
+    echo["a provider implemented in Python<br/>(sim-core, test-python-echo)"]
     loader["loader<br/>(static, no Python)"]
     core["Python core<br/>(embeds CPython)"]
     interpreter["one interpreter per process:<br/>praenora.sdk, the module's class"]
@@ -458,10 +462,14 @@ flowchart LR
   deadline takes its children with it.
 - **Providers implemented in Python** keep their service's typed table: a native provider library
   of this repository forwards each table function to a Python object of its own through shared
-  glue (`praenora_add_python_provider()`, internal). The fixture provider `test-python-echo` is the
-  only one in this version.
+  glue (`praenora_add_python_provider()`, internal). The provider `sim-core` is one: it offers
+  `praenora.sim-core@0` with the environment's library inflect-sim-core, called in the process
+  ([specs/sim-core-service.md](specs/sim-core-service.md#the-provider-sim-core),
+  [ADR-0049](adr/ADR-0049-sim-core-service.md)); the fixture provider `test-python-echo` is the
+  other.
 - **In an installation.** The environment lies unchanged in `lib/praenora/python-environment/`,
-  beside the provider `python`, the core and `praenora.sdk` in `lib/praenora/providers/python/`;
+  beside the provider `python`, the core and `praenora.sdk` in `lib/praenora/providers/python/`
+  and the provider `sim-core` with its Python sources in `lib/praenora/providers/sim-core/`;
   the core finds libpython through a run path relative to itself, so the installation can be
   moved. The `praenora` tool and the module host set the environment's path variables and
   `PYTHONHASHSEED`, each only when unset, before any thread starts; another program that embeds
@@ -546,7 +554,9 @@ the JSON encoding, when an endpoint is configured by the `OTEL_*` variables or
   ([specs/model-conversion-service.md](specs/model-conversion-service.md)) by the optional provider
   `antimony` and, in the tests, by the fixture provider `test-conversion`; the Python service
   `praenora.python@0` ([specs/python-service.md](specs/python-service.md)) by the optional
-  provider `python`. Compiling module code
+  provider `python`; and the simulation core service `praenora.sim-core@0`
+  ([specs/sim-core-service.md](specs/sim-core-service.md)) by the optional provider `sim-core`
+  and, in the tests, by the fixture provider `test-sim-core`. Compiling module code
   through libRoadRunner ([feasibility/libroadrunner.md](feasibility/libroadrunner.md)) is a design
   only.
 
@@ -586,6 +596,8 @@ the JSON encoding, when an endpoint is configured by the `OTEL_*` variables or
 - [ADR-0044](adr/ADR-0044-python-modules-and-providers-through-an-embedded-environment.md),
   [ADR-0045](adr/ADR-0045-python-environment-pinned-in-ci-and-installation.md): Python modules and
   providers, and the Python environment in CI and in the installation (Proposed).
+- [ADR-0049](adr/ADR-0049-sim-core-service.md): the simulation core service and the provider
+  `sim-core` (Proposed).
 - [specs/module-abi.md](specs/module-abi.md), [specs/protocol.md](specs/protocol.md),
   [specs/observability.md](specs/observability.md), [specs/control-api.md](specs/control-api.md),
   [specs/python-service.md](specs/python-service.md): the normative details.

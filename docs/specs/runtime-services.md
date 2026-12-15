@@ -57,11 +57,16 @@ when something needs one of their services, starts once and keeps loaded for the
     [`simulation.h`](../../include/praenora/sdk/simulation.h));
   - `praenora.model-conversion@0`, translating a model source from one format to another, such as
     Antimony to SBML ([model-conversion-service.md](model-conversion-service.md);
+    [`model_conversion.h`](../../include/praenora/sdk/model_conversion.h));
   - `praenora.python@0`, objects of the runtime's Python environment created and called with JSON
     documents, offered by the provider `python`, which a build with
     `PRAENORA_WITH_PYTHON_ENVIRONMENT` has ([python-service.md](python-service.md);
-    [`python.h`](../../include/praenora/sdk/python.h)).
-    [`model_conversion.h`](../../include/praenora/sdk/model_conversion.h)).
+    [`python.h`](../../include/praenora/sdk/python.h));
+  - `praenora.sim-core@0`, running one simulation of a model, an SBML or Antimony text or a
+    composite or curated model named by its id, on an engine of the provider, with the result and
+    its verification as one document, offered by the provider `sim-core`, which a build with
+    `PRAENORA_WITH_PYTHON_ENVIRONMENT` has ([sim-core-service.md](sim-core-service.md);
+    [`sim_core.h`](../../include/praenora/sdk/sim_core.h)).
   - [LS NOTE: If the above are examples, that's great, but the actual description of what they do and the format they're adhering to needs to be in this document.  I think.]
 
 ## Provider manifest
@@ -286,14 +291,15 @@ A module instance's `get_service` ([module-abi.md](module-abi.md#host-api)) retu
    traced as every lookup made during a call is
    ([observability.md](observability.md#message-trace)).
 
-In a run, the table of `praenora.simulation@0`, `praenora.model-conversion@0` or `praenora.python@0`
-that a step's instance in the runtime's process receives is the runtime's forwarding table of the
-provider's, which times its calls ([Timing](#timing)). So a module never sees a provider service it
-did not declare, even when the run loaded that provider for another step, and a module whose manifest has format 0.1 sees no provider service at
-all. A declared provider service comes before a built-in service of the same name and major: the
-run fingerprint records the provider's. An instance that becomes unresponsive and is abandoned, or
-whose services the runtime withdraws (an instance kept, never to be called again, while its run goes
-away), gets NULL for every service from then on, provider services included.
+In a run, the table of `praenora.simulation@0`, `praenora.model-conversion@0`, `praenora.python@0`
+or `praenora.sim-core@0` that a step's instance in the runtime's process receives is the runtime's
+forwarding table of the provider's, which times its calls ([Timing](#timing)). So a module never
+sees a provider service it did not declare, even when the run loaded that provider for another
+step, and a module whose manifest has format 0.1 sees no provider service at all. A declared
+provider service comes before a built-in service of the same name and major: the run fingerprint
+records the provider's. An instance that becomes unresponsive and is abandoned, or whose services
+the runtime withdraws (an instance kept, never to be called again, while its run goes away), gets
+NULL for every service from then on, provider services included.
 
 ## Runs and checks
 
@@ -332,23 +338,28 @@ away), gets NULL for every service from then on, provider services included.
 ## Timing
 
 A run times what each step's module uses of the public services `praenora.simulation@0`,
-`praenora.model-conversion@0` and `praenora.python@0`, for its status snapshot and its timing
-profile ([observability.md](observability.md#status-snapshot)). In the runtime's process, the host
-API's `get_service` of a step's instance hands out, for each of these services, the runtime's
-**forwarding table** of the provider's table instead of the provider's own: a table of the same
-service, major and minor, whose every function calls the provider's with the same arguments (but the
-provider's handle in place of the runtime's) and returns its result, reading the clock just before
-and just after it; a NULL handle, and a handle that cannot be made, are refused without calling the
-provider (below). Nothing in the contract of the services or of `get_service` changes:
+`praenora.model-conversion@0`, `praenora.python@0` and `praenora.sim-core@0`, for its status
+snapshot and its timing profile ([observability.md](observability.md#status-snapshot)). In the
+runtime's process, the host API's `get_service` of a step's instance hands out, for each of these
+services, the runtime's **forwarding table** of the provider's table instead of the provider's own:
+a table of the same service, major and minor, whose every function calls the provider's with the
+same arguments (but the provider's handle in place of the runtime's) and returns its result,
+reading the clock just before and just after it; a NULL handle, and a handle that cannot be made,
+are refused without calling the provider (below). Nothing in the contract of the services or of
+`get_service` changes:
 
-- **Which tables.** Only these three services, and only when the provider's table header is exactly
+- **Which tables.** Only these four services, and only when the provider's table header is exactly
   the one the runtime's headers describe (`abi_major` the service's major, `abi_minor` and
   `struct_size` those of the runtime's build, `reserved` 0). Any other table, of these services or
   of another, is handed out as it is, and the time of its calls counts as the module's own; a debug
   record (event `service.untimed`) says so once per step and service. The contract checks always
   hand out the providers' tables.
 - **Lifetimes.** One forwarding table is made per provider table and process, the first time it
-  is handed out, and lives until the process ends, as the provider's does. The handles it returns
+  is handed out, and lives until the process ends, as the provider's does. The model conversion
+  and the simulation core services hand out no handles: their forwarding tables forward `describe`
+  and `convert`, and `describe` and `simulate`, which the timing profile names
+  `praenora.model-conversion.describe`, `praenora.model-conversion.convert`,
+  `praenora.sim-core.describe` and `praenora.sim-core.simulate`. The handles the other two return
   (`praenora_simulation_session`, `praenora_simulation_plan`, `praenora_python_object`) are the
   runtime's, each holding the provider's handle, which every function passes to the provider; each
   lives as long as the provider's: until the module closes or releases it with the same table, or,
@@ -495,7 +506,9 @@ which calls `praenora_add_provider()` and adds what the provider needs to load t
 core at its start: the loader, the environment file beside the library and the engine object of the
 environment ([python-service.md](python-service.md#the-providers-that-run-python)). Such a provider
 may implement a service's typed table in Python, its table functions forwarding to a Python object
-of its own ([python-service.md](python-service.md#providers-implemented-in-python)).
+of its own ([python-service.md](python-service.md#providers-implemented-in-python)), as the provider
+`sim-core` does for `praenora.sim-core@0`
+([sim-core-service.md](sim-core-service.md#the-provider-sim-core)).
 
 ## References
 
@@ -509,6 +522,9 @@ of its own ([python-service.md](python-service.md#providers-implemented-in-pytho
 - [python-service.md](python-service.md) and
   [ADR-0044](../adr/ADR-0044-python-modules-and-providers-through-an-embedded-environment.md): the
   Python service and the provider `python`.
+- [sim-core-service.md](sim-core-service.md) and
+  [ADR-0049](../adr/ADR-0049-sim-core-service.md): the simulation core service and the provider
+  `sim-core`.
 - [module-abi.md](module-abi.md): the module ABI and its host API.
 - [manifest.md](manifest.md): module manifests, their service requirements and their discovery.
 - [reproducibility.md](reproducibility.md): the run fingerprint.

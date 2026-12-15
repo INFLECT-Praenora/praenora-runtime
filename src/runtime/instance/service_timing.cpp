@@ -2,6 +2,7 @@
 
 #include <praenora/sdk/model_conversion.h>
 #include <praenora/sdk/python.h>
+#include <praenora/sdk/sim_core.h>
 #include <praenora/sdk/simulation.h>
 #include <praenora/sdk/status.h>
 
@@ -22,7 +23,8 @@ constexpr std::size_t index_of(TimedService service) noexcept {
 }
 
 constexpr std::array<const char*, kTimedServices> kKeys = {
-    "praenora.simulation@0", "praenora.model-conversion@0", "praenora.python@0"};
+    "praenora.simulation@0", "praenora.model-conversion@0", "praenora.python@0",
+    "praenora.sim-core@0"};
 
 // Whether `key` is the key of a timed service.
 bool is_timed_key(std::string_view key) noexcept {
@@ -408,6 +410,45 @@ const void* make_conversion(const void* provider_table) {
     return &forward->table;
 }
 
+// The simulation core service: no handles.
+
+struct SimCore {
+    praenora_sim_core_v0 table{};
+    const praenora_sim_core_v0* provider = nullptr;
+};
+
+praenora_status PRAENORA_CALL sim_core_describe(void* context, praenora_sink* out_json) noexcept {
+    const praenora_sim_core_v0* provider = static_cast<SimCore*>(context)->provider;
+    Charge charge(nullptr, nullptr);
+    const praenora_status status = provider->describe(provider->context, out_json);
+    charge.done(TimedService::sim_core, "praenora.sim-core.describe");
+    return status;
+}
+
+praenora_status PRAENORA_CALL sim_core_simulate(void* context, const praenora_host_api* host,
+                                                praenora_bytes request_json,
+                                                praenora_bytes model, praenora_sink* result_json,
+                                                praenora_sink* error_json) noexcept {
+    const praenora_sim_core_v0* provider = static_cast<SimCore*>(context)->provider;
+    Charge charge(host, nullptr);
+    const praenora_status status = provider->simulate(provider->context, host, request_json,
+                                                      model, result_json, error_json);
+    charge.done(TimedService::sim_core, "praenora.sim-core.simulate");
+    return status;
+}
+
+const void* make_sim_core(const void* provider_table) {
+    const auto* provider = static_cast<const praenora_sim_core_v0*>(provider_table);
+    auto* forward = new SimCore;
+    praenora_sim_core_v0& table = forward->table;
+    table.header = provider->header;
+    table.context = forward;
+    table.describe = &sim_core_describe;
+    table.simulate = &sim_core_simulate;
+    forward->provider = provider;
+    return &forward->table;
+}
+
 // The Python service. The handles are Object objects.
 
 struct Python {
@@ -533,6 +574,11 @@ bool header_is_this_builds(const praenora_api_header& header, TimedService servi
         minor = PRAENORA_PYTHON_SERVICE_MINOR;
         size = sizeof(praenora_python_v0);
         break;
+    case TimedService::sim_core:
+        major = PRAENORA_SIM_CORE_SERVICE_MAJOR;
+        minor = PRAENORA_SIM_CORE_SERVICE_MINOR;
+        size = sizeof(praenora_sim_core_v0);
+        break;
     }
     return header.abi_major == major && header.abi_minor == minor && header.struct_size == size &&
            header.reserved == 0;
@@ -564,6 +610,9 @@ std::optional<TimedService> timed_service_of(std::string_view name, std::uint32_
     }
     if (name == PRAENORA_PYTHON_SERVICE && major == PRAENORA_PYTHON_SERVICE_MAJOR) {
         return TimedService::python;
+    }
+    if (name == PRAENORA_SIM_CORE_SERVICE && major == PRAENORA_SIM_CORE_SERVICE_MAJOR) {
+        return TimedService::sim_core;
     }
     return std::nullopt;
 }
@@ -892,6 +941,9 @@ const void* timed_service_table(std::string_view name, std::uint32_t major,
             break;
         case TimedService::python:
             table = make_python(provider_table);
+            break;
+        case TimedService::sim_core:
+            table = make_sim_core(provider_table);
             break;
         }
         try {

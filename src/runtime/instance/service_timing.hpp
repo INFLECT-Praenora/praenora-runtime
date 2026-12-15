@@ -1,9 +1,9 @@
 // Timing the calls a module makes to the public runtime services praenora.simulation@0,
-// praenora.model-conversion@0 and praenora.python@0 (docs/specs/runtime-services.md#timing): the
-// forwarding tables a module is served in place of its providers' tables, whose functions read the
-// clock before and after they call the provider's and charge the time to a module instance; and
-// each instance's TimingState, which keeps what was charged to it, for its calls
-// (CallTiming::services and CallTiming::events) and between them.
+// praenora.model-conversion@0, praenora.python@0 and praenora.sim-core@0
+// (docs/specs/runtime-services.md#timing): the forwarding tables a module is served in place of
+// its providers' tables, whose functions read the clock before and after they call the provider's
+// and charge the time to a module instance; and each instance's TimingState, which keeps what was
+// charged to it, for its calls (CallTiming::services and CallTiming::events) and between them.
 //
 // Which instance a call through a forwarding table is charged to, in this order:
 //   1. the instance whose call into the module is in flight on the calling thread: CurrentCall,
@@ -64,11 +64,11 @@ constexpr std::size_t kMaxLookupNameBytes = 256;
 constexpr std::size_t kMaxLookupKeys = 64;
 
 // The services whose provider tables are forwarded and timed.
-enum class TimedService : std::size_t { simulation, model_conversion, python };
-constexpr std::size_t kTimedServices = 3;
+enum class TimedService : std::size_t { simulation, model_conversion, python, sim_core };
+constexpr std::size_t kTimedServices = 4;
 
-// The key of `service`: "praenora.simulation@0", "praenora.model-conversion@0" or
-// "praenora.python@0".
+// The key of `service`: "praenora.simulation@0", "praenora.model-conversion@0",
+// "praenora.python@0" or "praenora.sim-core@0".
 const char* timed_service_key(TimedService service) noexcept;
 
 // The timed service that `name` at `major` is, if it is one.
@@ -204,11 +204,11 @@ void forget_timing_state(const praenora_host_api* host) noexcept;
 std::shared_ptr<TimingState> timing_state_of(const praenora_host_api* host) noexcept;
 
 // The table to serve for service `name` at `major`, which the provider's `provider_table` offers:
-// this process's forwarding table of it, for praenora.simulation@0, praenora.model-conversion@0
-// and praenora.python@0 when the table's header is exactly the one this build's header describes
-// (abi_major the service's major, abi_minor this build's minor, struct_size this build's size,
-// reserved 0); otherwise, and when it cannot be made (out of memory), `provider_table` itself, so
-// that the provider's time counts as the module's.
+// this process's forwarding table of it, for praenora.simulation@0, praenora.model-conversion@0,
+// praenora.python@0 and praenora.sim-core@0 when the table's header is exactly the one this
+// build's header describes (abi_major the service's major, abi_minor this build's minor,
+// struct_size this build's size, reserved 0); otherwise, and when it cannot be made (out of
+// memory), `provider_table` itself, so that the provider's time counts as the module's.
 const void* timed_service_table(std::string_view name, std::uint32_t major,
                                 const void* provider_table) noexcept;
 
