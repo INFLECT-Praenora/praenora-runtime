@@ -26,7 +26,9 @@
 # - The library goes to OUTPUT_DIRECTORY (default: <current binary dir>/<name>); relative paths
 #   are relative to the current binary directory. A multi-config generator gets one directory per
 #   configuration: OUTPUT_DIRECTORY may contain $<CONFIG> for that, otherwise /$<CONFIG> is
-#   appended.
+#   appended. The import library and export file that the linker writes for a module on Windows
+#   go there too, not to the project's archive directory, where two modules of one name (built
+#   into two directories) would write the same files.
 # - The manifest <name>.pmm.json is generated beside the library, in the module manifest format
 #   of the SDK (PRAENORA_MODULE_MANIFEST_FORMAT_VERSION, 0.2.0). MANIFEST_TEMPLATE is a file
 #   (relative to the current source directory) processed like configure_file(@ONLY) with the
@@ -253,6 +255,7 @@ function(praenora_add_module target)
         VISIBILITY_INLINES_HIDDEN ON
         LIBRARY_OUTPUT_DIRECTORY "${directory}"
         RUNTIME_OUTPUT_DIRECTORY "${directory}"
+        ARCHIVE_OUTPUT_DIRECTORY "${directory}"
         PRAENORA_MODULE_DIR "${directory}"
         PRAENORA_MODULE_MANIFEST "${manifest}"
         PRAENORA_MODULE_TEST_VECTORS_PATH "")

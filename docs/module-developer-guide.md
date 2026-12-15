@@ -505,7 +505,7 @@ praenora_add_module(<target>
 | `REQUIRES_SERVICES`, `OPTIONAL_SERVICES` | The runtime services the module requires, and those it can use when they are there, each as `<name>@<major>.<minor>` with the lowest minor it accepts ([Requiring services](#requiring-services)). |
 | `MANIFEST_TEMPLATE` | The manifest template, relative to the current source directory. |
 | `TEST_VECTORS` | A test vectors file, copied beside the manifest at build time. |
-| `OUTPUT_DIRECTORY` | Where the library and manifest go (default `<current binary dir>/<name>`); multi-configuration generators get a directory per configuration. |
+| `OUTPUT_DIRECTORY` | Where the library and manifest go (default `<current binary dir>/<name>`), and on Windows the import library and export file the linker writes beside them; multi-configuration generators get a directory per configuration. |
 | `INSTALL_DESTINATION` | Install the library, the manifest and the vectors together into this directory; `<libdir>/praenora/modules/<name>` inside an installation's prefix is where the runtime looks by itself. |
 | `INSTALL_COMPONENT`, `INSTALL_EXCLUDE_FROM_ALL` | Put the installed files in a component, and leave them out of a full installation. |
 | `LINK_LIBRARIES` | More libraries to link privately, such as a JSON library. |
