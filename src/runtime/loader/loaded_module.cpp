@@ -211,7 +211,9 @@ void check_identity(const ModuleManifest& manifest, const nlohmann::json& descri
     }
 }
 
-// The code of a module loaded in this process: its function table, called directly.
+// The code of a module loaded in this process: its function table, called directly. The clock is
+// read just before and just after each function, on the thread that calls it, so the call's timing
+// holds the module's own time.
 class InProcessCode final : public ModuleCode {
 public:
     explicit InProcessCode(const praenora_module_api_v0& api) noexcept : api_(api) {}
@@ -221,37 +223,52 @@ public:
 
     CodeStatus create(const std::shared_ptr<InstanceHost>& host, praenora_bytes create_json,
                       praenora_instance** out_instance, OutputSink& error) override {
-        return {api_.create(host->host_api(), create_json, out_instance, error.sink()), {}};
+        const praenora_host_api* const host_api = host->host_api();
+        return timed(
+            [&] { return api_.create(host_api, create_json, out_instance, error.sink()); });
     }
     CodeStatus initialize(praenora_instance* instance, praenora_bytes initialize_json,
                           OutputSink& error) override {
-        return {api_.initialize(instance, initialize_json, error.sink()), {}};
+        return timed([&] { return api_.initialize(instance, initialize_json, error.sink()); });
     }
     CodeStatus invoke(praenora_instance* instance, praenora_bytes invocation_json,
                       OutputSink& result, OutputSink& error) override {
-        return {api_.invoke(instance, invocation_json, result.sink(), error.sink()), {}};
+        return timed(
+            [&] { return api_.invoke(instance, invocation_json, result.sink(), error.sink()); });
     }
     CodeStatus finalize(praenora_instance* instance, OutputSink& error) override {
-        return {api_.finalize(instance, error.sink()), {}};
+        return timed([&] { return api_.finalize(instance, error.sink()); });
     }
     CodeStatus destroy(praenora_instance* instance) override {
-        api_.destroy(instance);
-        return {PRAENORA_STATUS_OK, {}};
+        return timed([&] {
+            api_.destroy(instance);
+            return PRAENORA_STATUS_OK;
+        });
     }
     CodeStatus diagnostics(praenora_instance* instance, OutputSink& out) override {
         if (api_.diagnostics == nullptr) {
-            return {PRAENORA_STATUS_UNSUPPORTED, {}};
+            return code_status(PRAENORA_STATUS_UNSUPPORTED);
         }
-        return {api_.diagnostics(instance, out.sink()), {}};
+        return timed([&] { return api_.diagnostics(instance, out.sink()); });
     }
     CodeStatus self_test(const praenora_host_api* host, OutputSink& report) override {
         if (api_.self_test == nullptr) {
-            return {PRAENORA_STATUS_UNSUPPORTED, {}};
+            return code_status(PRAENORA_STATUS_UNSUPPORTED);
         }
-        return {api_.self_test(host, report.sink()), {}};
+        return timed([&] { return api_.self_test(host, report.sink()); });
     }
 
 private:
+    // Calls `function` (one of the module's functions, with everything it needs bound), with the
+    // clock read just before and just after it.
+    template <class Function> static CodeStatus timed(Function&& function) {
+        CodeStatus status;
+        status.timing.module_start = Clock::now();
+        status.status = function();
+        status.timing.module_end = Clock::now();
+        return status;
+    }
+
     praenora_module_api_v0 api_;
 };
 

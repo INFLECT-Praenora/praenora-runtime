@@ -12,12 +12,12 @@
 # standard error, and checks nothing.
 # When the printed file has a companion <file>.stderr, it prints that file's text to standard error
 # before that line; when it has a companion <file>.fails, it then exits with an error, which CMake
-# reports on standard error after that line. In cases 1 to 13 run_twice.cmake must fail, and its
-# report is checked line by line, all but the command's arguments: each line must be shown whole,
-# with no other line between them. When no run fails, no line may follow them; otherwise CMake's
-# report of the error follows, of which only the start is checked. A report that shows the second
-# run's command, exit code and outputs shows the first run's standard output and standard error
-# before them. It shows the outputs as CMake captures them, without the carriage return of a
+# reports on standard error after that line. In cases 1 to 13 and 15 run_twice.cmake must fail, and
+# its report is checked line by line, all but the command's arguments: each line must be shown
+# whole, with no other line between them. When no run fails, no line may follow them; otherwise
+# CMake's report of the error follows, of which only the start is checked. A report that shows the
+# second run's command, exit code and outputs shows the first run's standard output and standard
+# error before them. It shows the outputs as CMake captures them, without the carriage return of a
 # carriage return and line feed and without NUL bytes.
 #
 # Cases 1 to 4, 12 and 13 make the outputs differ, and each output passes run_twice.cmake's other
@@ -52,8 +52,11 @@
 #    as in case 12.
 # 14. Both outputs are the same bytes, with a carriage return before each line feed and a NUL byte:
 #    run_twice.cmake must pass, and count every byte.
+# 15. Both outputs are the line of a simulation core print's describe without its simulation line:
+#    the first run fails.
 # Case 5 runs run_twice.cmake as praenora_conversion_print's driver
-# (TOOL=praenora_conversion_print); the others run it without TOOL, as praenora_simulation_print's
+# (TOOL=praenora_conversion_print) and case 15 as praenora_sim_core_print's
+# (TOOL=praenora_sim_core_print); the others run it without TOOL, as praenora_simulation_print's
 # driver.
 cmake_minimum_required(VERSION 3.24)
 
@@ -379,3 +382,8 @@ if(NOT exit_code STREQUAL "0" OR
     _fail("14: run_twice.cmake did not pass two runs that printed the same ${size} bytes.")
 endif()
 message(STATUS "14: run_twice.cmake passes two runs that printed the same ${size} bytes")
+
+# 15. The line of a simulation core print's describe, without its simulation line.
+set(sim_core_text "describe {\"model_kinds\":[\"sbml\"],\"service\":\"praenora.sim-core\"}\n")
+_check(15 praenora_sim_core_print "" "${sim_core_text}" "${sim_core_text}" first
+    "praenora_sim_core_print (first run): no describe and simulation result in the output")

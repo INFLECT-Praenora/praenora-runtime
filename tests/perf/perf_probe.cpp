@@ -4,7 +4,8 @@
 // fx-noop, which does nothing, and the probe prints one JSON object on standard output:
 //
 //   {"ticks":N,"steps":4,"invocations":I,"total_ns":T,"mean_invocation_overhead_ns":T/I,
-//    "mean_tick_ns":T/N,"validation":"strict"|"off","isolation":"in-process"|"process"}
+//    "mean_tick_ns":T/N,"validation":"strict"|"off","isolation":"in-process"|"process",
+//    "timings":true|false}
 //
 //   ticks         the ticks run (--ticks)
 //   steps         the workflow's steps
@@ -22,21 +23,40 @@
 //   isolation     in-process (the default): the steps run in this process; process: each step
 //                 runs in a module host of its own (WorkflowOptions::isolation), so each call is a
 //                 round trip over its channel. The run record reports it for every step.
+//   timings       true (--trace-timings): the run writes its timing profile, trace/timings.json
+//                 (docs/specs/observability.md#timing-profile), into an output directory of its
+//                 own, and the run record names it; false (the default): the run has no output
+//                 directory and writes no profile.
 // The difference between a strict and an off run is what validation costs; between an in-process
-// and a process run, what a module host costs.
+// and a process run, what a module host costs; between a run with the timing profile and one
+// without, what the profile costs within the ticks, with what its output directory brings. The
+// engine measures a tick from the start of its inputs until the steps' services between calls
+// are taken, after the outputs (engine.cpp, tick_once()); with the profile, that holds the
+// formatting of the tick's spans into the profile writer's buffer in memory (inputs, each invoke
+// with its prepare, library_wait, call, check, validation and module spans, outputs; the writer
+// hands its buffer to the operating system within a tick only past 1 MiB, which a tick of this
+// workflow, a few KiB, never reaches), the instants of each validation kept for its span, and a
+// line of the workflow's output, recorded and flushed to the output directory's
+// outputs/result.jsonl. It does not hold the tick's own span or the write of the profile's lines
+// of the tick, which the engine makes after it has measured the tick, nor the profile's start and
+// end (its metadata, the spans of the start and of the teardown, the run span and closing the
+// file), which come before the first tick and after the last.
 //
 //   praenora_perf --ticks N --validation strict|off [--isolation in-process|process]
+//                 [--trace-timings]
 //
 // Exit code 0 with the report; 1 when the run fails or does not do what it should (described on
 // standard error); 2 on wrong usage. Turning validation off is not part of the public API, so the
 // probe links the runtime's object library. It writes the configuration to a scratch directory
 // below the system temporary directory (praenora::test::ScratchDir), removed at the end; the run
-// itself writes no file (it has no output directory) and logs nothing.
+// itself logs nothing, and writes no file unless --trace-timings gives it an output directory in
+// the scratch directory (its run record, its profile and the other files of a run).
 #include "api/validation.hpp"
 #include "config/workflow_config.hpp"
 #include "core/paths.hpp"
 #include "core/seed.hpp"
 #include "engine/engine.hpp"
+#include "io/timing_writer.hpp"
 #include "observability/metrics.hpp"
 
 #include "temp_dir.hpp"
@@ -64,13 +84,14 @@ namespace {
 namespace fs = std::filesystem;
 namespace detail = praenora::detail;
 
-constexpr std::string_view kUsage =
-    "usage: praenora_perf --ticks N --validation strict|off [--isolation in-process|process]\n";
+constexpr std::string_view kUsage = "usage: praenora_perf --ticks N --validation strict|off "
+                                    "[--isolation in-process|process] [--trace-timings]\n";
 
 struct Options {
     std::uint64_t ticks = 0;
     std::string validation; // strict or off
     praenora::IsolationMode isolation = praenora::IsolationMode::in_process;
+    bool timings = false; // --trace-timings: write the timing profile
 };
 
 // The options in argv; nullopt, after saying why on standard error, when they are wrong.
@@ -79,6 +100,10 @@ std::optional<Options> parse_options(int argc, char** argv) {
     bool have_ticks = false;
     for (int i = 1; i < argc; ++i) {
         const std::string_view name = argv[i];
+        if (name == "--trace-timings") {
+            options.timings = true;
+            continue;
+        }
         if ((name != "--ticks" && name != "--validation" && name != "--isolation") ||
             i + 1 == argc) {
             std::cerr << "praenora_perf: unexpected argument '" << name << "'\n" << kUsage;
@@ -148,6 +173,10 @@ int run(const Options& options) {
     praenora::WorkflowOptions workflow_options;
     workflow_options.ticks = options.ticks;
     workflow_options.isolation = options.isolation;
+    if (options.timings) {
+        workflow_options.output_dir = detail::path_to_utf8(directory.path() / "out");
+        workflow_options.trace_timings = true;
+    }
     praenora::ValidationReport report;
     std::optional<detail::ValidatedWorkflow> workflow =
         detail::validate_workflow(config, context, workflow_options, report);
@@ -170,8 +199,9 @@ int run(const Options& options) {
         total_ns += metrics.snapshot().last_tick_duration_ns;
     }
 
-    // The run did what it should: it completed, every step ran once per tick and succeeded, and
-    // its record reports the validation used.
+    // The run did what it should: it completed, every step ran once per tick and succeeded, its
+    // record reports the validation and the isolation used, and it names the timing profile
+    // exactly when one was asked for.
     if (engine.state() != praenora::WorkflowState::completed) {
         std::cerr << "praenora_perf: the run ended " << praenora::to_string(engine.state())
                   << ", not completed\n";
@@ -204,6 +234,17 @@ int run(const Options& options) {
             return 1;
         }
     }
+    const auto& timings = execution.at("timings");
+    const fs::path profile = directory.path() / "out" / "trace" / "timings.json";
+    const bool profiled = timings.is_object() && timings.at("file") == detail::kTimingFile &&
+                          timings.at("events").get<std::uint64_t>() > 0 &&
+                          fs::is_regular_file(profile);
+    if (options.timings ? !profiled : !timings.is_null()) {
+        std::cerr << "praenora_perf: the run record names the timing profile " << timings.dump()
+                  << (options.timings ? ", not a profile written" : ", though none was asked for")
+                  << '\n';
+        return 1;
+    }
 
     nlohmann::ordered_json result;
     result["ticks"] = options.ticks;
@@ -215,6 +256,7 @@ int run(const Options& options) {
     result["mean_tick_ns"] = static_cast<double>(total_ns) / static_cast<double>(options.ticks);
     result["validation"] = options.validation;
     result["isolation"] = isolation_name;
+    result["timings"] = options.timings;
     std::cout << result.dump() << '\n';
     return 0;
 }

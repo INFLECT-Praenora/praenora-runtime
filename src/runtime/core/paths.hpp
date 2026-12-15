@@ -4,6 +4,7 @@
 #define PRAENORA_RUNTIME_CORE_PATHS_HPP
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,6 +20,12 @@ std::filesystem::path resolve_against(const std::filesystem::path& base_dir, std
 // Splits a search-path list such as PRAENORA_MODULE_PATH: ';'-separated on Windows,
 // ':'-separated elsewhere. Empty entries are dropped.
 std::vector<std::string> split_path_list(std::string_view list);
+
+// Why `file` is not a file that can be looked for, as the rest of a sentence about it: "does not
+// exist", "is not a file" (a directory, for example) or "cannot be read: <reason>" when not even
+// its status can be read (a directory on its path that the process may not search, for example).
+// nullopt for a regular file, which may still refuse to be opened.
+std::optional<std::string> why_not_a_file(const std::filesystem::path& file);
 
 // The file's bytes, unchanged. Throws praenora::Error(IO_ERROR) if it cannot be read.
 std::string read_file_bytes(const std::filesystem::path& file);

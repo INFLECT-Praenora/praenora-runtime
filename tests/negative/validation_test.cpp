@@ -612,3 +612,436 @@ TEST(Validation, ConfiguredSearchPathProblemsAreWarnedOnce) {
         EXPECT_EQ(mentions, 1) << name << "\n" << result.report.to_text();
     }
 }
+
+TEST(Validation, RowsBeforeTheRunStartAreAWarningAndTheWorkflowStillValidates) {
+    ScratchDir dir;
+    const fs::path data = dir.path() / "data" / "obs.csv";
+    // Lines 2 and 3 are before the default start of 0, line 4 is at it.
+    write_text_file(data, "series_id,variable_id,time,value\n"
+                          "S1,x,-3.0,1\n"
+                          "S1,x,-0.5,2\n"
+                          "S1,x,0.0,3\n"
+                          "S1,x,1.5,4\n");
+    const auto result = validate_text(
+        dir.path(), config("inputs:\n"
+                           "  source: { source: observation-csv, path: data/obs.csv }\n"
+                           "steps:\n"
+                           "  a: { module: { name: fx-echo, version: \"0.1.0\" } }\n"));
+    ASSERT_TRUE(result.workflow.has_value()) << result.report.to_text();
+    EXPECT_TRUE(result.errors().empty());
+    std::vector<Diagnostic> warnings;
+    for (const Diagnostic& diagnostic : result.report.diagnostics) {
+        if (diagnostic.severity == Severity::warning) {
+            warnings.push_back(diagnostic);
+        }
+    }
+    ASSERT_EQ(warnings.size(), 1u) << result.report.to_text();
+    EXPECT_EQ(warnings[0].code, ErrorCode::TARGET_DATA_INVALID);
+    EXPECT_EQ(warnings[0].location.file, path_to_utf8(data));
+    EXPECT_EQ(warnings[0].location.line, 2);
+    EXPECT_TRUE(contains(warnings[0].message, "input 'source'")) << warnings[0].message;
+    EXPECT_TRUE(contains(warnings[0].message, "2 of 4 rows")) << warnings[0].message;
+    // The counts go to the run record's execution.inputs, and are not in the hashed section.
+    EXPECT_EQ(result.workflow->input_counts,
+              json::parse(R"({"source":{"rows_total":4,"rows_before_start":2}})"));
+    EXPECT_FALSE(result.workflow->reproducibility.at("inputs").at("source").contains("rows_total"));
+    EXPECT_FALSE(
+        result.workflow->reproducibility.at("inputs").at("source").contains("rows_before_start"));
+}
+
+TEST(Validation, ARunStartAtTheFirstRowLeavesNoWarning) {
+    ScratchDir dir;
+    write_text_file(dir.path() / "data" / "obs.csv", "series_id,variable_id,time,value\n"
+                                                     "S1,x,-3.0,1\n"
+                                                     "S1,x,2.0,2\n");
+    const auto result = validate_text(
+        dir.path(), config("run: { time: { unit: d, start: -3.0, period: 1.0 } }\n"
+                           "inputs:\n"
+                           "  source: { source: observation-csv, path: data/obs.csv }\n"
+                           "steps:\n"
+                           "  a: { module: { name: fx-echo, version: \"0.1.0\" } }\n"));
+    ASSERT_TRUE(result.workflow.has_value()) << result.report.to_text();
+    EXPECT_TRUE(result.report.diagnostics.empty()) << result.report.to_text();
+    EXPECT_EQ(result.workflow->input_counts,
+              json::parse(R"({"source":{"rows_total":2,"rows_before_start":0}})"));
+}
+
+TEST(Validation, AJsonDocumentInputHasNoCounts) {
+    ScratchDir dir;
+    write_text_file(dir.path() / "source.json", "{}");
+    const auto result = validate_text(
+        dir.path(), config(std::string(kSourceInput) +
+                           "steps:\n"
+                           "  a: { module: { name: fx-echo, version: \"0.1.0\" } }\n"));
+    ASSERT_TRUE(result.workflow.has_value()) << result.report.to_text();
+    EXPECT_EQ(result.workflow->input_counts, json::object());
+}
+
+TEST(Validation, AWarningOfASourceDoesNotHideAnErrorElsewhere) {
+    // The file's early row is a warning; the unknown module is the error, and both are reported.
+    ScratchDir dir;
+    write_text_file(dir.path() / "data" / "obs.csv", "series_id,variable_id,time,value\n"
+                                                     "S1,x,-1.0,1\n");
+    const auto result = validate_text(
+        dir.path(), config("inputs:\n"
+                           "  source: { source: observation-csv, path: data/obs.csv }\n"
+                           "steps:\n"
+                           "  a: { module: { name: no-such-module, version: \"0.1.0\" } }\n"));
+    EXPECT_FALSE(result.workflow.has_value());
+    EXPECT_FALSE(result.errors().empty());
+    int warnings = 0;
+    for (const Diagnostic& diagnostic : result.report.diagnostics) {
+        warnings += diagnostic.severity == Severity::warning &&
+                            diagnostic.code == ErrorCode::TARGET_DATA_INVALID
+                        ? 1
+                        : 0;
+    }
+    EXPECT_EQ(warnings, 1) << result.report.to_text();
+}
+
+TEST(Validation, EveryReplayInputHasItsOwnWarningAndCounts) {
+    // Two observation-csv inputs: only "left" has early rows. Each input has its own key in the
+    // counts, and the warning names the input that it concerns.
+    ScratchDir dir;
+    write_text_file(dir.path() / "left.csv", "series_id,variable_id,time,value\n"
+                                             "S1,x,-1.0,1\n"
+                                             "S1,x,2.0,2\n"
+                                             "S1,x,-4.0,3\n");
+    write_text_file(dir.path() / "right.csv", "series_id,variable_id,time,value\n"
+                                              "S1,y,0.5,1\n"
+                                              "S1,y,1.5,2\n");
+    const auto result =
+        validate_text(dir.path(), config("inputs:\n"
+                                         "  left: { source: observation-csv, path: left.csv }\n"
+                                         "  right: { source: observation-csv, path: right.csv }\n"
+                                         "steps:\n"
+                                         "  a: { module: { name: fx-echo, version: \"0.1.0\" } }\n"
+                                         "  b: { module: { name: fx-echo, version: \"0.1.0\" } }\n",
+                                         "test.two-sources"));
+    ASSERT_TRUE(result.workflow.has_value()) << result.report.to_text();
+    std::vector<Diagnostic> warnings;
+    for (const Diagnostic& diagnostic : result.report.diagnostics) {
+        if (diagnostic.severity == Severity::warning) {
+            warnings.push_back(diagnostic);
+        }
+    }
+    ASSERT_EQ(warnings.size(), 1u) << result.report.to_text();
+    EXPECT_TRUE(contains(warnings[0].message, "input 'left'")) << warnings[0].message;
+    EXPECT_TRUE(contains(warnings[0].message, "2 of 3 rows")) << warnings[0].message;
+    EXPECT_EQ(warnings[0].location.file, path_to_utf8(dir.path() / "left.csv"));
+    EXPECT_EQ(warnings[0].location.line, 2);
+    EXPECT_EQ(result.workflow->input_counts,
+              json::parse(R"({"left":{"rows_total":3,"rows_before_start":2},
+                              "right":{"rows_total":2,"rows_before_start":0}})"));
+}
+
+TEST(Validation, AWarningPerInputWhenBothHaveEarlyRows) {
+    ScratchDir dir;
+    write_text_file(dir.path() / "left.csv", "series_id,variable_id,time,value\n"
+                                             "S1,x,-1.0,1\n");
+    write_text_file(dir.path() / "right.csv", "series_id,variable_id,time,value\n"
+                                              "S1,y,-2.0,1\n"
+                                              "S1,y,-3.0,2\n");
+    const auto result =
+        validate_text(dir.path(), config("inputs:\n"
+                                         "  left: { source: observation-csv, path: left.csv }\n"
+                                         "  right: { source: observation-csv, path: right.csv }\n"
+                                         "steps:\n"
+                                         "  a: { module: { name: fx-echo, version: \"0.1.0\" } }\n"
+                                         "  b: { module: { name: fx-echo, version: \"0.1.0\" } }\n",
+                                         "test.two-sources"));
+    ASSERT_TRUE(result.workflow.has_value()) << result.report.to_text();
+    int left = 0;
+    int right = 0;
+    for (const Diagnostic& diagnostic : result.report.diagnostics) {
+        left += contains(diagnostic.message, "input 'left'") ? 1 : 0;
+        right += contains(diagnostic.message, "input 'right'") ? 1 : 0;
+    }
+    EXPECT_EQ(left, 1);
+    EXPECT_EQ(right, 1);
+}
+
+TEST(Validation, AllRowsBeforeTheStartGiveOneWarningAndCountsOfTwoOfTwo) {
+    ScratchDir dir;
+    write_text_file(dir.path() / "data" / "obs.csv", "series_id,variable_id,time,value\n"
+                                                     "S1,x,-3.0,1\n"
+                                                     "S1,x,-0.5,2\n");
+    const auto result = validate_text(
+        dir.path(), config("inputs:\n"
+                           "  source: { source: observation-csv, path: data/obs.csv }\n"
+                           "steps:\n"
+                           "  a: { module: { name: fx-echo, version: \"0.1.0\" } }\n"));
+    ASSERT_TRUE(result.workflow.has_value()) << result.report.to_text();
+    ASSERT_EQ(result.report.diagnostics.size(), 1u) << result.report.to_text();
+    EXPECT_EQ(result.report.diagnostics[0].severity, Severity::warning);
+    EXPECT_TRUE(contains(result.report.diagnostics[0].message, "2 of 2 rows"))
+        << result.report.diagnostics[0].message;
+    EXPECT_EQ(result.workflow->input_counts,
+              json::parse(R"({"source":{"rows_total":2,"rows_before_start":2}})"));
+}
+
+// ---- the target descriptor ----
+
+namespace {
+
+// A target descriptor for data/obs.csv, written to data/target.json: variables x (response),
+// age (covariate); time unit d.
+json descriptor_document() {
+    return json::parse(R"({
+      "schema_version": "0.0.0", "id": "d1", "name": "Test",
+      "data": {"id": "obs", "href": "obs.csv"},
+      "columns": {"series_id": "series_id", "variable_id": "variable_id", "time": "time",
+                  "value": "value"},
+      "time_unit": "d",
+      "variables": [
+        {"id": "x", "name": "X", "unit": "mmol", "value_type": "scalar"},
+        {"id": "age", "name": "Age", "unit": "y", "value_type": "scalar", "role": "covariate"}]
+    })");
+}
+
+// A configuration of test.single whose input "source" is described by data/target.json; the
+// descriptor is on line 8.
+std::string descriptor_config(const std::string& extra_input = "") {
+    return config("run: { ticks: 1, time: { unit: d } }\n"
+                  "inputs:\n"
+                  "  source:\n"
+                  "    source: observation-csv\n"
+                  "    descriptor: data/target.json\n" +
+                  extra_input +
+                  "steps:\n"
+                  "  a: { module: { name: fx-echo, version: \"0.1.0\" } }\n");
+}
+
+void write_descriptor_data(const fs::path& dir, const json& descriptor,
+                           const std::string& csv = "series_id,variable_id,time,value\n"
+                                                    "S1,x,0.5,1\n"
+                                                    "S1,age,0.5,60\n"
+                                                    "S1,x,1.5,2\n") {
+    write_text_file(dir / "data" / "target.json", descriptor.dump(2));
+    write_text_file(dir / "data" / "obs.csv", csv);
+}
+
+} // namespace
+
+TEST(Validation, ADescriptorNamesTheCsvAndItsRolesDecideWhatIsDelivered) {
+    ScratchDir dir;
+    write_descriptor_data(dir.path(), descriptor_document());
+    const auto result = validate_text(dir.path(), descriptor_config());
+    ASSERT_TRUE(result.workflow.has_value()) << result.report.to_text();
+    EXPECT_TRUE(result.errors().empty());
+    // The CSV that the descriptor named is the input's data file from here on.
+    EXPECT_EQ(result.workflow->config.inputs.at("source").path, dir.path() / "data" / "obs.csv");
+    // One warning: the covariate row is not delivered.
+    ASSERT_EQ(result.report.diagnostics.size(), 1u) << result.report.to_text();
+    const Diagnostic& warning = result.report.diagnostics[0];
+    EXPECT_EQ(warning.severity, Severity::warning);
+    EXPECT_EQ(warning.code, ErrorCode::TARGET_DATA_INVALID);
+    EXPECT_EQ(warning.location.file, path_to_utf8(dir.path() / "data" / "obs.csv"));
+    EXPECT_EQ(warning.location.line, 3);
+    EXPECT_TRUE(contains(warning.message, "input 'source': 1 of 3 rows belong to variables whose "
+                                          "role is not response"))
+        << warning.message;
+    // The counts and the descriptor's id are in execution.inputs, outside the hashed section.
+    EXPECT_EQ(result.workflow->input_counts,
+              json::parse(R"({"source":{"rows_total":3,"rows_before_start":0,
+                              "rows_not_delivered_by_role":1,"descriptor_id":"d1"}})"));
+    const json& entry = result.workflow->reproducibility.at("inputs").at("source");
+    EXPECT_EQ(entry.at("source"), "observation-csv");
+    EXPECT_EQ(entry.at("digest"),
+              praenora::detail::sha256_hex(
+                  "series_id,variable_id,time,value\nS1,x,0.5,1\nS1,age,0.5,60\nS1,x,1.5,2\n"));
+    EXPECT_EQ(entry.at("descriptor").at("schema_version"), "0.0.0");
+    EXPECT_EQ(entry.at("descriptor").at("digest").get<std::string>().size(), 64u);
+    EXPECT_FALSE(entry.contains("columns"));
+    EXPECT_EQ(entry.dump().find("target.json"), std::string::npos);
+}
+
+TEST(Validation, AMissingDescriptorFileIsTargetDataUnavailableAtTheConfigurationsKey) {
+    ScratchDir dir;
+    write_text_file(dir.path() / "data" / "obs.csv", "series_id,variable_id,time,value\n");
+    const auto result = validate_text(dir.path(), descriptor_config());
+    EXPECT_FALSE(result.workflow.has_value());
+    ASSERT_EQ(result.errors().size(), 1u) << result.report.to_text();
+    const Diagnostic error = result.errors()[0]; // a copy: errors() is a temporary
+    EXPECT_EQ(error.code, ErrorCode::TARGET_DATA_UNAVAILABLE) << result.report.to_text();
+    EXPECT_EQ(error.location.pointer, "/inputs/source/descriptor");
+    EXPECT_EQ(error.location.line, 8);
+    EXPECT_TRUE(contains(error.message, "the target descriptor")) << error.message;
+}
+
+TEST(Validation, ADescriptorWhoseCsvIsMissingIsTargetDataUnavailable) {
+    ScratchDir dir;
+    write_text_file(dir.path() / "data" / "target.json", descriptor_document().dump());
+    const auto result = validate_text(dir.path(), descriptor_config());
+    EXPECT_FALSE(result.workflow.has_value());
+    ASSERT_EQ(result.errors().size(), 1u) << result.report.to_text();
+    // Located where the file is named: at data.href of the descriptor (line 1: the descriptor is
+    // written on one line).
+    const Diagnostic error = result.errors()[0]; // a copy: errors() is a temporary
+    EXPECT_EQ(error.code, ErrorCode::TARGET_DATA_UNAVAILABLE);
+    EXPECT_EQ(error.location.file, path_to_utf8(dir.path() / "data" / "target.json"));
+    EXPECT_EQ(error.location.pointer, "/data/href");
+    EXPECT_EQ(error.location.line, 1);
+    EXPECT_GT(error.location.column, 1);
+    EXPECT_EQ(error.message, "input 'source': the target descriptor '" +
+                                 path_to_utf8(dir.path() / "data" / "target.json") +
+                                 "': data.href 'obs.csv' names the data file '" +
+                                 path_to_utf8(dir.path() / "data" / "obs.csv") +
+                                 "', which does not exist");
+}
+
+TEST(Validation, ADescriptorWhoseHrefNamesADirectoryIsTargetDataUnavailable) {
+    ScratchDir dir;
+    json descriptor = descriptor_document();
+    descriptor["data"]["href"] = "sub";
+    write_text_file(dir.path() / "data" / "target.json", descriptor.dump(2));
+    fs::create_directories(dir.path() / "data" / "sub");
+    const auto result = validate_text(dir.path(), descriptor_config());
+    EXPECT_FALSE(result.workflow.has_value());
+    ASSERT_EQ(result.errors().size(), 1u) << result.report.to_text();
+    const Diagnostic error = result.errors()[0];
+    EXPECT_EQ(error.code, ErrorCode::TARGET_DATA_UNAVAILABLE);
+    EXPECT_EQ(error.location.file, path_to_utf8(dir.path() / "data" / "target.json"));
+    EXPECT_EQ(error.location.pointer, "/data/href");
+    EXPECT_GT(error.location.line, 1);
+    EXPECT_TRUE(contains(error.message, "data.href 'sub' names the data file '")) << error.message;
+    EXPECT_TRUE(contains(error.message, "', which is not a file")) << error.message;
+}
+
+// With a path beside the descriptor, the configuration names the file: a missing one is reported
+// at the configuration's path, as for an input without a descriptor.
+TEST(Validation, AMissingCsvThatTheConfigurationNamesBesideADescriptorIsLocatedAtThePath) {
+    ScratchDir dir;
+    write_text_file(dir.path() / "data" / "target.json", descriptor_document().dump(2));
+    const auto result = validate_text(dir.path(), descriptor_config("    path: data/obs.csv\n"));
+    EXPECT_FALSE(result.workflow.has_value());
+    ASSERT_EQ(result.errors().size(), 1u) << result.report.to_text();
+    const Diagnostic error = result.errors()[0];
+    EXPECT_EQ(error.code, ErrorCode::TARGET_DATA_UNAVAILABLE);
+    EXPECT_EQ(error.location.pointer, "/inputs/source/path");
+    EXPECT_EQ(error.location.line, 9);
+    EXPECT_TRUE(contains(error.message, "' does not exist")) << error.message;
+}
+
+TEST(Validation, ADescriptorThatBreaksItsSchemaIsLocatedInTheDescriptor) {
+    ScratchDir dir;
+    json descriptor = descriptor_document();
+    descriptor["variables"][0]["role"] = "outcome";
+    write_descriptor_data(dir.path(), descriptor);
+    const auto result = validate_text(dir.path(), descriptor_config());
+    EXPECT_FALSE(result.workflow.has_value());
+    ASSERT_EQ(result.errors().size(), 1u) << result.report.to_text();
+    const Diagnostic error = result.errors()[0]; // a copy: errors() is a temporary
+    EXPECT_EQ(error.code, ErrorCode::SCHEMA_VIOLATION);
+    EXPECT_EQ(error.location.file, path_to_utf8(dir.path() / "data" / "target.json"));
+    EXPECT_EQ(error.location.pointer, "/variables/0/role");
+    EXPECT_GT(error.location.line, 0);
+    EXPECT_TRUE(contains(error.message, "input 'source'")) << error.message;
+}
+
+// JSON with an error is a parse error located in the descriptor; text that is not JSON at all is
+// another format, which is unsupported.
+TEST(Validation, ADescriptorWithAJsonErrorIsAParseErrorAndOneThatIsNotJsonIsUnsupported) {
+    ScratchDir dir;
+    write_descriptor_data(dir.path(), descriptor_document());
+    std::string text = descriptor_document().dump(2);
+    text.insert(text.rfind('}'), ",");
+    write_text_file(dir.path() / "data" / "target.json", text);
+    const auto broken = validate_text(dir.path(), descriptor_config());
+    EXPECT_FALSE(broken.workflow.has_value());
+    ASSERT_EQ(broken.errors().size(), 1u) << broken.report.to_text();
+    const Diagnostic parse = broken.errors()[0]; // a copy: errors() is a temporary
+    EXPECT_EQ(parse.code, ErrorCode::PARSE_ERROR) << parse.message;
+    EXPECT_EQ(parse.location.file, path_to_utf8(dir.path() / "data" / "target.json"));
+    EXPECT_GT(parse.location.line, 1);
+    EXPECT_TRUE(contains(parse.message, "input 'source'")) << parse.message;
+    EXPECT_TRUE(contains(parse.message, "invalid JSON")) << parse.message;
+
+    write_text_file(dir.path() / "data" / "target.json", "schema_version: \"0.0.0\"\nid: d1\n");
+    const auto yaml = validate_text(dir.path(), descriptor_config());
+    EXPECT_FALSE(yaml.workflow.has_value());
+    ASSERT_EQ(yaml.errors().size(), 1u) << yaml.report.to_text();
+    const Diagnostic unsupported = yaml.errors()[0];
+    EXPECT_EQ(unsupported.code, ErrorCode::UNSUPPORTED) << unsupported.message;
+    EXPECT_EQ(unsupported.location.file, path_to_utf8(dir.path() / "data" / "target.json"));
+    EXPECT_TRUE(contains(unsupported.message, "must be JSON")) << unsupported.message;
+}
+
+TEST(Validation, ARemoteHrefNeedsThePathOfTheConfiguration) {
+    ScratchDir dir;
+    json descriptor = descriptor_document();
+    descriptor["data"]["href"] = "https://example.org/obs.csv";
+    write_descriptor_data(dir.path(), descriptor);
+    const auto refused = validate_text(dir.path(), descriptor_config());
+    EXPECT_FALSE(refused.workflow.has_value());
+    ASSERT_EQ(refused.errors().size(), 1u) << refused.report.to_text();
+    EXPECT_EQ(refused.errors()[0].code, ErrorCode::INPUT_BINDING_INVALID);
+    EXPECT_TRUE(contains(refused.errors()[0].message, "remote and cannot be read"))
+        << refused.errors()[0].message;
+    // With the path, the file is read.
+    const auto accepted = validate_text(dir.path(), descriptor_config("    path: data/obs.csv\n"));
+    ASSERT_TRUE(accepted.workflow.has_value()) << accepted.report.to_text();
+}
+
+TEST(Validation, ThePathAndTheHrefMustNameOneFile) {
+    ScratchDir dir;
+    write_descriptor_data(dir.path(), descriptor_document());
+    write_text_file(dir.path() / "data" / "other.csv", "series_id,variable_id,time,value\n");
+    const auto result = validate_text(dir.path(), descriptor_config("    path: data/other.csv\n"));
+    EXPECT_FALSE(result.workflow.has_value());
+    ASSERT_EQ(result.errors().size(), 1u) << result.report.to_text();
+    EXPECT_EQ(result.errors()[0].code, ErrorCode::INPUT_BINDING_INVALID);
+    EXPECT_TRUE(contains(result.errors()[0].message, "name one file"))
+        << result.errors()[0].message;
+}
+
+TEST(Validation, ColumnsBesideADescriptorAreRefusedByTheConfiguration) {
+    ScratchDir dir;
+    write_descriptor_data(dir.path(), descriptor_document());
+    const auto result =
+        validate_text(dir.path(), descriptor_config("    columns: { value: val }\n"));
+    EXPECT_FALSE(result.workflow.has_value());
+    ASSERT_EQ(result.errors().size(), 1u) << result.report.to_text();
+    EXPECT_EQ(result.errors()[0].code, ErrorCode::CONFIG_INVALID);
+    EXPECT_EQ(result.errors()[0].location.pointer, "/inputs/source/columns");
+}
+
+TEST(Validation, TheDescriptorsTimeUnitMustBeTheRunsUnit) {
+    ScratchDir dir;
+    json descriptor = descriptor_document();
+    descriptor["time_unit"] = "h";
+    write_descriptor_data(dir.path(), descriptor);
+    const auto result = validate_text(dir.path(), descriptor_config());
+    EXPECT_FALSE(result.workflow.has_value());
+    ASSERT_EQ(result.errors().size(), 1u) << result.report.to_text();
+    EXPECT_EQ(result.errors()[0].code, ErrorCode::INPUT_BINDING_INVALID);
+    EXPECT_EQ(result.errors()[0].location.pointer, "/time_unit");
+}
+
+TEST(Validation, ARowOfAnUnknownVariableIsTargetDataInvalidAtItsLine) {
+    ScratchDir dir;
+    write_descriptor_data(dir.path(), descriptor_document(),
+                          "series_id,variable_id,time,value\nS1,x,0.5,1\nS1,nope,0.5,2\n");
+    const auto result = validate_text(dir.path(), descriptor_config());
+    EXPECT_FALSE(result.workflow.has_value());
+    ASSERT_EQ(result.errors().size(), 1u) << result.report.to_text();
+    EXPECT_EQ(result.errors()[0].code, ErrorCode::TARGET_DATA_INVALID);
+    EXPECT_EQ(result.errors()[0].location.line, 3);
+    EXPECT_EQ(result.errors()[0].location.file, path_to_utf8(dir.path() / "data" / "obs.csv"));
+}
+
+TEST(Validation, ADescriptorWithBoundsAndNoTimeUnitGivesThreeWarningsAndStillValidates) {
+    ScratchDir dir;
+    json descriptor = descriptor_document();
+    descriptor.erase("time_unit");
+    descriptor["variables"][0]["upper_bound"] = 1;
+    write_descriptor_data(dir.path(), descriptor);
+    const auto result = validate_text(dir.path(), descriptor_config());
+    ASSERT_TRUE(result.workflow.has_value()) << result.report.to_text();
+    for (const Diagnostic& d : result.report.diagnostics) {
+        EXPECT_EQ(d.severity, Severity::warning) << d.message;
+        EXPECT_EQ(d.code, ErrorCode::TARGET_DATA_INVALID);
+    }
+    // No time unit, a value above its bound, and a row that is not delivered by role.
+    EXPECT_EQ(result.report.diagnostics.size(), 3u) << result.report.to_text();
+}

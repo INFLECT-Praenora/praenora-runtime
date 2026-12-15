@@ -6,6 +6,21 @@ namespace praenora::detail {
 
 InputSource::~InputSource() = default;
 
+const std::vector<Diagnostic>& InputSource::notes() const {
+    static const std::vector<Diagnostic> none;
+    return none;
+}
+
+const std::optional<SourceCounts>& InputSource::counts() const {
+    static const std::optional<SourceCounts> none;
+    return none;
+}
+
+const std::optional<SourceDescriptor>& InputSource::descriptor() const {
+    static const std::optional<SourceDescriptor> none;
+    return none;
+}
+
 std::unique_ptr<InputSource> make_input_source(const InputBinding& binding,
                                                const MessageTypeDef& port_type,
                                                const TimeBase& time) {

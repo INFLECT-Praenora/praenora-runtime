@@ -1,8 +1,12 @@
 // The antimony provider's rules that read a source's text alone, before the call waits for the
 // provider's lock (docs/specs/model-conversion-service.md, the antimony provider's section). Pure
 // C++17: no engine, no third-party type; the unit tests compile source_checks.cpp in every build.
+// The check of imports is in src/providers/common, which the request checks of praenora.sim-core@0
+// share.
 #ifndef PRAENORA_PROVIDERS_ANTIMONY_SOURCE_CHECKS_HPP
 #define PRAENORA_PROVIDERS_ANTIMONY_SOURCE_CHECKS_HPP
+
+#include "antimony_import_check.hpp"
 
 #include <cstddef>
 #include <string>
@@ -19,7 +23,9 @@ namespace praenora::antimony_provider {
 //   followed by a character other than a letter, a digit and '_' (or the end);
 // - "unterminated": a block comment, a string or a triple-backtick block that the source does not
 //   close (a string is closed only on its own line).
-std::string antimony_import_rule(std::string_view source);
+// It is shared with the request checks of praenora.sim-core@0
+// (src/providers/common/antimony_import_check.hpp).
+using praenora::providers::antimony_import_rule;
 
 // The rules of format "antimony", in order: "xml" for a source that is an XML document (its first
 // character other than white space, after an optional UTF-8 byte order mark, is '<'), which

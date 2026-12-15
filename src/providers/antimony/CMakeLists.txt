@@ -43,11 +43,13 @@ praenora_add_provider(praenora_provider_antimony
         sbml_checks.cpp
         source_checks.hpp
         source_checks.cpp
+        ../common/antimony_import_check.hpp
         ../common/cancellable_lock.hpp
     OUTPUT_DIRECTORY "${_praenora_ant_dir}"
     LINK_LIBRARIES praenora_antimony_engine nlohmann_json::nlohmann_json
     ${_praenora_ant_install})
-# The lock, shared with the fixture provider test-conversion (src/providers/common).
+# The lock, shared with the fixture provider test-conversion, and the check of imports, shared with
+# the request checks of praenora.sim-core@0 (src/providers/common).
 target_include_directories(praenora_provider_antimony PRIVATE
     "${PROJECT_SOURCE_DIR}/src/providers/common")
 # On Windows, libAntimony's header (libutil.h) declares its functions __declspec(dllimport) unless

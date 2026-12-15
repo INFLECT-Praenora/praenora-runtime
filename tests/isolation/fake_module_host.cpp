@@ -21,7 +21,19 @@
 // "deaf-store-after-load", which first asks the store for "deaf" as "store-deaf" does, and
 // "deaf-at-invoke", which first answers a create (an instance made) and an initialize as a module
 // host whose module succeeds would, without calling the module, and stops reading once it has
-// answered the initialize, before the first invoke. It ends when the runtime closes the channel.
+// answered the initialize, before the first invoke. The modes "timing-<variant>" answer the load as
+// a module host does too, and then answer every call as one whose module succeeds would, without
+// calling the module, but for its timing report, which they send as <variant> says: "missing"
+// sends none; "reversed" one whose module span ends before it starts; "not-json" one that is not
+// JSON; "twice" two good ones; "late" a good one after the result; "long" one whose module span
+// lasts an hour; "stray" a good one for no call (the call's id plus 1000) and none for the call;
+// "events" one with 4097 events, one more than a call keeps; "good" one good report; and "keys" a
+// good one whose every amount is the largest a report may hold (counts 2^53 - 1, nanoseconds
+// 2^63 - 1), with praenora.simulation@0 and praenora.python@0 in its
+// services and between calls, and 30 fresh keys looked up in the call (each with its event) and
+// 30 more between calls, other ones in each call ("test.k<call>-<i>@0", "test.b<call>-<i>@0",
+// <call> counting the calls from 0), its invokes writing fx-noop's outputs. It ends when the
+// runtime closes the channel or asks it to exit.
 #include "core/paths.hpp"
 #include "discovery/manifest.hpp"
 #include "isolation/channel.hpp"
@@ -35,15 +47,116 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <string>
 #include <thread>
+#include <utility>
+
+namespace {
+
+using praenora::detail::Channel;
+using praenora::detail::Frame;
+using praenora::detail::FrameKind;
+using praenora::detail::PayloadWriter;
+
+// A timing report whose module span is [start, end], without services or events.
+std::string report(std::int64_t start, std::int64_t end, const std::string& events = "[]") {
+    return "{\"module\":[" + std::to_string(start) + "," + std::to_string(end) +
+           "],\"services\":{},\"between\":{},\"events\":" + events + ",\"dropped\":0}";
+}
+
+// Now on the steady clock, in nanoseconds, as a module host reports its instants.
+std::int64_t now_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+void write(Channel& channel, FrameKind kind, std::uint64_t id, std::string payload) {
+    Frame frame;
+    frame.kind = kind;
+    frame.id = id;
+    frame.payload = std::move(payload);
+    static_cast<void>(channel.write(frame));
+}
+
+// The "keys" variant's report of call number `call` (see above), from `start` to `end`.
+std::string many_keys(int call, std::int64_t start, std::int64_t end) {
+    const std::string count = "9007199254740991";
+    const std::string ns = "9223372036854775807";
+    const std::string timed = "[" + count + "," + ns + ",0,0]";
+    const std::string looked_up = "[0,0," + count + "," + ns + "]";
+    std::string services =
+        "{\"praenora.python@0\":" + timed + ",\"praenora.simulation@0\":" + timed;
+    std::string between = services;
+    std::string events = "[";
+    for (int i = 0; i < 30; ++i) {
+        const std::string suffix = std::to_string(call) + "-" + std::to_string(i) + "@0\"";
+        services += ",\"test.k" + suffix + ":" + looked_up;
+        between += ",\"test.b" + suffix + ":" + looked_up;
+        events += std::string(i > 0 ? "," : "") + "[\"service.lookup\",\"test.k" + suffix + "," +
+                  std::to_string(start) + "," + std::to_string(end) + ",false,true]";
+    }
+    return "{\"module\":[" + std::to_string(start) + "," + std::to_string(end) +
+           "],\"services\":" + services + "},\"between\":" + between + "},\"events\":" + events +
+           "],\"dropped\":0}";
+}
+
+// Answers every call as a module host whose module succeeds would (create making an instance),
+// with the timing report that `variant` says (see above), until the channel ends or the runtime
+// asks it to exit.
+int answer_calls(Channel& channel, const std::string& variant) {
+    for (int calls = 0;; ++calls) {
+        const Channel::ReadResult call = channel.read();
+        if (call.status != Channel::ReadStatus::frame || call.frame.kind == FrameKind::exit) {
+            return 0;
+        }
+        if (call.frame.kind == FrameKind::cancel) {
+            continue;
+        }
+        const std::uint64_t id = call.frame.id;
+        const std::int64_t start = now_ns();
+        const std::int64_t end = now_ns();
+        const std::string good = report(start, end);
+        if (variant == "reversed") {
+            write(channel, FrameKind::timing, id, report(end + 1000, start));
+        } else if (variant == "not-json") {
+            write(channel, FrameKind::timing, id, "{\"module\":");
+        } else if (variant == "twice") {
+            write(channel, FrameKind::timing, id, good);
+            write(channel, FrameKind::timing, id, good);
+        } else if (variant == "long") {
+            write(channel, FrameKind::timing, id, report(start, start + 3600'000'000'000));
+        } else if (variant == "stray") {
+            write(channel, FrameKind::timing, id + 1000, good);
+        } else if (variant == "events") {
+            std::string events = "[";
+            for (int i = 0; i < 4097; ++i) {
+                events += (i > 0 ? "," : "") + std::string("[\"service.lookup\",\"a@0\",") +
+                          std::to_string(start) + "," + std::to_string(end) + ",false,false]";
+            }
+            write(channel, FrameKind::timing, id, report(start, end, events + "]"));
+        } else if (variant == "good") {
+            write(channel, FrameKind::timing, id, good);
+        } else if (variant == "keys") {
+            if (call.frame.kind == FrameKind::invoke) {
+                write(channel, FrameKind::sink, id,
+                      PayloadWriter().u8(0).bytes(R"({"outputs":{"out":{"data":{}}}})").take());
+            }
+            write(channel, FrameKind::timing, id, many_keys(calls, start, end));
+        }
+        write(channel, FrameKind::result, id,
+              PayloadWriter().i32(0).u8(call.frame.kind == FrameKind::create ? 1 : 0).take());
+        if (variant == "late") {
+            write(channel, FrameKind::timing, id, good);
+        }
+    }
+}
+
+} // namespace
 
 int main() {
-    using praenora::detail::Channel;
-    using praenora::detail::Frame;
-    using praenora::detail::FrameKind;
-    using praenora::detail::PayloadWriter;
     const char* value = std::getenv("PRAENORA_TEST_FAKE_MODULE_HOST");
     const std::string mode = value != nullptr ? value : "";
     if (mode == "exit") {
@@ -73,8 +186,9 @@ int main() {
         const std::string garbage(64, 'g');
         static_cast<void>(::send(3, garbage.data(), garbage.size(), 0));
     }
-    const bool deaf_after_load =
-        mode == "deaf-after-load" || mode == "deaf-store-after-load" || mode == "deaf-at-invoke";
+    const bool timing = mode.rfind("timing-", 0) == 0;
+    const bool deaf_after_load = mode == "deaf-after-load" || mode == "deaf-store-after-load" ||
+                                 mode == "deaf-at-invoke" || timing;
     if (deaf_after_load) {
         answer.payload = PayloadWriter()
                              .u32(praenora::detail::kChannelProtocol)
@@ -98,6 +212,9 @@ int main() {
                                         {"self_test", module->api().self_test != nullptr}}
                              .dump();
         static_cast<void>(channel.write(loaded));
+        if (timing) {
+            return answer_calls(channel, mode.substr(7));
+        }
         if (mode == "deaf-store-after-load") {
             Frame ask;
             ask.kind = FrameKind::store_load;

@@ -2,12 +2,14 @@
 //
 // start(). With an output directory, the directory must hold no earlier run (prepare_output_dir()
 // without overwrite), run-record.json is written (status running), and the output files and, when
-// tracing, trace/messages.jsonl are opened. Without an output directory nothing is written to
-// disk: the run record is kept in memory, and a message trace that was asked for is skipped with a
-// warning. Then, unless a stop was requested, the providers of the services of the steps in this
-// process (isolation mode "in-process") are loaded (load_provider(), each provider once, with
-// every such service the run gets from it, in the order of the reproducibility section's
-// `services` keys): LIBRARY_DIGEST_MISMATCH when a provider's library changed after validation,
+// tracing, trace/messages.jsonl and, with outputs.trace_timings, the timing profile
+// trace/timings.json are opened. Without an output directory nothing is written to disk: the run
+// record is kept in memory, and a message trace or a timing profile that was asked for is skipped
+// with a warning each (event trace.skipped, praenora.trace messages or timings). Then, unless a
+// stop was requested, the providers of the services of the steps in this process (isolation mode
+// "in-process") are loaded (load_provider(), each provider once, with every such service the run
+// gets from it, in the order of the reproducibility section's `services` keys):
+// LIBRARY_DIGEST_MISMATCH when a provider's library changed after validation,
 // and every other error of the provider loader, located in the provider's manifest, fails the run
 // before any module is loaded. A provider that only steps in module hosts use is never loaded in
 // this process. Then for each step, in schedule order: the step's module is loaded (once per
@@ -131,6 +133,38 @@
 // deadline, within the grace, sets none. An invoke that a stop ended while it waited for its
 // library is not counted. A stop sets no last error.
 //
+// Timings. Beside the counts, the engine records with EngineSettings::metrics where the time went,
+// on the steady clock (docs/specs/observability.md#status-snapshot): the run's open
+// (EngineSettings::open_duration, at construction), start (from start() until the run is ready, or
+// until it ends while it starts) with its part that loaded the providers, and teardown; each step's
+// load and lifecycle calls (lifecycle_timings()); each counted invocation's parts (call_parts(),
+// with prepare, check and validation measured here); each tick's inputs, steps (the sum of its
+// invocations' whole times as their parts measure them) and outputs; and each step's service time:
+// its instance in this process is served the forwarding tables of the public services, which time
+// their calls, and times its lookups (instance/service_timing.hpp); each call's use is added as
+// the call comes back, what was used between calls at the end of each tick and at the teardown,
+// and the step's services of the timed kinds are listed, at zero, from the construction on.
+// Nothing measured enters an envelope, an output, the message trace or the run record's
+// reproducibility section.
+//
+// Timing profile. With outputs.trace_timings and an output directory, the engine writes the run's
+// timeline to trace/timings.json (TimingWriter; docs/specs/observability.md#timing-profile), on the
+// control thread only, from the very instants the timings above are measured with, its `ts`
+// counted from EngineSettings::opened: the metadata events naming this process
+// ("praenora <workflow>@<version>"), the run's thread (tid 1, praenora:run) and the worker of each
+// step in this process (tid 1 + its place in schedule order, praenora:<step>); then, on the run's
+// thread, open, start, providers (one per provider loaded here), load, create, initialize, each
+// tick with its inputs, invokes (with their prepare, library_wait, call, check and, within check,
+// validation) and outputs, a tick cut short until it ended, teardown with its finalize and destroy,
+// and last run, from the start to the end of the teardown; on a step's worker the module span of
+// each call into the module, where its module's own time is known, and the call's service calls
+// and lookups (CallTiming::events, kept only with a profile). The profile is flushed at the
+// end of the start and of every tick, and closed after the teardown, before the final run record,
+// which then names it (execution.timings). A profile that cannot be written is not a failure of
+// the run: it ends there (the file keeps what was written), the error (IO_ERROR) is the
+// workflow's last error, a warning (event trace.failed, praenora.trace timings) says so, and
+// execution.timings is null, as it is for a run without a profile.
+//
 // Threading. start(), run_tick() and shutdown() are control calls, made by one thread at a time;
 // the destructor too. All other methods are thread-safe and may be called at any time from any
 // thread; request_stop() is also lock-free and async-signal-safe.
@@ -142,6 +176,7 @@
 #include "instance/services.hpp"
 #include "io/output_recorder.hpp"
 #include "io/run_record.hpp"
+#include "io/timing_writer.hpp"
 #include "io/trace_writer.hpp"
 #include "loader/loaded_module.hpp"
 #include "observability/logging.hpp"
@@ -156,6 +191,7 @@
 #include <spdlog/logger.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -187,7 +223,33 @@ struct EngineSettings {
     // Called on the control thread after each change of the workflow state, for example to have a
     // status file rewritten. Exceptions it throws are ignored.
     std::function<void()> on_state_change;
+    // When opening the workflow began (Runtime::open(), before validation): the origin of the
+    // run's timing instants. The clock's epoch (the default, for an engine built without
+    // Runtime::open()) stands for the engine's construction.
+    Clock::time_point opened{};
+    // How long opening the workflow took, until the engine was built; recorded as the run's open
+    // part at construction. 0 (the default) records none, and the open part stays unset.
+    std::chrono::nanoseconds open_duration{0};
 };
+
+// The parts of an invocation that the call itself determines, from `result` and `back`, the
+// instant the instance call came back to the engine: the wait for the library (library_wait_ns),
+// the services' time during the call (services_ns, the sum of CallTiming::services), the module's
+// own time without them (module_ns: the time between the module instants less the services, never
+// below 0) and the rest of the run's thread's window, from the end of the wait
+// (CallResult::waited) until `back` (transport_ns: the window less the time between the module
+// instants, never below 0: the hand-off to the worker thread and back, the bookkeeping before the
+// call is posted and the caller's wake-up after the module returned among it). When the module's
+// own time is unknown (its instants unset), the whole window is the module's: module_ns is the
+// window less the services, never below 0, and transport_ns is 0; when the module was not called,
+// the window is transport_ns and module_ns is 0. prepare_ns, check_ns and validation_ns are 0: the
+// engine measures them around the call.
+InvocationTimings call_parts(const CallResult& result, Clock::time_point back);
+// The timings of a lifecycle call from `result`, which came back to the engine at `back`, its
+// parts as call_parts() gives them: the outcome's name, and duration_ns, the whole call as the
+// run's thread sees it, the wait for the library and the window after it, so that the parts add up
+// to it (it holds CallResult::duration).
+CallTimings lifecycle_timings(const CallResult& result, Clock::time_point back);
 
 class Engine {
 public:
@@ -242,6 +304,7 @@ public:
 private:
     struct Step;
     struct Failure;
+    struct Invocation;
 
     // Runs `body` (the work of a control call): an exception that escapes it fails the run if it
     // is not over yet, and is rethrown as a praenora::Error.
@@ -249,8 +312,14 @@ private:
     void start_run();
     // Loads the providers of the services of the steps in this process and keeps their tables.
     void load_providers();
+    // Records the start part, once: the time since start() began; and its span in the timing
+    // profile.
+    void record_start();
     TickResult tick_once();
     void open_output(std::int64_t started_at);
+    // Opens the timing profile in the output directory `dir` and writes its metadata and the open
+    // span; a profile that cannot be opened is timings_failed().
+    void open_timings(const std::filesystem::path& dir);
     // Loads, creates and initializes `step`; false when a stop ended the run instead.
     bool start_step(Step& step);
     // Calls create or initialize (`phase`, through `method`) with `document`; false when a stop
@@ -258,21 +327,70 @@ private:
     bool lifecycle_call(Step& step, const char* phase,
                         CallResult (ModuleInstance::*method)(const std::string&),
                         const nlohmann::json& document);
-    // Runs `step` in `tick`, adding its outputs to `messages`; false when a stop ended the run.
+    // Runs `step` in `tick`, adding its outputs to `messages` and the invocation's whole time to
+    // `steps`; false when a stop ended the run.
     bool run_step(Step& step, std::uint64_t tick, double logical_time,
-                  std::map<std::string, nlohmann::json>& messages);
+                  std::map<std::string, nlohmann::json>& messages,
+                  std::chrono::nanoseconds& steps);
     // The envelopes of a successful invocation's outputs, by port (sorted); throws the failure
     // when the result is not acceptable (OUTPUT_INVALID) or an envelope built around it is broken
-    // (INTERNAL). `diagnostics` receives the result's.
+    // (INTERNAL). `diagnostics` receives the result's; `invocation` the time of the validation.
     std::vector<std::pair<std::string, nlohmann::json>>
     check_result(Step& step, std::uint64_t tick, double logical_time, const CallResult& result,
-                 std::optional<nlohmann::json>& diagnostics);
+                 std::optional<nlohmann::json>& diagnostics, Invocation& invocation);
     // Makes a call into the step's instance (`body`) reachable by request_stop() while it runs.
     template <class Call> CallResult call(Step& step, Call&& body);
     // Takes the runtime-service lookups of the calls into the step's instance that ended since
     // the last time (ModuleInstance::take_lookups()) and, with tracing, writes them to the trace.
     // Throws like TraceWriter::write_lookup().
     void trace_lookups(Step& step);
+    // Adds what each step's module used of its services between its calls since the last time
+    // (ModuleInstance::take_services_between_calls()) to the step's service time.
+    void take_services_between_calls() noexcept;
+
+    // The timing profile. Each of these does nothing without one, and never throws: what fails
+    // to be written ends the profile (timings_failed()).
+    // Calls `write` with the profile's writer, when there is one.
+    template <class Write> void with_timings(Write&& write) noexcept;
+    // A span of the run's thread without args.
+    void trace_span(const char* cat, const char* name, Clock::time_point start,
+                    Clock::time_point end) noexcept;
+    // A span of the run's thread with args {"step"}: the load of the step's module.
+    void trace_load(const Step& step, Clock::time_point start, Clock::time_point end) noexcept;
+    // The metadata events of the track of `step`'s module host, process `pid`, which has started:
+    // its process_name, "praenora-module-host <step>", and its thread 1, "praenora:<step>".
+    void trace_module_host(const Step& step, std::int64_t pid) noexcept;
+    // The span "providers" of loading `provider` (args {"provider": name@version}).
+    void trace_provider(const ProviderManifest& provider, Clock::time_point start,
+                        Clock::time_point end) noexcept;
+    // The span of tick `tick`, whose logical time is `logical_time`.
+    void trace_tick(std::uint64_t tick, double logical_time, Clock::time_point start,
+                    Clock::time_point end) noexcept;
+    // The lifecycle call `call` (create, initialize, finalize or destroy) of `step` that came to
+    // `result` and came back at `back`, from its wait for the library on (args {"step",
+    // "outcome"}), and its module span.
+    void trace_call(const Step& step, const char* call, const CallResult& result,
+                    Clock::time_point back) noexcept;
+    // A counted invocation of `step` in `tick` (one that reached the module), until `end`, with
+    // `outcome`: the invoke span (args {"step", "tick", "outcome"}), its parts and its module span.
+    void trace_invoke(const Step& step, std::uint64_t tick, const Invocation& invocation,
+                      CallOutcome outcome, Clock::time_point end,
+                      const CallResult& result) noexcept;
+    // The module span of `result`, a call named `call` (with `tick` for an invoke), when the
+    // module's own time was measured, on the step's track: its worker's in this process, or thread
+    // 1 of its module host's process (CallTiming::process_id), with args "clock": "estimated" when
+    // the module host's instants were placed by their durations; and the call's service calls and
+    // lookups (CallTiming::events) there, within it.
+    void module_span(TimingWriter& writer, const Step& step, const char* call,
+                     std::optional<std::uint64_t> tick, const CallResult& result) const;
+    void flush_timings() noexcept;
+    // Writes the run span, from the start until `end`, with the run's `final_state`, closes the
+    // profile and returns what it holds; none without a profile or when closing it failed.
+    std::optional<TimingFileSummary> close_timings(WorkflowState final_state,
+                                                   Clock::time_point end) noexcept;
+    // Ends the profile, which `error` keeps from being written: the workflow's last error and a
+    // warning.
+    void timings_failed(const Error& error) noexcept;
 
     // Ends the run as failed because of `error`, in the context `failure`; returns the error to
     // throw.
@@ -326,8 +444,15 @@ private:
     std::map<std::string, const void*> provider_tables_; // by service key, once loaded
     std::unique_ptr<OutputRecorder> outputs_;
     std::unique_ptr<TraceWriter> trace_;
+    std::unique_ptr<TimingWriter> timings_; // the timing profile, while it is written
+    std::int64_t pid_ = 0;                  // this process's, the profile's pid
+    Clock::time_point run_started_{};       // when start() began: the run span's start
+    Clock::time_point tick_started_{};      // when the tick running began
     std::map<std::string, nlohmann::json> previous_; // last tick's messages, by source endpoint
     std::optional<std::uint64_t> current_tick_;      // the tick running, if any
+    // When start() began, until the start part is recorded (once the run is ready, or as it ends
+    // while it starts).
+    std::optional<Clock::time_point> starting_;
 
     mutable std::mutex mutex_;                         // guards the members below
     nlohmann::json latest_ = nlohmann::json::object(); // newest envelope per workflow output

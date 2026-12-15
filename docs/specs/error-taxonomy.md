@@ -1,6 +1,6 @@
 # Error taxonomy
 
-- **Version:** runtime 0.2.0; the general codes 0 to 12 belong to ABI 0.0
+- **Version:** runtime 0.3.0; the general codes 0 to 12 belong to ABI 0.0
   ([`status.h`](../../include/praenora/sdk/status.h))
 - **Status:** Normative, MVP. The code space and its names are stable; the table is Proposed
   ([ADR-0013](../adr/ADR-0013-error-taxonomy-and-status-codes.md)).
@@ -18,7 +18,7 @@ to look when one appears.
 |---|---|---|
 | 0 | `OK`: success. | Everyone. |
 | 1 to 99 | General codes; 1 to 12 are defined in this version, in `status.h` as `PRAENORA_STATUS_*` and in C++ as `praenora::ErrorCode`. | Modules (as call statuses) and the runtime. |
-| 100 to 999 | Runtime codes, by component: 1xx documents, 2xx configuration, 3xx manifests and libraries, 4xx compatibility and catalog, 5xx loading, 6xx workflow graphs, 7xx execution, 8xx target data. | The runtime only. |
+| 100 to 999 | Runtime codes, by component: 1xx documents, 2xx configuration, 3xx manifests and libraries, 4xx compatibility and catalog, 5xx loading, 6xx workflow graphs, 7xx execution, 8xx target data, 9xx control API. | The runtime only. |
 | 1000 to 9999 | Unassigned. | Nobody. |
 | 10000 and up | Module-defined codes (`PRAENORA_STATUS_MODULE_BASE`). | Modules. They are reported verbatim as the `cause` of a runtime error, never as an `ErrorCode` of their own. |
 
@@ -59,10 +59,10 @@ as `a/b` names both parties that commonly own the fix; `none` marks codes that r
 | 3 | `INVALID_STATE` | usage | 2 | caller/runtime | no | The operation is not allowed in the current state. |
 | 4 | `NOT_FOUND` | environment | 74 | environment | no | A required file, directory or resource does not exist. |
 | 5 | `UNSUPPORTED` | compatibility | 3 | caller/module | no | The requested feature or version is not supported. |
-| 6 | `RESOURCE_EXHAUSTED` | environment | 74 | environment | yes | A resource limit was reached, for example memory or an output size limit. |
+| 6 | `RESOURCE_EXHAUSTED` | environment | 74 | environment | yes | A resource limit was reached, for example memory, the threads the process may start or an output size limit. |
 | 7 | `CANCELLED` | cancelled | 130 | none | no | The operation was cancelled. |
 | 8 | `TIMEOUT` | timeout | 5 | module | yes | The operation did not finish before its deadline. |
-| 9 | `IO_ERROR` | environment | 74 | environment | yes | Reading or writing a file failed. |
+| 9 | `IO_ERROR` | environment | 74 | environment | yes | Reading or writing a file or a connection failed. |
 | 10 | `INTERNAL` | internal | 70 | runtime/module | no | An internal invariant was violated. |
 | 11 | `FAILED` | execution | 1 | module | no | The operation failed. |
 | 12 | `DATA_INVALID` | data | 1 | user data/module | no | Data does not have the expected form or values. |
@@ -104,8 +104,10 @@ as `a/b` names both parties that commonly own the fix; `none` marks codes that r
 | 704 | `INPUT_MISSING` | execution | 1 | runtime | no | A required input message was not available when a step ran. |
 | 705 | `RUN_STOPPED` | cancelled | 130 | none | no | The run was stopped on request. |
 | 706 | `MODULE_CRASHED` | execution | 1 | module | no | A module host ended (a signal or an exit) or broke its channel's protocol during a load or a call into its module. |
-| 800 | `TARGET_DATA_INVALID` | data | 1 | user data | no | Target data is malformed or breaks the observation rules. |
+| 800 | `TARGET_DATA_INVALID` | data | 1 | user data | no | Target data is malformed or breaks the observation rules; with severity warning, a finding about data that is still accepted (rows before `run.time.start`, never delivered; with a target descriptor also rows of variables with another role than response, values outside their variable's bounds, columns the descriptor does not list, and a descriptor without `time_unit`). |
 | 801 | `TARGET_DATA_UNAVAILABLE` | data | 1 | environment | yes | Target data could not be read, for example because its file does not exist. |
+| 900 | `UNAUTHENTICATED` | usage | 2 | caller | no | The request carries no valid credentials. |
+| 901 | `PERMISSION_DENIED` | usage | 2 | caller | no | The credentials do not allow the operation. |
 
 Notes on the table:
 
@@ -122,8 +124,12 @@ Notes on the table:
   ([ADR-0031](../adr/ADR-0031-raise-the-reserved-error-codes.md)).
 - `TARGET_DATA_UNAVAILABLE` is raised by validation for a data file that cannot be read: one that
   does not exist, is not a file or whose status cannot be read (a directory on its path cannot be
-  searched, for example), located at `/inputs/<name>/path` of the configuration, and one that
-  cannot be opened or read, located at the file. What an observation CSV holds, and its size, are
+  searched, for example), located where the file is named: at `/inputs/<name>/path` of the
+  configuration for a data file that the configuration names, at `/inputs/<name>/descriptor` of
+  the configuration for a target descriptor, and at `/data/href` of the target descriptor for an
+  observation CSV that only the descriptor names (an input with `descriptor` and no `path`). A
+  file that cannot be opened or read is located at the file itself. What an observation CSV holds,
+  and its size, are
   `TARGET_DATA_INVALID`; a `json-document` that is not JSON or YAML, or is beyond 16 MiB, is
   `PARSE_ERROR`, and one that violates its message type is `INPUT_BINDING_INVALID`. Input data is
   read only during validation, never during a run.
@@ -164,9 +170,17 @@ Notes on the table:
   `MODULE_CRASHED` of the step, with `phase` `load` when it ends during the load (its `start()`
   included), the call that was running when it ends during a call, and the next call when it ends
   between calls.
+- `UNAUTHENTICATED` and `PERMISSION_DENIED` belong to the control API, the HTTP interface of
+  [ADR-0042](../adr/ADR-0042-control-and-status-api-over-http.md) and
+  [control-api.md](control-api.md): a request that carries no valid credentials (HTTP 401), and
+  credentials, or a `Host` header, that do not allow the operation it asks for (HTTP 403). Their
+  category is `usage`, as `INVALID_ARGUMENT`'s is; unlike `INVALID_ARGUMENT`, which is also a
+  module status, they are runtime codes only: `status.h` does not define them. The runtime
+  library raises neither; the control API's server (`src/server`) raises both.
 - `TARGET_DATA_INVALID` exits with 1 when a run meets it and with 3 when validation finds it, like
-  every error of a validation report. `TARGET_DATA_UNAVAILABLE` is found only by validation, so the
-  CLI exits with 3 for it.
+  every error of a validation report. As a warning (rows before `run.time.start`) it changes no exit
+  code: the tool prints it to standard error and the exit code stays 0. `TARGET_DATA_UNAVAILABLE` is
+  found only by validation, so the CLI exits with 3 for it.
 - Retryable means that retrying the same operation unchanged may succeed: `RESOURCE_EXHAUSTED`,
   `TIMEOUT`, `IO_ERROR`, `STEP_TIMEOUT` and `TARGET_DATA_UNAVAILABLE`. A retry of a run is a new run
   with its own run record.
@@ -186,7 +200,13 @@ Notes on the table:
   severity `error` fail a validation; warnings and notes do not.
 - **CLI.** Human-readable messages go to standard error. With `--json`, standard output holds
   exactly one document: `{"ok": true, "result": ...}` or
-  `{"ok": false, "error": <Error::to_json()>, "diagnostics": [...]}`.
+  `{"ok": false, "error": <Error::to_json()>, "diagnostics": [...]}`. The `diagnostics` of the
+  error document are those of the validation report that the error carries (a configuration
+  that did not validate: its errors, with its warnings and notes) and otherwise empty, but for
+  `praenora run`: a run that was opened and then failed or was stopped has there the warnings
+  and notes of the validation that opened it (`Workflow::diagnostics()`), which a run that
+  completes has in `result.diagnostics` (left out when there are none). People get them on
+  standard error once, when the run is opened.
 - **Run failures.** The error of a failed run is also in the run summary, the run record's
   `execution.error` and the status snapshot's `last_error`, each an error record with the error's
   code, message, `location` and `details` ([observability.md](observability.md#status-snapshot)),
@@ -221,17 +241,17 @@ error.
 
 | If you see | Look at |
 |---|---|
-| `PARSE_ERROR` | The file, line and column in the message: YAML or JSON syntax, a duplicate key, a merge key or tag, `.inf` or `.nan`, a `.json` file that is not strict JSON, or a document beyond 16 MiB or nested deeper than 128. |
-| `SCHEMA_VIOLATION` | The JSON pointer: usually a misspelled property ("property 'x' is not allowed") or a value of the wrong type. For a catalog entry, the entry's file. |
+| `PARSE_ERROR` | The file, line and column in the message: YAML or JSON syntax, a duplicate key, a merge key or tag, `.inf` or `.nan`, a `.json` file that is not strict JSON, or a document beyond 16 MiB or nested deeper than 128. A target descriptor is strict JSON whatever its file is called: one that opens an object or array (`{` or `[`) and has such an error is `PARSE_ERROR`, one that begins otherwise and is not JSON (YAML, for example) is `UNSUPPORTED`. |
+| `SCHEMA_VIOLATION` | The JSON pointer: usually a misspelled property ("property 'x' is not allowed") or a value of the wrong type. For a target descriptor, the pointer into the descriptor. For a catalog entry, the entry's file. |
 | `FORMAT_VERSION_UNSUPPORTED` | The document's `format_version`; the message lists what this runtime reads (`praenora schema list`). |
 | `DOCUMENT_KIND_MISMATCH` | The document's `kind`: the wrong file was given. |
 | `CONFIG_INVALID` | Values of the configuration that the schema cannot check: durations, paths, `columns`, `outputs.record`, a missing `run.ticks` when no input replays data, a log file inside the output directory's managed files, `share_compiled_models` or `sandbox: restricted` on a step that runs in the runtime's process ([process-isolation.md](process-isolation.md#configuration)); or an invalid `PRAENORA_LOG_LEVEL` or `PRAENORA_LOG_FORMAT`. |
 | `WORKFLOW_NOT_FOUND` | `workflow.name` and `workflow.version` against `praenora catalog list --kind workflows`, and any extra catalog paths. |
 | `BINDING_INVALID` | The configuration's `steps` against the definition's steps (`praenora graph --workflow <name>@<version>`). |
 | `PARAMETERS_INVALID` | The pointer `/steps/<step>/parameters/...` against the module's `parameters_schema` (`praenora modules inspect <name>@<version>`). |
-| `INPUT_BINDING_INVALID` | The configuration's `inputs`: every workflow input bound, a message type that cannot carry the source's data, a `json-document` that violates the input's message type. |
-| `TARGET_DATA_INVALID` | The data file and line in the message: CSV structure, a missing column, numbers, the `missing` and `censoring` rules ([protocol.md](protocol.md#message-types)), or a CSV file beyond 256 MiB. |
-| `TARGET_DATA_UNAVAILABLE` | The input's `path` in the configuration (relative to the configuration file's directory) and the file it names: it must exist, be a file and be readable by the process, and every directory on the path must be searchable. |
+| `INPUT_BINDING_INVALID` | The configuration's `inputs`: every workflow input bound, a message type that cannot carry the source's data, a `json-document` that violates the input's message type. With a descriptor: a remote `data.href` without `path`, a `path` and an `href` that name two files, a `time_unit` other than the run's. |
+| `TARGET_DATA_INVALID` | The data file and line in the message: CSV structure, a missing column, numbers, the `missing` and `censoring` rules ([protocol.md](protocol.md#message-types)), or a CSV file beyond 256 MiB. With a target descriptor ([ADR-0048](../adr/ADR-0048-target-descriptor-intake.md)): a row whose variable or unit the descriptor does not list, a duplicate under its `duplicate_policy`, a `data.sha256` that is not the CSV's digest, duplicate variable ids and an inverted bound (located in the descriptor). |
+| `TARGET_DATA_UNAVAILABLE` | The input's `path` or `descriptor` in the configuration (relative to the configuration file's directory) and the file it names: it must exist, be a file and be readable by the process, and every directory on the path must be searchable. For an input with a `descriptor` and no `path`, the same for the CSV that the descriptor's `data.href` names (relative to the descriptor's directory); the error is then located at `/data/href` of the descriptor. |
 | `MODULE_NOT_FOUND` | The searched paths and the other versions found, both listed in the message; `--module-path`, `modules.search_paths`, `PRAENORA_MODULE_PATH`; `praenora modules list`. |
 | `PLATFORM_MISMATCH` | The platforms named in the message: the module is not built or installed for this platform. |
 | `MANIFEST_INVALID` | The manifest file and pointer ([manifest.md](manifest.md)); `praenora modules check <manifest>`. Regenerate the manifest with `praenora_add_module()`. |
@@ -252,17 +272,19 @@ error.
 | `MODULE_HOST_UNAVAILABLE` | `details.reason`: `missing` (the installation lacks `libexec/praenora/praenora-module-host`, or the runtime came from a Python wheel, which has none), `spawn` (`details.system`: for example an executable that is not executable; or Windows), `handshake`, `build` (a module host of another runtime version or channel protocol: reinstall) or `sandbox` (the restricted profile cannot be applied, `details.system`: "Operation not permitted" when the runtime itself runs in a sandbox; or not on this platform) ([process-isolation.md](process-isolation.md#the-module-host)). |
 | `RUN_STOPPED` | A stop was requested (Ctrl+C, SIGTERM, `request_stop()`, `close()`). Not a fault. |
 | `IO_ERROR` | The path in the message: permissions, free space; an output directory that already holds a run record (pass `--overwrite`). |
+| `UNAUTHENTICATED`, `PERMISSION_DENIED` | The credentials that the request carries, and whether they allow the operation it asks for ([ADR-0042](../adr/ADR-0042-control-and-status-api-over-http.md)): the `Authorization: Bearer` header and the tokens of `--token-file` and `--read-token-file`; for `PERMISSION_DENIED`, `details.reason`: `scope` (a read token, or a TCP listener without tokens, on a control route) or `host` (a `Host` header that names no address of the server) ([control-api.md](control-api.md#security-rules)). |
 | `INVALID_ARGUMENT`, `INVALID_STATE` | The calling code or command line: argument values, and the order of calls (for example `tick()` before `start()`, or two control calls at once). |
-| `UNSUPPORTED` | A version or feature this runtime does not offer, named in the message; for a step in process mode, located at the `isolation.mode` that set it: process isolation on Windows; for a step in process mode with `sandbox: restricted`, located at the `isolation.sandbox` that set it: the restricted sandbox profile anywhere but on macOS ([process-isolation.md](process-isolation.md#configuration)). |
-| `RESOURCE_EXHAUSTED` | Memory, or a module output beyond the 256 MiB sink limit. |
-| `NOT_FOUND` | A module search path that is not a directory, or a configured one that does not exist (warnings). |
+| `UNSUPPORTED` | A version or feature this runtime does not offer, named in the message; for a target descriptor ([configuration.md](../configuration.md#target-descriptor)): a file that is not JSON (YAML, for example; JSON with an error is `PARSE_ERROR`), a `delimiter` or `quotechar` beyond ASCII, and the duplicate policies `aggregate_mean` and `aggregate_median`; for a step in process mode, located at the `isolation.mode` that set it: process isolation on Windows; for a step in process mode with `sandbox: restricted`, located at the `isolation.sandbox` that set it: the restricted sandbox profile anywhere but on macOS ([process-isolation.md](process-isolation.md#configuration)). |
+| `RESOURCE_EXHAUSTED` | Memory, a thread that cannot be started for a deeply nested schema or document (the limit of threads or of address space), or a module output beyond the 256 MiB sink limit; from the control API, a server that holds `--max-runs` runs (delete a finished one). |
+| `NOT_FOUND` | A module search path that is not a directory, or a configured one that does not exist (warnings); from the control API, a path, a run or a configuration under the configuration root that does not exist. |
 | `INPUT_MISSING`, `INTERNAL`, `UNKNOWN` | A defect, usually of the runtime: keep the run record and the log, and report it. An envelope that fails its schema is `INTERNAL` and blames neither the module nor the data. |
 | `FAILED` | Contract checks that failed (`praenora modules check`); the check report is in the details. |
 | `DATA_INVALID` | Text that is not valid UTF-8 where the runtime writes canonical JSON. |
 
-By exit code: 1 points at a step and its module or at the data, 2 at the command line, 3 at the
-printed diagnostics, 4 at a module library, 5 at a step's timeouts, 70 at a defect, 74 at files and
-the environment, and 130 at a stop.
+By exit code: 1 points at a step and its module or at the data, 2 at the command line or, for
+`UNAUTHENTICATED` (900) and `PERMISSION_DENIED` (901), at the credentials a request to the control
+API carried, 3 at the printed diagnostics, 4 at a module library, 5 at a step's timeouts, 70 at a
+defect, 74 at files and the environment, and 130 at a stop.
 
 ## Adding a code
 

@@ -16,6 +16,20 @@
     "current_tick": 3,
     "logical_time": 3.0,
     "last_tick_duration_ns": 1200000,
+    "total_tick_duration_ns": 3600000,
+    "min_tick_duration_ns": 1000000,
+    "max_tick_duration_ns": 1400000,
+    "mean_tick_duration_ns": 1200000.0,
+    "timings": {
+      "open_ns": 5000000,
+      "start_ns": 3000000,
+      "providers_ns": 800000,
+      "teardown_ns": null,
+      "tick_inputs_ns": 300000,
+      "tick_steps_ns": 2700000,
+      "tick_outputs_ns": 400000,
+      "tick_other_ns": 200000
+    },
     "last_error": null
   },
   "steps": [
@@ -36,6 +50,46 @@
       "mean_duration_ns": 1000.0,
       "last_invocation_at": "2026-11-10T16:04:05.123456789Z",
       "last_success_at": null,
+      "timings": {
+        "load_ns": 700,
+        "calls": {
+          "create": {
+            "outcome": "succeeded",
+            "duration_ns": 900,
+            "library_wait_ns": 100,
+            "transport_ns": 200,
+            "module_ns": 500,
+            "services_ns": 50
+          },
+          "initialize": {
+            "outcome": "succeeded",
+            "duration_ns": 400,
+            "library_wait_ns": 0,
+            "transport_ns": 100,
+            "module_ns": 300,
+            "services_ns": 0
+          },
+          "finalize": null,
+          "destroy": null
+        },
+        "invocations": {
+          "prepare_ns": 1500,
+          "library_wait_ns": 0,
+          "transport_ns": 600,
+          "module_ns": 2100,
+          "services_ns": 300,
+          "check_ns": 900,
+          "validation_ns": 0
+        },
+        "services": {
+          "praenora.simulation@0": {
+            "calls": 6,
+            "total_ns": 300,
+            "lookups": 1,
+            "lookup_ns": 40
+          }
+        }
+      },
       "last_error": {
         "code": 501,
         "name": "STEP_FAILED",

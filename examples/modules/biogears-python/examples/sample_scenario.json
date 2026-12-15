@@ -1,0 +1,23 @@
+{
+  "name": "demo_sepsis_001",
+  "duration_h": 0.1,
+  "sample_interval_s": 60,
+  "patient": {
+    "state": "StandardMale@0s.xml"
+  },
+  "infection": {
+    "severity": "Severe",
+    "mic_mg_per_L": 8,
+    "site": "Skin",
+    "start_h": 0
+  },
+  "channels": [
+    "heart_rate_bpm",
+    "map_mmHg",
+    "resp_rate_bpm",
+    "spo2_frac",
+    "lactate_mmol_L",
+    "urine_rate_mL_min",
+    "bilirubin_mg_dL"
+  ]
+}

@@ -4,6 +4,7 @@
 // its sibling <name>.expect.json ({"code": "<ERROR NAME>", "pointer": "<json pointer>"}). Each
 // document is checked against the schema of its kind at its own format_version (0.1 for the
 // module ABI's documents).
+#include "catalog/catalog.hpp"
 #include "core/semver.hpp"
 #include "document/schema.hpp"
 #include "document/schema_registry.hpp"
@@ -25,6 +26,7 @@
 
 namespace fs = std::filesystem;
 using nlohmann::json;
+using praenora::detail::Catalog;
 using praenora::detail::load_document_file;
 using praenora::detail::parse_semver;
 using praenora::detail::SchemaIssue;
@@ -175,6 +177,57 @@ TEST(Schemas, InvalidFixturesFailAtExpectedPointer) {
     }
 }
 
+// A status snapshot holds every timing key: a step without `timings`, a workflow without
+// `timings`, and a duration below 0 are refused, each at the place that breaks the rule.
+TEST(Schemas, StatusSnapshotRequiresTimings) {
+    const auto& schema =
+        SchemaRegistry::builtin().for_kind("status-snapshot", parse_semver("0.1.0"));
+    const fs::path valid_path =
+        praenora::test::fixture_path("documents/valid/status-snapshot/running.json");
+    const json valid = load_document_file(valid_path).json;
+    ASSERT_TRUE(schema.validate(valid).empty()) << describe(schema.validate(valid));
+    const auto refused_at = [&](const json& document, const std::string& pointer) {
+        const auto issues = schema.validate(document);
+        const bool found = std::any_of(issues.begin(), issues.end(), [&](const SchemaIssue& issue) {
+            return issue.pointer == pointer;
+        });
+        EXPECT_TRUE(found) << "expected a problem at '" << pointer << "'; got:" << describe(issues);
+    };
+
+    json no_step_timings = valid;
+    no_step_timings.at("steps").at(0).erase("timings");
+    refused_at(no_step_timings, "/steps/0");
+
+    json no_workflow_timings = valid;
+    no_workflow_timings.at("workflow").erase("timings");
+    refused_at(no_workflow_timings, "/workflow");
+
+    json no_tick_total = valid;
+    no_tick_total.at("workflow").erase("total_tick_duration_ns");
+    refused_at(no_tick_total, "/workflow");
+
+    json no_part = valid;
+    no_part.at("steps").at(0).at("timings").at("invocations").erase("validation_ns");
+    refused_at(no_part, "/steps/0/timings/invocations");
+
+    json negative = valid;
+    negative.at("steps").at(0).at("timings").at("invocations").at("module_ns") = -1;
+    refused_at(negative, "/steps/0/timings/invocations/module_ns");
+
+    json negative_run_part = valid;
+    negative_run_part.at("workflow").at("timings").at("start_ns") = -1;
+    refused_at(negative_run_part, "/workflow/timings/start_ns");
+
+    json unknown_outcome = valid;
+    unknown_outcome.at("steps").at(0).at("timings").at("calls").at("create").at("outcome") = "done";
+    refused_at(unknown_outcome, "/steps/0/timings/calls/create/outcome");
+
+    json bad_service = valid;
+    bad_service.at("steps").at(0).at("timings").at("services")["praenora.simulation@0"].erase(
+        "lookup_ns");
+    refused_at(bad_service, "/steps/0/timings/services/praenora.simulation@0");
+}
+
 // The manifests praenora_add_module() generates for the fixture modules are valid manifests, of
 // the format the SDK writes unless their template names another.
 TEST(Schemas, GeneratedFixtureManifestsAreValid) {
@@ -199,4 +252,83 @@ TEST(Schemas, GeneratedFixtureManifestsAreValid) {
         }
     }
     EXPECT_GT(count, 0);
+}
+
+namespace {
+
+// Appends what is draft-07 only in `node` (a schema or a document holding schemas): the keywords
+// draft-07 spells differently in 2020-12 and the draft-07 references.
+void find_draft07_spellings(const json& node, const std::string& pointer,
+                            std::vector<std::string>& found) {
+    if (node.is_object()) {
+        for (const auto& item : node.items()) {
+            const std::string where = pointer + "/" + item.key();
+            const json& value = item.value();
+            if ((item.key() == "definitions" || item.key() == "dependencies") &&
+                value.is_object()) {
+                found.push_back(where);
+            } else if (item.key() == "additionalItems") {
+                found.push_back(where);
+            } else if (item.key() == "items" && value.is_array()) {
+                found.push_back(where);
+            } else if (item.key() == "$ref" && value.is_string() &&
+                       value.get<std::string>().find("/definitions/") != std::string::npos) {
+                found.push_back(where);
+            }
+            find_draft07_spellings(value, where, found);
+        }
+    } else if (node.is_array()) {
+        for (std::size_t i = 0; i < node.size(); ++i) {
+            find_draft07_spellings(node[i], pointer + "/" + std::to_string(i), found);
+        }
+    }
+}
+
+} // namespace
+
+// Every schema the runtime owns declares 2020-12 and uses its spelling of the keywords: the 19
+// document schemas here (the envelope also within what AsyncAPI expresses), the data schemas of the
+// message types below.
+TEST(Schemas, EveryDocumentSchemaIs202012) {
+    const auto& registry = SchemaRegistry::builtin();
+    const auto entries = registry.entries();
+    EXPECT_EQ(entries.size(), 19u);
+    for (const auto& entry : entries) {
+        SCOPED_TRACE(entry.first);
+        const json schema = json::parse(registry.text_for_kind(entry.first, entry.second));
+        EXPECT_EQ(schema.value("$schema", ""), "https://json-schema.org/draft/2020-12/schema");
+        std::vector<std::string> found;
+        find_draft07_spellings(schema, "", found);
+        EXPECT_TRUE(found.empty())
+            << "draft-07 spelling at " << (found.empty() ? "" : found.front());
+        if (entry.first == "pmp-envelope") {
+            // The AsyncAPI export embeds the envelope as it does a message type's schema.
+            EXPECT_TRUE(praenora::detail::beyond_asyncapi_subset(schema).empty());
+        }
+    }
+}
+
+// The data schemas of the embedded message types are 2020-12 too, and stay within what AsyncAPI
+// 3.0.0 expresses (the catalog refuses one that does not).
+TEST(Schemas, EveryMessageTypeSchemaIs202012) {
+    const Catalog catalog = Catalog::load({});
+    int count = 0;
+    for (const auto& entry : catalog.entries()) {
+        if (entry.kind != "message-type") {
+            continue;
+        }
+        SCOPED_TRACE(entry.id);
+        ++count;
+        const json* document =
+            catalog.raw_entry("message-type", entry.id, parse_semver(entry.version));
+        ASSERT_NE(document, nullptr);
+        const json& schema = document->at("schema");
+        EXPECT_EQ(schema.value("$schema", ""), "https://json-schema.org/draft/2020-12/schema");
+        std::vector<std::string> found;
+        find_draft07_spellings(schema, "", found);
+        EXPECT_TRUE(found.empty())
+            << "draft-07 spelling at " << (found.empty() ? "" : found.front());
+        EXPECT_TRUE(praenora::detail::beyond_asyncapi_subset(schema).empty());
+    }
+    EXPECT_EQ(count, 7);
 }

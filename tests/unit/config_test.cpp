@@ -265,6 +265,15 @@ observability: { status_file: status.json }
     ASSERT_TRUE(config.status_file.has_value());
     EXPECT_EQ(*config.status_file, (cwd / "st.json").lexically_normal());
 
+    // An empty status file means none, in place of the configuration's.
+    WorkflowOptions no_status_file;
+    no_status_file.ticks = 1;
+    no_status_file.status_file = "";
+    ValidationReport without;
+    const WorkflowConfig unwritten = load_text(scratch.path(), yaml, without, no_status_file);
+    ASSERT_TRUE(without.ok()) << without.to_text();
+    EXPECT_FALSE(unwritten.status_file.has_value());
+
     // A seed beyond 2^53 - 1 is refused.
     WorkflowOptions too_large;
     too_large.seed = 9007199254740992ULL;
@@ -273,6 +282,44 @@ observability: { status_file: status.json }
     (void)load_text(scratch.path(), yaml, refused, too_large);
     ASSERT_FALSE(refused.ok());
     EXPECT_EQ(refused.diagnostics.at(0).code, ErrorCode::INVALID_ARGUMENT) << refused.to_text();
+}
+
+TEST(Config, TraceTimingsDefaultsToFalse) {
+    ScratchDir scratch;
+    {
+        ValidationReport report;
+        const WorkflowConfig config = load_text(scratch.path(), kMinimal, report);
+        ASSERT_TRUE(report.ok()) << report.to_text();
+        EXPECT_FALSE(config.trace_timings);
+    }
+    const std::string traced = std::string(kMinimal) + "outputs: { trace_timings: true }\n";
+    {
+        ValidationReport report;
+        const WorkflowConfig config = load_text(scratch.path(), traced, report);
+        ASSERT_TRUE(report.ok()) << report.to_text();
+        EXPECT_TRUE(config.trace_timings);
+        EXPECT_FALSE(config.trace_messages); // the two traces are set apart
+    }
+    // The caller's setting wins, either way.
+    for (const bool wanted : {false, true}) {
+        SCOPED_TRACE(wanted);
+        WorkflowOptions overrides;
+        overrides.trace_timings = wanted;
+        ValidationReport report;
+        const WorkflowConfig config =
+            load_text(scratch.path(), wanted ? std::string(kMinimal) : traced, report, overrides);
+        ASSERT_TRUE(report.ok()) << report.to_text();
+        EXPECT_EQ(config.trace_timings, wanted);
+    }
+    // Only a boolean.
+    write_text_file(scratch.path() / "workflow.yaml",
+                    std::string(kMinimal) + "outputs: { trace_timings: yes please }\n");
+    ValidationReport report;
+    (void)read_workflow_config(scratch.path() / "workflow.yaml", report);
+    ASSERT_FALSE(report.ok());
+    EXPECT_EQ(report.diagnostics.at(0).code, ErrorCode::SCHEMA_VIOLATION) << report.to_text();
+    EXPECT_EQ(report.diagnostics.at(0).location.pointer, "/outputs/trace_timings")
+        << report.to_text();
 }
 
 namespace {
@@ -573,4 +620,118 @@ TEST(Config, UnusableDocumentGivesNoConfiguration) {
     EXPECT_FALSE(read_workflow_config(scratch.path() / "absent.yaml", missing).has_value());
     ASSERT_EQ(missing.diagnostics.size(), 1u);
     EXPECT_EQ(missing.diagnostics[0].code, ErrorCode::IO_ERROR);
+}
+
+TEST(Config, AnInputMayNameADescriptorInsteadOfAPath) {
+    ScratchDir scratch;
+    ValidationReport report;
+    const WorkflowConfig config =
+        load_text(scratch.path(),
+                  "kind: workflow-config\n"
+                  "format_version: \"0.1.0\"\n"
+                  "workflow: { name: test.single, version: \"0.1.0\" }\n"
+                  "inputs:\n"
+                  "  source: { source: observation-csv, "
+                  "descriptor: meta/target.json }\n"
+                  "steps:\n"
+                  "  a: { module: { name: fx-echo, version: \"0.1.0\" } }\n",
+                  report);
+    ASSERT_TRUE(report.ok()) << report.to_text();
+    const auto& input = config.inputs.at("source");
+    // The descriptor resolves against the configuration's directory; the CSV is found later, from
+    // the descriptor's data.href.
+    EXPECT_EQ(input.descriptor, scratch.path() / "meta" / "target.json");
+    EXPECT_TRUE(input.path.empty());
+    EXPECT_TRUE(input.columns.empty());
+}
+
+TEST(Config, AnInputMayNameBothAPathAndADescriptor) {
+    ScratchDir scratch;
+    ValidationReport report;
+    const WorkflowConfig config =
+        load_text(scratch.path(),
+                  "kind: workflow-config\n"
+                  "format_version: \"0.1.0\"\n"
+                  "workflow: { name: test.single, version: \"0.1.0\" }\n"
+                  "inputs:\n"
+                  "  source: { source: observation-csv, path: data.csv, "
+                  "descriptor: target.json }\n"
+                  "steps:\n"
+                  "  a: { module: { name: fx-echo, version: \"0.1.0\" } }\n",
+                  report);
+    ASSERT_TRUE(report.ok()) << report.to_text();
+    EXPECT_EQ(config.inputs.at("source").path, scratch.path() / "data.csv");
+    EXPECT_EQ(config.inputs.at("source").descriptor, scratch.path() / "target.json");
+}
+
+// Validation collects every diagnostic: a descriptor on a json-document input is refused, and so
+// are the columns beside it, each at its own place.
+TEST(Config, AJsonDocumentInputWithADescriptorAndColumnsHasBothDiagnostics) {
+    ScratchDir scratch;
+    ValidationReport report;
+    const WorkflowConfig config =
+        load_text(scratch.path(),
+                  "kind: workflow-config\n"
+                  "format_version: \"0.1.0\"\n"
+                  "workflow: { name: test.single, version: \"0.1.0\" }\n"
+                  "run: { ticks: 1 }\n"
+                  "inputs:\n"
+                  "  source:\n"
+                  "    source: json-document\n"
+                  "    path: doc.json\n"
+                  "    descriptor: target.json\n"
+                  "    columns: { value: val }\n"
+                  "steps:\n"
+                  "  a: { module: { name: fx-echo, version: \"0.1.0\" } }\n",
+                  report);
+    ASSERT_EQ(report.diagnostics.size(), 2u) << report.to_text();
+    const auto& descriptor = report.diagnostics[0];
+    EXPECT_EQ(descriptor.code, ErrorCode::CONFIG_INVALID);
+    EXPECT_EQ(descriptor.location.pointer, "/inputs/source/descriptor");
+    EXPECT_EQ(descriptor.location.line, 9);
+    EXPECT_NE(descriptor.message.find("not a json-document input"), std::string::npos)
+        << descriptor.message;
+    const auto& columns = report.diagnostics[1];
+    EXPECT_EQ(columns.code, ErrorCode::CONFIG_INVALID);
+    EXPECT_EQ(columns.location.pointer, "/inputs/source/columns");
+    EXPECT_EQ(columns.location.line, 10);
+    EXPECT_NE(columns.message.find("columns can only be remapped for an observation-csv input"),
+              std::string::npos)
+        << columns.message;
+    EXPECT_TRUE(config.inputs.at("source").columns.empty());
+}
+
+// Beside an observation-csv input's descriptor the columns are refused once, as a whole: their
+// entries are not read, so a bad entry adds no second diagnostic.
+TEST(Config, ColumnsBesideADescriptorAreRefusedOnce) {
+    ScratchDir scratch;
+    ValidationReport report;
+    const WorkflowConfig config =
+        load_text(scratch.path(),
+                  "kind: workflow-config\n"
+                  "format_version: \"0.1.0\"\n"
+                  "workflow: { name: test.single, version: \"0.1.0\" }\n"
+                  "inputs:\n"
+                  "  source:\n"
+                  "    source: observation-csv\n"
+                  "    descriptor: target.json\n"
+                  "    columns: { no_such_column: val }\n"
+                  "steps:\n"
+                  "  a: { module: { name: fx-echo, version: \"0.1.0\" } }\n",
+                  report);
+    ASSERT_EQ(report.diagnostics.size(), 1u) << report.to_text();
+    EXPECT_EQ(report.diagnostics[0].code, ErrorCode::CONFIG_INVALID);
+    EXPECT_EQ(report.diagnostics[0].location.pointer, "/inputs/source/columns");
+    EXPECT_NE(report.diagnostics[0].message.find("columns cannot be given beside a descriptor"),
+              std::string::npos)
+        << report.diagnostics[0].message;
+    EXPECT_TRUE(config.inputs.at("source").columns.empty());
+}
+
+TEST(Config, AnInputWithoutADescriptorHasNone) {
+    ScratchDir scratch;
+    ValidationReport report;
+    const WorkflowConfig config = load_text(scratch.path(), kMinimal, report);
+    ASSERT_TRUE(report.ok()) << report.to_text();
+    EXPECT_TRUE(config.inputs.at("source").descriptor.empty());
 }

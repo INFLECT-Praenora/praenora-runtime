@@ -1,0 +1,37 @@
+{
+  "kind": "module-manifest",
+  "format_version": "@PRAENORA_MODULE_MANIFEST_FORMAT_VERSION@",
+  "module": {
+    "name": "@PRAENORA_MODULE_NAME@",
+    "version": "@PRAENORA_MODULE_VERSION@",
+    "summary": "Test fixture: simulates a model through the simulation core service praenora.sim-core@0."
+  },
+  "abi": { "major": @PRAENORA_ABI_MAJOR@, "minor": @PRAENORA_ABI_MINOR@ },
+  "pmp_version": "@PRAENORA_PMP_VERSION@",
+  "sdk_version": "@PRAENORA_SDK_VERSION@",
+  "library": { "path": "@PRAENORA_MODULE_LIBRARY_FILE@" },
+  "platform": { "os": "@PRAENORA_MODULE_OS@", "arch": "@PRAENORA_MODULE_ARCH@" },
+  "capabilities": @PRAENORA_MODULE_CAPABILITIES_JSON@,
+  "requires": @PRAENORA_MODULE_REQUIRES_JSON@,
+  "parameters_schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "engine": { "type": "string", "minLength": 1 },
+      "observables": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+      "model": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string" },
+          "text": { "type": "string" },
+          "id": { "type": "string" }
+        },
+        "required": ["kind"],
+        "additionalProperties": false,
+        "default": { "kind": "composite", "id": "test.decay" }
+      }
+    },
+    "additionalProperties": false
+  },
+  "tests": { "vectors": "@PRAENORA_MODULE_TEST_VECTORS@" }
+}

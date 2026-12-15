@@ -7,14 +7,33 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace praenora::detail {
+
+// The time a check spends validating against schemas: added up in `total`, and, when `spans` is
+// set (the timing profile), each validation's start and end appended to it.
+struct ValidationTime {
+    using Clock = std::chrono::steady_clock;
+
+    std::chrono::nanoseconds total{0};
+    std::vector<std::pair<Clock::time_point, Clock::time_point>>* spans = nullptr;
+
+    // One validation, from `start` to `end`.
+    void add(Clock::time_point start, Clock::time_point end) {
+        total += std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
+        if (spans != nullptr) {
+            spans->emplace_back(start, end);
+        }
+    }
+};
 
 // Why a result is not acceptable: what is wrong, in words that follow "it" or name an output (for
 // example "it lacks the required output 'out'"), the JSON pointer into the result, and the
@@ -45,12 +64,14 @@ nlohmann::json issues_json(const std::vector<SchemaIssue>& issues);
 // satisfies pmp-result, it names only output ports of the capability, it holds every required
 // one, and, with `validate_payloads`, each output's data satisfies its port's message type
 // (`type_of`). Returns the first problem; nullopt, with `accepted` filled in, when the result is
-// acceptable.
+// acceptable. `validation`, when given, has each validation of an output's data against its
+// message type added to it.
 std::optional<ResultProblem> check_invoke_result(const std::string& result,
                                                  const CapabilityDef& capability,
                                                  bool validate_payloads,
                                                  const PortTypeLookup& type_of,
-                                                 AcceptedResult& accepted);
+                                                 AcceptedResult& accepted,
+                                                 ValidationTime* validation = nullptr);
 
 } // namespace praenora::detail
 

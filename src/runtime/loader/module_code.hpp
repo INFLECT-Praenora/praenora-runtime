@@ -5,6 +5,7 @@
 #ifndef PRAENORA_RUNTIME_LOADER_MODULE_CODE_HPP
 #define PRAENORA_RUNTIME_LOADER_MODULE_CODE_HPP
 
+#include "instance/call_timing.hpp"
 #include "loader/output_sink.hpp"
 
 #include <praenora/sdk/abi.h>
@@ -15,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace praenora::detail {
 
@@ -46,11 +48,26 @@ public:
 // module host whose process ended or broke its channel during the call (or before it), the details
 // of that crash, a JSON object's text ({"phase", "signal", "signal_name"}, {"phase", "exit_code"},
 // {"phase", "reason": "protocol"} or {"phase", "reason": "ended"}), with status
-// PRAENORA_STATUS_INTERNAL.
+// PRAENORA_STATUS_INTERNAL. `timing`: where the call's time went (instance/call_timing.hpp). Code
+// in this process reads the clock just before and just after the module's function; code in a
+// module host (ChildModule) fills it from the call's timing report, placed on this process's clock;
+// without a usable report (one missing or dropped, or a crash) the module's instants stay empty, so
+// the module's own time is unknown, as they do when the module host refused the call.
 struct CodeStatus {
     praenora_status status = PRAENORA_STATUS_OK;
     std::optional<std::string> crash;
+    CallTiming timing{};
 };
+
+// A CodeStatus of `status` and `crash`, with no timing: what a call came to that never reached the
+// module's function, or whose code measured nothing.
+inline CodeStatus code_status(praenora_status status,
+                              std::optional<std::string> crash = std::nullopt) {
+    CodeStatus result;
+    result.status = status;
+    result.crash = std::move(crash);
+    return result;
+}
 
 class ModuleCode {
 public:

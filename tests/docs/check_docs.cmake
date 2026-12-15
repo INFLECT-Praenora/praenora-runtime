@@ -7,12 +7,14 @@
 #      docs/specs/error-taxonomy.md;
 #   2. every spec/schemas/*.json file name appears in docs/specs/protocol.md;
 #   3. every docs/adr/ADR-*.md is linked from the index in docs/adr/README.md;
-#   4. every relative Markdown link "](path)" in README.md, AGENTS.md and docs/**/*.md resolves to
+#   4. every relative Markdown link "](path)" in README.md, AGENTS.md, docs/**/*.md and the example
+#      workflow's examples/workflows/estimate-predict/README.md (whose installed copy names
+#      the documentation URL instead of ../../../docs/, examples/CMakeLists.txt) resolves to
 #      an existing file or directory: the anchor (#...) is stripped, URLs (a scheme such as
 #      https:) and links to an anchor of the same document are skipped, and so are fenced code
 #      blocks and inline code spans, which hold no links. A code fence that a file never closes
 #      is a problem, since it would hide the rest of the file from the check;
-#   5. the open-questions register (docs/open-questions.md) has at least 32 rows.
+#   5. the open-questions register (docs/open-questions.md) has at least 33 rows.
 # Every check runs, and each one that finds nothing to check (no error code, schema file, ADR,
 # link or row) reports that as a problem rather than passing. Each problem is printed on its own
 # line, naming the file and the missing item or the broken link (with its line); the script then
@@ -124,7 +126,7 @@ message("docs.consistency: check 3: ${adr_count} ADRs looked for in the index of
 # handling changes the lines.
 file(GLOB_RECURSE doc_files RELATIVE "${root}" "${root}/docs/*.md")
 list(SORT doc_files)
-set(markdown_files README.md AGENTS.md ${doc_files})
+set(markdown_files README.md AGENTS.md ${doc_files} examples/workflows/estimate-predict/README.md)
 set(link_count 0)
 foreach(relative IN LISTS markdown_files)
     _read(text "${relative}")
@@ -178,14 +180,15 @@ foreach(relative IN LISTS markdown_files)
 endforeach()
 list(LENGTH markdown_files markdown_count)
 if(link_count EQUAL 0)
-    _problem("no relative links found in README.md, AGENTS.md and docs/**/*.md")
+    _problem("no relative links found in README.md, AGENTS.md, docs/**/*.md and the example "
+        "workflow's README.md")
 endif()
 message("docs.consistency: check 4: ${link_count} relative links checked in ${markdown_count} "
     "files")
 
 # Check 5: the open-questions register.
 set(register "docs/open-questions.md")
-set(minimum_rows 32)
+set(minimum_rows 33)
 _read(register_text "${register}")
 string(REGEX MATCHALL "\n\\| OQ-[0-9]+ \\|" rows "\n${register_text}")
 list(LENGTH rows row_count)

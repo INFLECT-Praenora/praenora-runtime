@@ -1,0 +1,13 @@
+# Two rows of ../early-rows/obs.csv are before the run's start, so validation warns once, and
+# fx-fail fails its first invocation: the failed run's error document keeps the warning (CLI
+# tests cli.run.rows_before_start_failed and cli.run.rows_before_start_failed_json).
+kind: workflow-config
+format_version: "0.1.0"
+workflow: { name: test.single, version: "0.1.0" }
+run: { ticks: 2 }
+inputs:
+  source: { source: observation-csv, path: ../early-rows/obs.csv }
+steps:
+  a:
+    module: { name: fx-fail, version: "0.1.0" }
+    parameters: { phase: invoke, at_invocation: 1 }

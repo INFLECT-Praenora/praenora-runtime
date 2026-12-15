@@ -6,6 +6,7 @@
 #include "document/json_util.hpp"
 #include "document/schema.hpp"
 
+#include "schema_fixtures.hpp"
 #include "test_support.hpp"
 
 #include <praenora/runtime/error.hpp>
@@ -131,6 +132,49 @@ TEST(Catalog, EntryViolatingItsSchemaIsSchemaViolation) {
         EXPECT_EQ(error.code(), ErrorCode::SCHEMA_VIOLATION);
         EXPECT_NE(std::string(error.what()).find("broken.json"), std::string::npos) << error.what();
         EXPECT_NE(error.location().file.find("broken.json"), std::string::npos);
+    }
+}
+
+// A message type's schema that cannot be compiled because its thread cannot be started is a
+// resource error of the host: the entry is not called a schema violation.
+TEST(Catalog, ThreadThatCannotBeStartedIsNotASchemaViolation) {
+    const auto dir = praenora::test::utf8_path(PRAENORA_TEST_CATALOG_DIR);
+    // Loading it once compiles the schemas of the entry kinds, which the registry keeps.
+    EXPECT_FALSE(Catalog::load({dir}).entries().empty());
+    const praenora::test::SchemaThreadsCannotStart no_threads;
+    try {
+        (void)Catalog::load({dir});
+        FAIL() << "expected RESOURCE_EXHAUSTED";
+    } catch (const Error& error) {
+        EXPECT_EQ(error.code(), ErrorCode::RESOURCE_EXHAUSTED) << error.what();
+        const std::string what = error.what();
+        EXPECT_NE(what.find("cannot be compiled"), std::string::npos) << what;
+        EXPECT_EQ(what.find("does not compile"), std::string::npos) << what;
+    }
+}
+
+// A message type may declare 2020-12 (with $defs and a reference), as long as AsyncAPI 3.0.0 can
+// express it: the export inlines references and drops keywords beside them, and has no tuples.
+TEST(Catalog, MessageTypeSchemaMayBe202012) {
+    const Catalog catalog = Catalog::load({praenora::test::fixture_path("catalog-2020")});
+    const auto* type = catalog.find_message_type("test.modern", kV010);
+    ASSERT_NE(type, nullptr);
+    ASSERT_NE(type->compiled, nullptr);
+    EXPECT_TRUE(type->compiled->validate(json::parse(R"({"name": "x"})")).empty());
+    EXPECT_FALSE(type->compiled->validate(json::parse(R"({"name": ""})")).empty());
+    EXPECT_FALSE(type->compiled->validate(json::parse(R"({"name": 1})")).empty());
+}
+
+TEST(Catalog, MessageTypeSchemaBeyondAsyncApiIsSchemaViolation) {
+    try {
+        (void)Catalog::load({praenora::test::fixture_path("catalog-bad/asyncapi-subset")});
+        FAIL() << "expected SCHEMA_VIOLATION";
+    } catch (const Error& error) {
+        EXPECT_EQ(error.code(), ErrorCode::SCHEMA_VIOLATION);
+        const std::string message = error.what();
+        EXPECT_NE(message.find(": /properties/pair (prefixItems)"), std::string::npos) << message;
+        EXPECT_NE(error.location().file.find("0.1.0.json"), std::string::npos);
+        EXPECT_EQ(error.location().pointer, "/schema");
     }
 }
 

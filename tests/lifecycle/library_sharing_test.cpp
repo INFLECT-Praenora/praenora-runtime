@@ -164,6 +164,7 @@ TEST(Lifecycle, WaitForTheLibraryIsNotPartOfTheDeadline) {
     }
     EXPECT_EQ(b_result.outcome, CallOutcome::succeeded) << b_result.error_json;
     EXPECT_LT(b_result.duration, milliseconds(300)); // the call itself, without the wait
+    EXPECT_GE(b_result.library_wait, milliseconds(300)); // the wait, apart
 }
 
 TEST(Lifecycle, StopEndsTheWaitForTheLibrary) {
@@ -197,6 +198,8 @@ TEST(Lifecycle, StopEndsTheWaitForTheLibrary) {
     EXPECT_EQ(b_result.outcome, CallOutcome::cancelled);
     EXPECT_EQ(b_result.status, PRAENORA_STATUS_CANCELLED);
     EXPECT_FALSE(b_result.called);
+    EXPECT_GT(b_result.library_wait.count(), 0); // the wait it had, and nothing more
+    EXPECT_EQ(b_result.duration.count(), 0);
     EXPECT_EQ(a_result.outcome, CallOutcome::succeeded) << a_result.error_json;
     EXPECT_TRUE(a_result.called);
 }
@@ -239,8 +242,8 @@ TEST(Lifecycle, CallsBehindAnAbandonedCallAreRefusedUntilItReturns) {
     bool kept = false;
     for (const json& event : logs.events()) {
         const json& attributes = event.at("attributes");
-        if (attributes.value("event", std::string()) == "instance.kept" &&
-            attributes.value("step", std::string()) == "b") {
+        if (attributes.value("praenora.event", std::string()) == "instance.kept" &&
+            attributes.value("praenora.step", std::string()) == "b") {
             kept = true;
             EXPECT_NE(event.value("body", std::string()).find("invoke by step 'a'"),
                       std::string::npos)

@@ -52,6 +52,13 @@ implements: a later minor only appends functions to the table (and fields to the
 [Evolution](#evolution)), and a module uses an appended function only when `struct_size` covers it.
 The table lives until the process ends.
 
+In a run, the table a module receives, in the runtime's process or in a module host, is that
+process's forwarding table of the provider's ([runtime-services.md](runtime-services.md#timing)):
+the same header, every function
+calling the provider's with the same arguments and returning its result, timed for the run's
+status and timing profile. It too lives until the process ends. A table whose header is not the one
+the runtime was built with, and the tables of the contract checks, are the provider's own.
+
 ## The table
 
 The header is authoritative; this is its declaration, without comments:

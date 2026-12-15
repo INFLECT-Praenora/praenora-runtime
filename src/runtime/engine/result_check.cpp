@@ -6,6 +6,7 @@
 
 #include <praenora/runtime/error.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <vector>
 
@@ -55,7 +56,8 @@ std::optional<ResultProblem> check_invoke_result(const std::string& result,
                                                  const CapabilityDef& capability,
                                                  bool validate_payloads,
                                                  const PortTypeLookup& type_of,
-                                                 AcceptedResult& accepted) {
+                                                 AcceptedResult& accepted,
+                                                 ValidationTime* validation) {
     json document;
     try {
         document = parse_json_text(result, "result");
@@ -100,7 +102,12 @@ std::optional<ResultProblem> check_invoke_result(const std::string& result,
         const json& data = output->at("data");
         if (validate_payloads) {
             const MessageTypeDef& type = type_of(def);
-            if (const auto issues = type.compiled->validate(data); !issues.empty()) {
+            const auto validating = std::chrono::steady_clock::now();
+            const auto issues = type.compiled->validate(data);
+            if (validation != nullptr) {
+                validation->add(validating, std::chrono::steady_clock::now());
+            }
+            if (!issues.empty()) {
                 return ResultProblem{
                     "output " + quoted(port) + " does not satisfy its message type " +
                         identity(type.id, type.version) + ": " + issues.front().pointer + ": " +

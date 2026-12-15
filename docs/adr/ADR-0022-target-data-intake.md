@@ -4,6 +4,7 @@
 - Date: 2026-11-10
 - Supersedes: none
 - Superseded by: none
+- Amended by: [ADR-0048](ADR-0048-target-descriptor-intake.md) (the `ode-uq-spec` target descriptor is read, as an option)
 
 ## Context
 
@@ -14,7 +15,7 @@ Target data must enter the workflow deterministically and reproducibly. Reading 
 The runtime owns input sources, bound in the configuration `inputs` section.
 - **`observation-csv`:** UTF-8 CSV per RFC 4180 with a header row; column names as in `ode-uq-spec` (required `series_id`, `variable_id`, `time`, `value`), with optional header remapping. `missing=true` or an empty value becomes `value: null`. A row that breaks field rules is `TARGET_DATA_INVALID` naming file and line. Rows are stably sorted by (`time`, `series_id`, `variable_id`, `observation_id`, original row index). Each tick's batch holds rows whose `time` falls in that tick's window; an empty batch is still a batch. The source is exhausted once the window start passes the last row's time. Numbers are parsed independent of the global locale. The file's SHA-256 is part of the fingerprint.
 - **`json-document`:** delivers the same payload every tick for static inputs; it is validated against the port's message type and its digest is part of the fingerprint.
-- Units are labels only (OQ-18). Replay only: no real-time pacing and no streaming (OQ-8). The `ode-uq-spec` target descriptor is not read in the MVP (OQ-15).
+- Units are labels only (OQ-18). Replay only: no real-time pacing and no streaming (OQ-8). An `observation-csv` input may name an `ode-uq-spec` target descriptor, which gives its dialect, column mapping, variables, roles and duplicate policy ([ADR-0048](ADR-0048-target-descriptor-intake.md)); without one the input is read as described here (OQ-15).
 - A run with an output directory writes `run-record.json`, `outputs/<port>.jsonl`, and optional trace, status and log files, all UTF-8 with `\n` endings, in binary mode; outputs and trace are byte-deterministic.
 
 ### Builder notes (Proposed)
@@ -30,6 +31,7 @@ The runtime owns input sources, bound in the configuration `inputs` section.
 - A `json-document` input may be JSON or YAML, chosen by the file's extension like every document. A payload that violates the message type is `INPUT_BINDING_INVALID`, located at the first problem in the document, with every problem in `details`. Its `replay()` is false and `exhausted_after()` always true: a static source never holds data back, so it never keeps a run going.
 - A missing or unreadable data file is `TARGET_DATA_INVALID` (located at `/inputs/<name>/path` when the file does not exist), like the other data problems found during validation, so `praenora validate` exits with 3. `TARGET_DATA_UNAVAILABLE` is kept for data that cannot be read during a run.
 - Later: [ADR-0031](ADR-0031-raise-the-reserved-error-codes.md) reports a data file that does not exist, is not a file or cannot be read as `TARGET_DATA_UNAVAILABLE` (located at `/inputs/<name>/path` when the file does not exist, is not a file or its status cannot be read, and at the file when it cannot be opened or read); `praenora validate` still exits with 3. `TARGET_DATA_INVALID` keeps what an observation CSV holds and its size limit.
+- Rows before the run's start: a row whose `time` is before `run.time.start` lies in no window, so it was never delivered, silently. A source now counts such rows when it is built and validation reports one warning for the input (severity warning, code `TARGET_DATA_INVALID`, located at the CSV file and the line of the first such row in the file, the message giving how many of how many rows and the first row's time). The warning does not make the configuration invalid, `praenora validate` still exits with 0 and prints it, and `praenora run` and `Workflow::diagnostics()` give the same warnings (the tool prints them to standard error when it opens the run, and with `--json` puts them into `result.diagnostics` of a run that completes and into the error document's `diagnostics` of one that fails or is stopped). The control API answers them too, `GET /v0/runs/{id}/diagnostics`, their paths named by placeholders (`Workflow::diagnostics_json(PathForm::placeholders)`), and `praenora serve` prints those of each run it opens to standard error ([control-api.md](../specs/control-api.md#the-diagnostics-of-a-run)). The run record holds the counts in `execution.inputs.<input>` (`rows_total`, `rows_before_start`), outside the hashed reproducibility section ([reproducibility.md](../specs/reproducibility.md#run-record)). The mechanism is general: an `InputSource` has `notes()` (warnings found while it was built, one diagnostic per kind of finding, naming the count and the first case) and `counts()`; a `json-document` source has neither.
 - An observation CSV file may hold at most 256 MiB (268435456 bytes, the size limit of a module's output), so that CSV parsing, like the parsing of documents, has a maximum size. The file's size is checked before it is read, and the bytes read are checked again in case the file grew meanwhile; a larger file is `TARGET_DATA_INVALID`, located at the file ("the observation CSV is too large: N bytes; the limit is 268435456 bytes (256 MiB)"). The limit is `kMaxObservationCsvBytes` (`io/input_source.hpp`); `make_observation_csv_source()` takes it as a parameter, which only tests lower. A `json-document` input is a document and keeps the documents' 16 MiB.
 
 ## Alternatives considered
@@ -37,7 +39,7 @@ The runtime owns input sources, bound in the configuration `inputs` section.
 - **Modules read their own data.** Hides inputs from the fingerprint and from validation.
 - **Streaming or live sources.** Needs pacing and ordering semantics (OQ-8).
 - **Unit-aware conversion in the runtime.** Large scope (OQ-18).
-- **Reading only `ode-uq-spec` target descriptors.** Defers the simple CSV case the examples need.
+- **Reading only `ode-uq-spec` target descriptors.** Defers the simple CSV case the examples need. ([ADR-0048](ADR-0048-target-descriptor-intake.md) reads the descriptor as an addition, which keeps the simple case.)
 
 ## Consequences
 

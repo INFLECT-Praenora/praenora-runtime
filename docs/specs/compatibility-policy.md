@@ -1,6 +1,6 @@
 # Versioning and compatibility policy
 
-- **Version:** applies to runtime 0.2.0, SDK 0.2.0, PMP 0.1.0, ABI 0.0, the provider interface 0.0,
+- **Version:** applies to runtime 0.3.0, SDK 0.2.0, PMP 0.1.0, ABI 0.0, the provider interface 0.0,
   the simulation service 0.0 and the document formats `module-manifest` and `run-record` at 0.2.0
   and every other kind at 0.1.0
 - **Status:** Normative, MVP. Semantic versions for the packages and an ABI version independent of
@@ -19,7 +19,7 @@ and identity.
 
 | Item | Scheme | Current | Declared in | Rule the runtime enforces |
 |---|---|---|---|---|
-| Runtime package | SemVer | 0.2.0 | `project(VERSION)` in the top-level `CMakeLists.txt` | None; reported by `praenora version` and recorded in the run record. |
+| Runtime package | SemVer | 0.3.0 | `project(VERSION)` in the top-level `CMakeLists.txt` | None; reported by `praenora version` and recorded in the run record. |
 | Module SDK | SemVer | 0.2.0 | `cmake/PraenoraVersions.cmake`, published in the generated `praenora/sdk/version.h` | None for compatibility. A module's manifest and `describe()` report it and agree on it ([manifest.md](manifest.md#identity-check)); the run record holds the manifest's. |
 | Module ABI | `major.minor` | 0.0 | [`abi.h`](../../include/praenora/sdk/abi.h); the table header; the manifest's `abi` | The major is equal; the minor is negotiated. A module's manifest and `describe()` report the same `abi` ([manifest.md](manifest.md#identity-check)). |
 | Protocol (PMP) | SemVer | 0.1.0 | `cmake/PraenoraVersions.cmake`; `pmp_version` in manifests and ABI documents | Same compatibility class and not newer than the runtime's, from the manifest. A module's manifest and `describe()` report the same version ([manifest.md](manifest.md#identity-check)). |
@@ -30,6 +30,7 @@ and identity.
 | Service providers | SemVer | the provider's | the provider manifest's `provider.version` and `describe()` | Its `runtime_version` equals the runtime's version. |
 | Simulation service `praenora.simulation` | `major.minor` | 0.0 | [`simulation.h`](../../include/praenora/sdk/simulation.h); the table header; a provider manifest's `services` | A requirement is satisfied by the same major at a minor of at least the required one; a module uses only the functions that the table's `struct_size` covers ([simulation-service.md](simulation-service.md#evolution)). |
 | Model conversion service `praenora.model-conversion` | `major.minor` | 0.0 | [`model_conversion.h`](../../include/praenora/sdk/model_conversion.h); the table header; a provider manifest's `services` | As for the simulation service ([model-conversion-service.md](model-conversion-service.md#evolution)). |
+| Simulation core service `praenora.sim-core` | `major.minor` | 0.0 | [`sim_core.h`](../../include/praenora/sdk/sim_core.h); the table header; a provider manifest's `services` | As for the simulation service ([sim-core-service.md](sim-core-service.md#evolution)). |
 
 `praenora version --json` prints `{"ok": true, "result": ...}`, whose `result` holds the runtime,
 SDK, PMP and ABI versions and the format version of every document kind that carries
@@ -81,7 +82,7 @@ the manifest before loading holds for the library.
 
 ### Document formats
 
-- A document is read with the schema of its `format_version`'s major and minor: runtime 0.2.0 reads
+- A document is read with the schema of its `format_version`'s major and minor: runtime 0.3.0 reads
   format `0.1.x` of every kind, and `0.2.x` of `module-manifest` and `run-record`, and nothing else
   (`FORMAT_VERSION_UNSUPPORTED`, naming the formats it reads). `praenora schema list` prints the
   embedded schemas.
@@ -155,7 +156,7 @@ schemas, catalog entries and this repository's modules included
 ([AGENTS.md](../../AGENTS.md#change-rules)). One version is exempt: the runtime package's,
 `project(VERSION)` in `CMakeLists.txt`, is raised when a release is made, by the maintainers'
 decision, following [releasing.md](../releasing.md#release-procedure) (the row "A runtime release"
-below); the first release, v0.2.0, is made at the current version without a raise. Every other
+below); the first release, v0.2.0, was made at the current version without a raise. Every other
 version stays frozen. Until versions are bumped again, only these rules wait:
 the pre-1.0 convention ([Semantic versions](#semantic-versions)), the "Version to bump" column
 below, the rule that a change to what a schema accepts is a new format version, the rule that a
@@ -175,11 +176,11 @@ above, which the runtime enforces whatever the versions.
 | A change to the model conversion service | `PRAENORA_MODEL_CONVERSION_SERVICE_MAJOR` (breaking) or `PRAENORA_MODEL_CONVERSION_SERVICE_MINOR` (appended functions, optional option and report fields) in [`model_conversion.h`](../../include/praenora/sdk/model_conversion.h), and the SDK version | An ADR; [model-conversion-service.md](model-conversion-service.md) and the service checks together. |
 | A runtime release | `project(VERSION)` | Rebuilt service providers: a provider is usable only with the runtime version it was built with. |
 
-- The runtime's shared library carries `VERSION` 0.2.0 and `SOVERSION` 0.2
-  (`libpraenora_runtime.0.2.dylib` on macOS); in a Python wheel its `VERSION` is its `SOVERSION`,
+- The runtime's shared library carries `VERSION` 0.3.0 and `SOVERSION` 0.3
+  (`libpraenora_runtime.0.3.dylib` on macOS); in a Python wheel its `VERSION` is its `SOVERSION`,
   so the wheel holds one file and no link ([python.md](../python.md#building-a-wheel)), and its
-  Mach-O current version stays 0.2.0. The installed CMake package checks versions with
-  `SameMinorVersion` while the version is 0.x, so `find_package(Praenora 0.2)` accepts every 0.2.z.
+  Mach-O current version stays 0.3.0. The installed CMake package checks versions with
+  `SameMinorVersion` while the version is 0.x, so `find_package(Praenora 0.3)` accepts every 0.3.z.
 - The C++ API is source-compatible under SemVer but not binary-stable across compilers. The only
   binary-stable interface is the module ABI.
 - **Deprecation.** A feature is deprecated in one release before it is removed in the next breaking

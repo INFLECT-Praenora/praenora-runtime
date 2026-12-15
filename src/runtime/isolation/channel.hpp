@@ -44,7 +44,8 @@ enum class FrameKind : std::uint32_t {
     load = 2,         // JSON {"manifest", "manifest_sha256", "library_sha256" (or null),
                       //  "providers": [{"manifest", "manifest_sha256", "library",
                       //  "library_sha256", "services": [{"name", "major", "minor"}],
-                      //  "log_level"}]}
+                      //  "log_level"}], "share_compiled_models", "sandbox",
+                      //  "temporary_directory" (or null), "timing_events"}
     create = 3,       // a call: u64 output limit, u64 error limit, i32 log threshold, u8 cancelled,
     initialize = 4,   // then the call's document; the id numbers the call
     invoke = 5,       //
@@ -73,6 +74,9 @@ enum class FrameKind : std::uint32_t {
     store_save = 25,    // u32 provider, u32 key size, that many bytes of key, then the entry
     store_refused = 26, // u32 provider, u64 key size, u64 entry size, then the key's first bytes
                         // (at most kMaxCompiledModelKeyBytes): a save the module host refused
+    // What the module host measured of a call, just before the call's result: JSON
+    // (isolation/timing_report.hpp); the id is the call's.
+    timing = 27,
 };
 
 // The kind's name ("hello", "invoke", "load_failed", ...), or nullptr for a value that names no
@@ -91,6 +95,9 @@ inline constexpr std::size_t kMaxServiceNameBytes = std::size_t{4} << 10;
 // The longest attributes of a provider's log record that the module host passes on; a record with
 // longer ones goes without them.
 inline constexpr std::size_t kMaxLogAttributesBytes = std::size_t{64} << 10;
+// The largest timing report of one call (FrameKind::timing); the module host leaves out the
+// timed events that would not fit, and counts them as dropped.
+inline constexpr std::size_t kMaxTimingReportBytes = std::size_t{1} << 20;
 
 struct Frame {
     FrameKind kind = FrameKind::hello;

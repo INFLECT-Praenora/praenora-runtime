@@ -7,24 +7,27 @@
 #   below, and nothing is downloaded.
 # - With PRAENORA_FETCH_DEPENDENCIES=ON, FetchContent first tries the same find_package() call and
 #   downloads only what is missing, at the pinned commits below.
-# - With PRAENORA_FETCH_JSON_SCHEMA_VALIDATOR=ON, json-schema-validator is built in this tree
-#   from its pinned sources, without looking for an installed one, so the flags of the build
-#   (the sanitizers' in particular, which cmake/PraenoraSanitizers.cmake has already added) reach
-#   it. FetchContent downloads the sources unless the cache variable
-#   FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON_SCHEMA_VALIDATOR names a local copy. The other
-#   dependencies come as they would without the option.
+# - jsoncons (the JSON Schema validator) is header-only, so it is compiled with the flags of the
+#   build, the sanitizers' in particular. Fetched, it is not built as a project: only its sources
+#   are downloaded and a target for its include directory is defined here, because its own
+#   CMakeLists.txt has install rules that cannot be switched off (ADR-0017).
 # - GoogleTest is needed only when PRAENORA_BUILD_TESTS is ON.
 # - When the cache variable PRAENORA_RUNTIME_DEPS is defined, as the ci-* presets of
 #   CMakePresets.json define it, from the environment variable of that name, it must be the
 #   absolute path of a dependency bundle (a directory that holds praenora-runtime-deps.json), or
 #   the configuration stops before any dependency is looked up: those presets' CMAKE_PREFIX_PATH,
 #   LLVM_INSTALL_PREFIX and PRAENORA_THIRD_PARTY_LICENSE_DIRS name the bundle's directories. A
-#   tree that does not define it is not checked.
+#   tree that does not define it is not checked. Likewise, with PRAENORA_WITH_PYTHON_ENVIRONMENT,
+#   the cache variable PRAENORA_RUNTIME_PYENV, when defined, must be the absolute path of a Python
+#   environment bundle (a directory that holds praenora-runtime-pyenv.json), whose CMake package
+#   those presets name in PraenoraRuntimePyenv_DIR (cmake/PraenoraPythonEnvironment.cmake finds it
+#   after the dependencies).
 #
 # Afterwards these targets exist: nlohmann_json::nlohmann_json,
-# nlohmann_json_schema_validator::validator (IMPORTED when it is an installed library),
-# yaml-cpp::yaml-cpp, the spdlog target named by PRAENORA_SPDLOG_TARGET and, with tests,
-# GTest::gtest and GTest::gtest_main. One status line per dependency reports its version and where
+# jsoncons::jsoncons (IMPORTED when it is an installed package),
+# yaml-cpp::yaml-cpp, the spdlog target named by PRAENORA_SPDLOG_TARGET, cpp-httplib's
+# httplib::httplib and the internal praenora_httplib (below) and, with tests, GTest::gtest and
+# GTest::gtest_main. One status line per dependency reports its version and where
 # it came from. PRAENORA_FETCHED_DEPENDENCIES lists, by their FetchContent names, the dependencies
 # that are built in this tree, which the runtime links statically (GoogleTest, which only the
 # tests link, left out), and PRAENORA_FETCHED_SOURCE_DIR_<name> holds the source directory of
@@ -36,12 +39,16 @@ include_guard(GLOBAL)
 
 # Minimum versions accepted from find_package(). yaml-cpp 0.8 is the tested minimum; 0.7 is
 # accepted too, because it exports only the unnamespaced yaml-cpp target, which the shim below
-# turns into yaml-cpp::yaml-cpp.
+# turns into yaml-cpp::yaml-cpp. jsoncons is not a minimum: find_package() asks for exactly this
+# version (EXACT), the only one the validator's adapter was tested with.
 set(PRAENORA_NLOHMANN_JSON_MIN_VERSION 3.11)
-set(PRAENORA_JSON_SCHEMA_VALIDATOR_MIN_VERSION 2.3)
+set(PRAENORA_JSONCONS_MIN_VERSION 1.10.0)
 set(PRAENORA_YAML_CPP_MIN_VERSION 0.7)
 set(PRAENORA_SPDLOG_MIN_VERSION 1.10)
 set(PRAENORA_GTEST_MIN_VERSION 1.11)
+# cpp-httplib: 0.67 is the only version built and tested. Its package accepts only the same minor
+# version (0.67.x), whatever newer one is installed.
+set(PRAENORA_HTTPLIB_MIN_VERSION 0.67)
 
 # praenora_copy_runtime_dlls(<target>)
 #
@@ -116,28 +123,34 @@ macro(praenora_find_dependencies)
                 "cmake/praenora_fetch_runtime_deps.cmake (docs/developer-guide.md).")
         endif()
     endif()
+    # Their Python environment bundle, checked here too, so that a missing one stops the
+    # configuration before anything is downloaded.
+    if(PRAENORA_WITH_PYTHON_ENVIRONMENT AND DEFINED CACHE{PRAENORA_RUNTIME_PYENV})
+        if(NOT IS_ABSOLUTE "${PRAENORA_RUNTIME_PYENV}" OR
+           NOT EXISTS "${PRAENORA_RUNTIME_PYENV}/praenora-runtime-pyenv.json")
+            message(FATAL_ERROR "PRAENORA_RUNTIME_PYENV ('${PRAENORA_RUNTIME_PYENV}') is not a "
+                "Python environment bundle: set the environment variable PRAENORA_RUNTIME_PYENV "
+                "to a bundle directory, for example with cmake -P "
+                "cmake/praenora_fetch_runtime_pyenv.cmake (docs/developer-guide.md).")
+        endif()
+    endif()
 
-    # Without PRAENORA_FETCH_DEPENDENCIES every dependency comes from find_package(), except
-    # json-schema-validator with PRAENORA_FETCH_JSON_SCHEMA_VALIDATOR, which is built below.
-    # nlohmann/json is found first, so the validator's own project finds the same package instead
-    # of downloading one.
+    # Without PRAENORA_FETCH_DEPENDENCIES every dependency comes from find_package().
     if(NOT PRAENORA_FETCH_DEPENDENCIES)
         find_package(nlohmann_json ${PRAENORA_NLOHMANN_JSON_MIN_VERSION} CONFIG REQUIRED)
-        if(NOT PRAENORA_FETCH_JSON_SCHEMA_VALIDATOR)
-            find_package(nlohmann_json_schema_validator
-                ${PRAENORA_JSON_SCHEMA_VALIDATOR_MIN_VERSION} CONFIG REQUIRED)
-        endif()
+        find_package(jsoncons ${PRAENORA_JSONCONS_MIN_VERSION} EXACT CONFIG REQUIRED)
         find_package(yaml-cpp ${PRAENORA_YAML_CPP_MIN_VERSION} CONFIG REQUIRED)
         find_package(spdlog ${PRAENORA_SPDLOG_MIN_VERSION} CONFIG REQUIRED)
+        find_package(httplib ${PRAENORA_HTTPLIB_MIN_VERSION} CONFIG REQUIRED)
         if(PRAENORA_BUILD_TESTS)
             find_package(GTest ${PRAENORA_GTEST_MIN_VERSION} CONFIG REQUIRED)
         endif()
         set(_praenora_gtest_package GTest)
     endif()
 
-    # The FetchContent names made available below (none without the two options).
+    # The FetchContent names made available below (none without the option).
     set(_praenora_fetched "")
-    if(PRAENORA_FETCH_DEPENDENCIES OR PRAENORA_FETCH_JSON_SCHEMA_VALIDATOR)
+    if(PRAENORA_FETCH_DEPENDENCIES)
         include(FetchContent)
 
         # Static dependencies are linked into the shared runtime, so fetched sub-projects build
@@ -155,13 +168,23 @@ macro(praenora_find_dependencies)
         # No install rules of the fetched projects: they are header-only or static libraries,
         # used privately by the shared runtime, so neither cmake --install nor a wheel may pick
         # up their headers, libraries or CMake files. The option names are the upstream projects'
-        # own (nlohmann/json, json-schema-validator, yaml-cpp, spdlog); json-schema-validator's
-        # were checked against its 2.4.1 sources, the others could not be checked without
-        # downloading the projects.
+        # own (nlohmann/json, yaml-cpp, spdlog); they could not be checked without downloading
+        # the projects. jsoncons is not built as a project (see its declaration below).
         set(JSON_Install OFF)
-        set(JSON_VALIDATOR_INSTALL OFF)
         set(YAML_CPP_INSTALL OFF)
         set(SPDLOG_INSTALL OFF)
+        # cpp-httplib is used header-only and without TLS, compression or its non-blocking
+        # name resolution: every option that would find and link another library, compile the
+        # header into a library, build its tests or install it is off (the names are those of
+        # its 0.67.0 sources).
+        foreach(_praenora_httplib_option IN ITEMS
+                USE_OPENSSL_IF_AVAILABLE USE_WOLFSSL_IF_AVAILABLE USE_MBEDTLS_IF_AVAILABLE
+                USE_ZLIB_IF_AVAILABLE USE_BROTLI_IF_AVAILABLE USE_ZSTD_IF_AVAILABLE
+                REQUIRE_OPENSSL REQUIRE_WOLFSSL REQUIRE_MBEDTLS REQUIRE_ZLIB REQUIRE_BROTLI
+                REQUIRE_ZSTD USE_NON_BLOCKING_GETADDRINFO COMPILE TEST INSTALL)
+            set(HTTPLIB_${_praenora_httplib_option} OFF)
+        endforeach()
+        unset(_praenora_httplib_option)
 
         # CMake 3.25 and newer treat the fetched headers as system headers.
         set(_praenora_fetch_system "")
@@ -169,25 +192,17 @@ macro(praenora_find_dependencies)
             set(_praenora_fetch_system SYSTEM)
         endif()
 
-        # json-schema-validator is looked for with find_package() first, as the others are, unless
-        # PRAENORA_FETCH_JSON_SCHEMA_VALIDATOR asks for it to be built here whatever is installed.
-        # That holds with FetchContent's default FETCHCONTENT_TRY_FIND_PACKAGE_MODE (OPT_IN): a
-        # user's ALWAYS makes FetchContent look for an installed validator all the same, unless
-        # FETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON_SCHEMA_VALIDATOR names a local copy (the status
-        # line then says "found at"), and NEVER makes the validator's own project fetch
-        # nlohmann/json too.
-        set(_praenora_validator_find
-            FIND_PACKAGE_ARGS ${PRAENORA_JSON_SCHEMA_VALIDATOR_MIN_VERSION} CONFIG)
-        if(PRAENORA_FETCH_JSON_SCHEMA_VALIDATOR)
-            set(_praenora_validator_find "")
-        endif()
-        FetchContent_Declare(nlohmann_json_schema_validator
-            GIT_REPOSITORY https://github.com/pboettch/json-schema-validator.git
-            GIT_TAG 9abddfa905bb4889cc4ae55f87adcaa71dd3bc23 # 2.4.1
+        # jsoncons is header-only. SOURCE_SUBDIR names a directory without a CMakeLists.txt, so
+        # FetchContent_MakeAvailable() downloads the sources and does not add jsoncons' project,
+        # whose install rules (the headers and a CMake package) cannot be switched off and which
+        # builds its tests unless JSONCONS_BUILD_TESTS is OFF: neither cmake --install nor a wheel
+        # may carry the headers (ADR-0017). The target is defined after the download.
+        FetchContent_Declare(jsoncons
+            GIT_REPOSITORY https://github.com/danielaparker/jsoncons.git
+            GIT_TAG 9e57e421285422d7aeeb5aa7dc839f6a19121ee6 # v1.10.0
+            SOURCE_SUBDIR include
             ${_praenora_fetch_system}
-            ${_praenora_validator_find})
-        unset(_praenora_validator_find)
-        set(_praenora_fetched nlohmann_json_schema_validator)
+            FIND_PACKAGE_ARGS ${PRAENORA_JSONCONS_MIN_VERSION} EXACT CONFIG)
         if(PRAENORA_FETCH_DEPENDENCIES)
             FetchContent_Declare(nlohmann_json
                 GIT_REPOSITORY https://github.com/nlohmann/json.git
@@ -204,6 +219,13 @@ macro(praenora_find_dependencies)
                 GIT_TAG 79524ddd08a4ec981b7fea76afd08ee05f83755d # v1.17.0
                 ${_praenora_fetch_system}
                 FIND_PACKAGE_ARGS ${PRAENORA_SPDLOG_MIN_VERSION} CONFIG)
+            # The tag v0.67.0. Upstream's tag `latest` points at the same commit today, but it
+            # moves; the pin is the commit.
+            FetchContent_Declare(httplib
+                GIT_REPOSITORY https://github.com/yhirose/cpp-httplib.git
+                GIT_TAG 7800c3dc5b33285cbb18baa5998de4ff7ef63515 # v0.67.0
+                ${_praenora_fetch_system}
+                FIND_PACKAGE_ARGS ${PRAENORA_HTTPLIB_MIN_VERSION} CONFIG)
             # The content is named googletest, not GTest: GoogleTest's own gtest project would
             # otherwise clash with the gtest_SOURCE_DIR variable that FetchContent sets.
             FetchContent_Declare(googletest
@@ -212,7 +234,7 @@ macro(praenora_find_dependencies)
                 ${_praenora_fetch_system}
                 FIND_PACKAGE_ARGS ${PRAENORA_GTEST_MIN_VERSION} CONFIG NAMES GTest)
 
-            set(_praenora_fetched nlohmann_json nlohmann_json_schema_validator yaml-cpp spdlog)
+            set(_praenora_fetched nlohmann_json jsoncons yaml-cpp spdlog httplib)
             if(PRAENORA_BUILD_TESTS)
                 list(APPEND _praenora_fetched googletest)
             endif()
@@ -221,13 +243,11 @@ macro(praenora_find_dependencies)
         # The fetched libraries are static, whatever a super-build's BUILD_SHARED_LIBS says: a
         # fetched shared library would be neither installed (the rules above are off) nor found
         # by an installed runtime. Each project's own shared-library option is set OFF (the names
-        # are the upstream projects'; only json-schema-validator's was checked, against its 2.4.1
-        # sources, the others could not be checked without downloading them), and
+        # are the upstream projects'; they could not be checked without downloading them), and
         # BUILD_SHARED_LIBS too, which some of them also follow, as a normal variable for these
         # projects only: it is unset right after them. This project never reads it.
         set(YAML_BUILD_SHARED_LIBS OFF)
         set(SPDLOG_BUILD_SHARED OFF)
-        set(JSON_VALIDATOR_SHARED_LIBS OFF)
         set(BUILD_SHARED_LIBS OFF)
         FetchContent_MakeAvailable(${_praenora_fetched})
         unset(BUILD_SHARED_LIBS)
@@ -254,13 +274,15 @@ macro(praenora_find_dependencies)
                 "minimum 0.8; it is used through the yaml-cpp target shim")
         endif()
     endif()
-    if(NOT TARGET nlohmann_json_schema_validator::validator)
-        if(NOT TARGET nlohmann_json_schema_validator)
-            message(FATAL_ERROR "json-schema-validator provides neither the "
-                "nlohmann_json_schema_validator::validator nor the "
-                "nlohmann_json_schema_validator target.")
+    # jsoncons fetched without find_package(): an interface target for its include directory.
+    if(NOT TARGET jsoncons::jsoncons)
+        if(NOT DEFINED jsoncons_SOURCE_DIR)
+            message(FATAL_ERROR "jsoncons provides no jsoncons::jsoncons target and was not "
+                "fetched.")
         endif()
-        add_library(nlohmann_json_schema_validator::validator ALIAS nlohmann_json_schema_validator)
+        add_library(jsoncons INTERFACE)
+        target_include_directories(jsoncons SYSTEM INTERFACE "${jsoncons_SOURCE_DIR}/include")
+        add_library(jsoncons::jsoncons ALIAS jsoncons)
     endif()
     # spdlog: the compiled library when available, otherwise the header-only target.
     if(TARGET spdlog::spdlog)
@@ -271,23 +293,65 @@ macro(praenora_find_dependencies)
         message(FATAL_ERROR "spdlog provides neither the spdlog::spdlog nor the "
             "spdlog::spdlog_header_only target.")
     endif()
+    # cpp-httplib, header-only: its package's form with the header compiled into a library
+    # (HTTPLIB_COMPILE, as some distributions build it) is refused. praenora_httplib carries only
+    # its include directory, as a system directory, and ws2_32 on Windows: none of its compile
+    # definitions (the build defines no CPPHTTPLIB_*_SUPPORT) and none of its link libraries.
+    # It defines one of its own, on POSIX systems other than macOS: CPPHTTPLIB_SEND_FLAGS, as
+    # MSG_NOSIGNAL, so that no write of cpp-httplib raises SIGPIPE, whatever the process's
+    # disposition of it (a peer that resets a connection must not end the process). Every source
+    # that includes httplib.h gets it through this target, so all of them agree. macOS's send()
+    # documents no MSG_NOSIGNAL: there the two clients set SO_NOSIGPIPE on their sockets
+    # (src/runtime/observability/otlp/http_client.cpp, src/server/client.cpp), and the server
+    # ignores SIGPIPE (cpp-httplib's Server does). Windows has no SIGPIPE.
+    if(NOT TARGET httplib::httplib)
+        message(FATAL_ERROR "cpp-httplib provides no httplib::httplib target.")
+    endif()
+    get_target_property(_praenora_httplib_type httplib::httplib TYPE)
+    if(NOT _praenora_httplib_type STREQUAL "INTERFACE_LIBRARY" OR
+       (DEFINED HTTPLIB_IS_COMPILED AND HTTPLIB_IS_COMPILED))
+        message(FATAL_ERROR "cpp-httplib at '${httplib_DIR}' is compiled into a library "
+            "(HTTPLIB_COMPILE, target type ${_praenora_httplib_type}), and praenora-runtime "
+            "uses it header-only: install it header-only (docs/platforms.md#cpp-httplib), or "
+            "configure with -DPRAENORA_FETCH_DEPENDENCIES=ON and "
+            "-DCMAKE_DISABLE_FIND_PACKAGE_httplib=ON to build it from its pinned commit.")
+    endif()
+    unset(_praenora_httplib_type)
+    if(NOT TARGET praenora_httplib)
+        get_target_property(_praenora_httplib_includes httplib::httplib
+            INTERFACE_INCLUDE_DIRECTORIES)
+        if(NOT _praenora_httplib_includes)
+            message(FATAL_ERROR "cpp-httplib's httplib::httplib names no include directory.")
+        endif()
+        add_library(praenora_httplib INTERFACE)
+        target_include_directories(praenora_httplib SYSTEM INTERFACE
+            ${_praenora_httplib_includes})
+        if(WIN32)
+            target_link_libraries(praenora_httplib INTERFACE ws2_32)
+        elseif(NOT APPLE)
+            target_compile_definitions(praenora_httplib INTERFACE
+                CPPHTTPLIB_SEND_FLAGS=MSG_NOSIGNAL)
+        endif()
+        unset(_praenora_httplib_includes)
+    endif()
 
     # The dependencies built in this tree, whose license files the installation holds.
     set(PRAENORA_FETCHED_DEPENDENCIES "")
     _praenora_record_fetched(nlohmann_json nlohmann_json::nlohmann_json)
-    _praenora_record_fetched(nlohmann_json_schema_validator
-        nlohmann_json_schema_validator::validator)
+    _praenora_record_fetched(jsoncons jsoncons::jsoncons)
     _praenora_record_fetched(yaml-cpp yaml-cpp::yaml-cpp)
     _praenora_record_fetched(spdlog ${PRAENORA_SPDLOG_TARGET})
+    _praenora_record_fetched(httplib httplib::httplib)
     unset(_praenora_fetched)
 
     _praenora_report_dependency(nlohmann_json nlohmann_json nlohmann_json 3.12.0
         nlohmann_json::nlohmann_json)
-    _praenora_report_dependency(nlohmann_json_schema_validator nlohmann_json_schema_validator
-        nlohmann_json_schema_validator 2.4.1 nlohmann_json_schema_validator::validator)
+    _praenora_report_dependency(jsoncons jsoncons jsoncons 1.10.0 jsoncons::jsoncons)
     _praenora_report_dependency(yaml-cpp yaml-cpp yaml-cpp 0.9.0 yaml-cpp::yaml-cpp)
     _praenora_report_dependency(spdlog spdlog spdlog 1.17.0 ${PRAENORA_SPDLOG_TARGET}
         "; target ${PRAENORA_SPDLOG_TARGET}")
+    _praenora_report_dependency(cpp-httplib httplib httplib 0.67.0 httplib::httplib
+        "; header-only")
     if(PRAENORA_BUILD_TESTS)
         _praenora_report_dependency(GTest ${_praenora_gtest_package} googletest 1.18.0 GTest::gtest)
     else()

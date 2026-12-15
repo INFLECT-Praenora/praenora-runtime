@@ -1,8 +1,9 @@
 // The public C++ API (praenora/runtime/runtime.hpp and workflow.hpp), through the shared library
 // only: version facts, validation reports, opening a workflow, listing and inspecting modules, the
-// workflow's states, concurrent control calls and closing, and the placeholders that the files of
-// a failed run name its directories by. The workflows and modules are the test catalog's and the
-// fixture modules (tests/fixtures/catalog and tests/fixtures/modules).
+// workflow's states, concurrent control calls and closing, the placeholders that the files of a
+// failed run name its directories by, the status in either path form, run numbers and the empty
+// status-file override. The workflows and modules are the test catalog's and the fixture modules
+// (tests/fixtures/catalog and tests/fixtures/modules).
 #include <praenora/runtime/error.hpp>
 #include <praenora/runtime/options.hpp>
 #include <praenora/runtime/runtime.hpp>
@@ -50,6 +51,7 @@ using praenora::ErrorCode;
 using praenora::LogFormat;
 using praenora::LogLevel;
 using praenora::ModuleInfo;
+using praenora::PathForm;
 using praenora::RunSummary;
 using praenora::Runtime;
 using praenora::RuntimeOptions;
@@ -1068,15 +1070,16 @@ TEST(Api, LoggingResolvesEachSettingOnItsOwn) {
     EXPECT_EQ(ready.at("attributes").at("logger"), "praenora.runtime") << runtime_log;
     // It names the search paths, the caller's first, and counts what the indexes hold.
     const json& attributes = ready.at("attributes");
-    EXPECT_EQ(attributes.at("module_search_paths").at(0),
+    EXPECT_EQ(attributes.at("praenora.event"), "runtime.ready") << runtime_log;
+    EXPECT_EQ(attributes.at("praenora.module_search_paths").at(0),
               utf8(praenora::test::utf8_path(PRAENORA_TEST_MODULES_DIR).lexically_normal()))
         << runtime_log;
-    EXPECT_EQ(attributes.at("provider_search_paths").at(0),
+    EXPECT_EQ(attributes.at("praenora.provider_search_paths").at(0),
               utf8((dir.path() / "providers").lexically_normal()))
         << runtime_log;
-    EXPECT_TRUE(attributes.at("modules").is_number_unsigned()) << runtime_log;
-    EXPECT_TRUE(attributes.at("providers").is_number_unsigned()) << runtime_log;
-    EXPECT_TRUE(attributes.at("catalog_entries").is_number_unsigned()) << runtime_log;
+    EXPECT_TRUE(attributes.at("praenora.modules").is_number_unsigned()) << runtime_log;
+    EXPECT_TRUE(attributes.at("praenora.providers").is_number_unsigned()) << runtime_log;
+    EXPECT_TRUE(attributes.at("praenora.catalog_entries").is_number_unsigned()) << runtime_log;
     {
         const ScopedEnvironment debug("PRAENORA_LOG_LEVEL", std::string("debug"));
         own.use_environment = false;
@@ -1919,4 +1922,280 @@ TEST(Api, RunRecordNamesTheConfigurationDirectory_WhenTheStatusFileCannotBeWritt
                       directory_forms({dir.path(), config_dir, out,
                                        praenora::test::utf8_path(PRAENORA_TEST_MODULES_DIR)}));
     EXPECT_FALSE(contains(record.dump(), "<home>")) << record.dump();
+}
+
+// The two forms of a run's status: status_json(PathForm::placeholders) is the status file's
+// document, its error records naming the run's directories by placeholders, but for the moment it
+// was generated; status_json() and status_json(PathForm::absolute) keep the absolute paths.
+TEST(Workflow, StatusJsonPlaceholdersMatchesStatusFile) {
+    ScratchDir dir;
+    const ScopedEnvironment home("HOME", utf8(dir.path()));
+    // A file where the run's outputs directory goes: the run fails with an error that names the
+    // output directory.
+    const fs::path out = dir.path() / "out";
+    write_text_file(out / "outputs", "a file, not a directory\n");
+    const Runtime runtime(fixture_options());
+    const fs::path config_dir = dir.path() / "config";
+    const fs::path status_file = dir.path() / "status" / "status.json";
+    WorkflowOptions options;
+    options.output_dir = utf8(out);
+    options.status_file = utf8(status_file);
+    const auto workflow = runtime.open(
+        write_config(config_dir, "test.single", "run: { ticks: 1 }\n", step("a", "fx-echo")),
+        options);
+    const Error error = error_of([&] { workflow->run(); });
+    ASSERT_EQ(error.code(), ErrorCode::IO_ERROR) << error.to_json();
+    // The status file is written for the last time when the workflow is closed; the snapshots
+    // taken after that show the same final state.
+    workflow->close();
+
+    json from_file = json::parse(Runtime::read_status_file(utf8(status_file)));
+    json placeholders = json::parse(workflow->status_json(PathForm::placeholders));
+    json absolute = json::parse(workflow->status_json(PathForm::absolute));
+    json plain = json::parse(workflow->status_json());
+    for (json* document : {&from_file, &placeholders, &absolute, &plain}) {
+        ASSERT_TRUE(document->contains("generated_at")) << document->dump();
+        document->erase("generated_at");
+    }
+    EXPECT_EQ(placeholders, from_file);
+    EXPECT_EQ(plain, absolute);
+
+    const std::string outputs = named_path("<output>", out, out / "outputs");
+    const json& named = placeholders.at("workflow").at("last_error");
+    EXPECT_EQ(named.at("name"), "IO_ERROR");
+    EXPECT_EQ(named.at("location").at("file"), outputs);
+    EXPECT_TRUE(contains(named.at("message").get<std::string>(), "'" + outputs + "'"))
+        << named.dump();
+    const std::vector<std::string> forms =
+        directory_forms({dir.path(), config_dir, out, status_file.parent_path(),
+                         praenora::test::utf8_path(PRAENORA_TEST_MODULES_DIR)});
+    expect_names_none(placeholders, forms);
+
+    const json& kept = absolute.at("workflow").at("last_error");
+    EXPECT_EQ(kept.at("location").at("file"), utf8(out / "outputs"));
+    EXPECT_TRUE(contains(kept.at("message").get<std::string>(), "'" + utf8(out / "outputs") + "'"))
+        << kept.dump();
+    // Only the error records differ.
+    json without_errors = absolute;
+    without_errors["workflow"]["last_error"] = placeholders.at("workflow").at("last_error");
+    for (std::size_t i = 0; i < without_errors.at("steps").size(); ++i) {
+        without_errors["steps"][i]["last_error"] = placeholders.at("steps").at(i).at("last_error");
+    }
+    EXPECT_EQ(without_errors, placeholders);
+}
+
+// The workflows that a Runtime and its copies open are numbered 1, 2, 3, ... in one sequence, also
+// when copies open them at once from several threads; an open() that fails takes no number, and a
+// Runtime constructed on its own starts again at 1.
+TEST(Workflow, RunNumbersCountOpensAcrossRuntimeCopies) {
+    ScratchDir dir;
+    const Runtime runtime(fixture_options());
+    const std::string config = write_config(dir.path() / "config", "test.single",
+                                            "run: { ticks: 1 }\n", step("a", "fx-echo"));
+    const auto first = runtime.open(config);
+    EXPECT_EQ(first->run_number(), 1u);
+    // The copies are what is tested.
+    const Runtime copy = runtime; // NOLINT(performance-unnecessary-copy-initialization)
+    const auto second = copy.open(config);
+    EXPECT_EQ(second->run_number(), 2u);
+
+    // A configuration that cannot be read, and one whose output directory holds an earlier run
+    // (refused after validation, while the run is prepared): no number is taken.
+    EXPECT_EQ(error_of([&] { (void)runtime.open(utf8(dir.path() / "missing.yaml")); }).code(),
+              ErrorCode::IO_ERROR);
+    const fs::path earlier = dir.path() / "earlier run";
+    write_text_file(earlier / "run-record.json", "{}\n");
+    WorkflowOptions refused;
+    refused.output_dir = utf8(earlier);
+    EXPECT_EQ(error_of([&] { (void)copy.open(config, refused); }).code(), ErrorCode::IO_ERROR);
+
+    Runtime assigned(fixture_options());
+    assigned = copy;
+    const auto third = assigned.open(config);
+    EXPECT_EQ(third->run_number(), 3u);
+    first->close();
+    EXPECT_EQ(first->run_number(), 1u) << "a closed workflow keeps its number";
+
+    // Copies opening at once take distinct numbers, and leave none out.
+    constexpr int kThreads = 4;
+    constexpr int kOpensPerThread = 2;
+    std::vector<std::vector<std::uint64_t>> taken(kThreads);
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&runtime, &config, &mine = taken[static_cast<std::size_t>(t)]] {
+            const Runtime own = runtime; // NOLINT(performance-unnecessary-copy-initialization)
+            for (int i = 0; i < kOpensPerThread; ++i) {
+                mine.push_back(own.open(config)->run_number());
+            }
+        });
+    }
+    for (std::thread& thread : threads) {
+        thread.join();
+    }
+    std::vector<std::uint64_t> numbers;
+    for (const auto& list : taken) {
+        numbers.insert(numbers.end(), list.begin(), list.end());
+    }
+    std::sort(numbers.begin(), numbers.end());
+    std::vector<std::uint64_t> expected;
+    for (std::uint64_t n = 4; n < 4 + kThreads * kOpensPerThread; ++n) {
+        expected.push_back(n);
+    }
+    EXPECT_EQ(numbers, expected);
+    EXPECT_EQ(runtime.open(config)->run_number(), 4u + kThreads * kOpensPerThread);
+
+    const Runtime other(fixture_options());
+    EXPECT_EQ(other.open(config)->run_number(), 1u);
+}
+
+// A configuration that names a status file, with an empty status-file override: the run keeps no
+// status file, as it would without the configuration's.
+TEST(WorkflowConfig, EmptyStatusFileOverrideMeansNone) {
+    ScratchDir dir;
+    const Runtime runtime(fixture_options());
+    const fs::path config_dir = dir.path() / "config";
+    const std::string config =
+        write_config(config_dir, "test.single", "run: { ticks: 1 }\n", step("a", "fx-echo"),
+                     "observability: { status_file: status.json }\n");
+    const fs::path status_file = config_dir / "status.json";
+    // Without the override, the configuration's status file is kept.
+    {
+        const auto workflow = runtime.open(config);
+        EXPECT_EQ(workflow->run().final_state, WorkflowState::completed);
+    }
+    ASSERT_TRUE(fs::is_regular_file(status_file));
+    fs::remove(status_file);
+
+    WorkflowOptions options;
+    options.status_file = "";
+    const auto workflow = runtime.open(config, options);
+    EXPECT_EQ(workflow->run().final_state, WorkflowState::completed);
+    workflow->close();
+    EXPECT_FALSE(fs::exists(status_file));
+    std::vector<std::string> names;
+    for (const auto& entry : fs::directory_iterator(config_dir)) {
+        names.push_back(utf8(entry.path().filename()));
+    }
+    std::sort(names.begin(), names.end());
+    EXPECT_EQ(names, (std::vector<std::string>{"source.json", "workflow.yaml"}));
+}
+
+namespace {
+
+// Writes `<dir>/obs.csv` (rows at times -2, -1, 0.5, 1.5 and 2.5) and `<dir>/replay.yaml`, a
+// configuration of test.single whose input reads that file, and returns its path.
+std::string write_replay_config(const fs::path& dir) {
+    write_text_file(dir / "obs.csv", "series_id,variable_id,time,value\n"
+                                     "S1,x,0.5,1\n"
+                                     "S1,x,-2.0,2\n"
+                                     "S1,x,-1.0,3\n"
+                                     "S1,x,1.5,4\n"
+                                     "S1,x,2.5,5\n");
+    const fs::path file = dir / "replay.yaml";
+    write_text_file(file, "kind: workflow-config\n"
+                          "format_version: \"0.1.0\"\n"
+                          "workflow: { name: test.single, version: \"0.1.0\" }\n"
+                          "inputs:\n"
+                          "  source: { source: observation-csv, path: obs.csv }\n"
+                          "steps:\n" +
+                              step("a", "fx-echo"));
+    return utf8(file);
+}
+
+} // namespace
+
+TEST(Api, OpenKeepsTheWarningsOfValidation) {
+    ScratchDir dir;
+    const Runtime runtime(fixture_options());
+    const std::string file = write_replay_config(dir.path());
+
+    // What validate() reports for the configuration: valid, with one warning.
+    const ValidationReport report = runtime.validate(file);
+    EXPECT_TRUE(report.ok()) << report.to_text();
+    ASSERT_EQ(report.diagnostics.size(), 1u) << report.to_text();
+    EXPECT_EQ(report.diagnostics[0].severity, Severity::warning);
+    EXPECT_EQ(report.diagnostics[0].code, ErrorCode::TARGET_DATA_INVALID);
+    EXPECT_TRUE(contains(report.diagnostics[0].message, "2 of 5 rows")) << report.to_text();
+    EXPECT_EQ(report.diagnostics[0].location.line, 3); // the first early row, -2.0, is at line 3
+
+    // open() does not throw for it and the workflow keeps the same diagnostics.
+    const std::unique_ptr<Workflow> workflow = runtime.open(file);
+    EXPECT_EQ(workflow->diagnostics().to_json(), report.to_json());
+    EXPECT_EQ(workflow->diagnostics().to_text(), report.to_text());
+}
+
+TEST(Api, AWorkflowWithoutWarningsHasNoDiagnostics) {
+    ScratchDir dir;
+    const Runtime runtime(fixture_options());
+    const std::string file =
+        write_config(dir.path(), "test.single", "run: { ticks: 1 }\n", step("a", "fx-echo"));
+    const std::unique_ptr<Workflow> workflow = runtime.open(file);
+    EXPECT_TRUE(workflow->diagnostics().diagnostics.empty());
+    for (const PathForm form : {PathForm::absolute, PathForm::placeholders}) {
+        EXPECT_EQ(workflow->diagnostics_json(form), R"({"ok":true,"diagnostics":[]})");
+    }
+}
+
+// The warnings as a document: in the absolute form the report as diagnostics() writes it, and in
+// the placeholders form the same report but for the run's directories, which placeholders name
+// (the data file lies beside the configuration).
+TEST(Api, DiagnosticsJsonNamesTheRunsDirectoriesByPlaceholders) {
+    ScratchDir dir;
+    const Runtime runtime(fixture_options());
+    const std::unique_ptr<Workflow> workflow = runtime.open(write_replay_config(dir.path()));
+    const std::string absolute = workflow->diagnostics_json(PathForm::absolute);
+    EXPECT_EQ(absolute, workflow->diagnostics().to_json());
+    ASSERT_EQ(json::parse(absolute).at("diagnostics").size(), 1u) << absolute;
+    const std::string absolute_file =
+        json::parse(absolute).at("diagnostics").at(0).at("location").at("file").get<std::string>();
+    EXPECT_TRUE(fs::path(praenora::test::utf8_path(absolute_file)).is_absolute()) << absolute;
+
+    const std::string placeholders = workflow->diagnostics_json(PathForm::placeholders);
+    const json named = json::parse(placeholders);
+    const std::string named_file = std::string("<configuration>") +
+                                   static_cast<char>(fs::path::preferred_separator) + "obs.csv";
+    EXPECT_EQ(named.at("diagnostics").at(0).at("location").at("file"), named_file);
+    praenora::test::expect_names_none(named, praenora::test::directory_forms({dir.path()}));
+    // Nothing else differs, and the keys come in the order of the absolute form.
+    json expected = json::parse(absolute);
+    expected["diagnostics"][0]["location"]["file"] = named_file;
+    EXPECT_EQ(named, expected);
+    EXPECT_EQ(placeholders.find("\"severity\""), absolute.find("\"severity\""));
+    EXPECT_LT(placeholders.find("\"severity\""), placeholders.find("\"code\""));
+    // The workflow's own report keeps its absolute paths.
+    EXPECT_EQ(workflow->diagnostics().to_json(), absolute);
+}
+
+TEST(Api, RunRecordHoldsTheCountsOfTheReplayInputsOutsideTheFingerprint) {
+    ScratchDir dir;
+    const Runtime runtime(fixture_options());
+    const std::string file = write_replay_config(dir.path());
+    WorkflowOptions options;
+    options.output_dir = utf8(dir.path() / "out");
+    const std::unique_ptr<Workflow> workflow = runtime.open(file, options);
+    const RunSummary summary = workflow->run();
+    EXPECT_EQ(summary.final_state, WorkflowState::completed);
+
+    const json record = json::parse(workflow->run_record_json());
+    EXPECT_EQ(record.at("execution").at("inputs"),
+              json::parse(R"({"source":{"rows_total":5,"rows_before_start":2}})"));
+    // The file holds the same record.
+    EXPECT_EQ(
+        json::parse(read_text(dir.path() / "out" / "run-record.json")).at("execution").at("inputs"),
+        record.at("execution").at("inputs"));
+    // The hashed section holds the input's source and digest only, never the counts.
+    const json& hashed = record.at("reproducibility").at("inputs").at("source");
+    EXPECT_FALSE(hashed.contains("rows_total"));
+    EXPECT_FALSE(hashed.contains("rows_before_start"));
+}
+
+TEST(Api, AJsonDocumentRunHasAnEmptyInputsSection) {
+    ScratchDir dir;
+    const Runtime runtime(fixture_options());
+    const std::string file =
+        write_config(dir.path(), "test.single", "run: { ticks: 1 }\n", step("a", "fx-echo"));
+    const std::unique_ptr<Workflow> workflow = runtime.open(file);
+    workflow->run();
+    EXPECT_EQ(json::parse(workflow->run_record_json()).at("execution").at("inputs"),
+              json::object());
 }

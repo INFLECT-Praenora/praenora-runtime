@@ -138,6 +138,8 @@ const char* frame_kind_name(std::uint32_t kind) noexcept {
         return "store_save";
     case FrameKind::store_refused:
         return "store_refused";
+    case FrameKind::timing:
+        return "timing";
     }
     return nullptr;
 }
@@ -181,6 +183,8 @@ std::size_t max_payload(FrameKind kind) noexcept {
         return 4 + 8 + 8 + kMaxCompiledModelKeyBytes;
     case FrameKind::store_reply:
         return 1 + kMaxCompiledModelBytes;
+    case FrameKind::timing:
+        return kMaxTimingReportBytes;
     }
     return 0;
 }

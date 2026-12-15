@@ -1,0 +1,108 @@
+{
+  "kind": "module-manifest",
+  "format_version": "@PRAENORA_MODULE_MANIFEST_FORMAT_VERSION@",
+  "module": {
+    "name": "@PRAENORA_MODULE_NAME@",
+    "version": "@PRAENORA_MODULE_VERSION@",
+    "summary": "Runs a locally installed official BioGears 8.2.0 binary via praenora.python@0 and emits pmp.prediction-set and ode-uq-spec outputs.",
+    "authors": ["CIRCLE Project"],
+    "repository": "https://github.com/INFLECT-Praenora/praenora-runtime"
+  },
+  "abi": { "major": @PRAENORA_ABI_MAJOR@, "minor": @PRAENORA_ABI_MINOR@ },
+  "pmp_version": "@PRAENORA_PMP_VERSION@",
+  "sdk_version": "@PRAENORA_SDK_VERSION@",
+  "library": { "path": "@PRAENORA_MODULE_LIBRARY_FILE@" },
+  "platform": { "os": "@PRAENORA_MODULE_OS@", "arch": "@PRAENORA_MODULE_ARCH@" },
+  "capabilities": @PRAENORA_MODULE_CAPABILITIES_JSON@,
+  "requires": @PRAENORA_MODULE_REQUIRES_JSON@,
+  "parameters_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "runtime_dir": {
+        "type": ["string", "null"],
+        "description": "Path to locally installed BioGears 8.2.0 bin directory (optional if BIOGEARS_BIN is set)."
+      },
+      "apptainer_image": {
+        "type": ["string", "null"],
+        "description": "Optional Ubuntu 22.04 .sif container image for Linux hosts with glibc < 2.29."
+      },
+      "expected_exe_sha256": {
+        "type": ["string", "null"],
+        "pattern": "^[0-9a-f]{64}$",
+        "description": "Optional SHA-256 pin for bg-scenario binary reproducibility."
+      },
+      "series_id": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$",
+        "default": "biogears_patient"
+      },
+      "duration_h": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "Minimum BioGears scenario duration in hours (defaults to tick logical_time)."
+      },
+      "sample_interval_s": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "default": 60.0
+      },
+      "patient": {
+        "type": "object",
+        "description": "Either {state: '<xml>'} or custom BioGears 8.2.0 demographics/conditions."
+      },
+      "infection": {
+        "type": ["object", "null"],
+        "properties": {
+          "severity": { "enum": ["Mild", "Moderate", "Severe"] },
+          "mic_mg_per_L": { "type": "number", "exclusiveMinimum": 0 },
+          "site": { "type": "string", "minLength": 1 },
+          "start_h": { "type": "number", "minimum": 0, "default": 0.0 }
+        },
+        "required": ["severity", "mic_mg_per_L", "site"],
+        "additionalProperties": false
+      },
+      "actions": {
+        "type": "array",
+        "items": { "type": "object" },
+        "default": []
+      },
+      "nutrition": {
+        "type": ["object", "null"]
+      },
+      "channels": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1 },
+        "minItems": 1
+      },
+      "save_state_at_h": {
+        "type": "array",
+        "items": { "type": "number", "minimum": 0 }
+      },
+      "loglevel": {
+        "type": ["string", "null"]
+      },
+      "timeout_s": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "default": 1800.0
+      },
+      "raw_output_dir": {
+        "type": ["string", "null"],
+        "description": "Optional directory to retain scenario.xml, biogears.log, manifest.json, and saved states."
+      },
+      "odeuq_output_dir": {
+        "type": ["string", "null"],
+        "description": "Optional directory where finalize() writes ode-uq-spec data/<series_id>.csv and targets/<series_id>.json."
+      }
+    },
+    "additionalProperties": false
+  },
+  "features": {
+    "concurrency": "module",
+    "cancellation": true,
+    "diagnostics": true,
+    "self_test": true
+  }
+}

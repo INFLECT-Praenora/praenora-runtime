@@ -1,0 +1,36 @@
+{
+  "kind": "workflow-definition",
+  "format_version": "0.1.0",
+  "name": "circle.biogears-replay",
+  "version": "0.1.0",
+  "status": "draft",
+  "summary": "Descriptor-validated observation-csv replay alongside a BioGears 8.2.0 simulation step.",
+  "inputs": {
+    "observations": {
+      "type": "pmp.observation-batch",
+      "type_version": "0.1.0"
+    }
+  },
+  "steps": {
+    "simulate": {
+      "capability": "circle.physiology-simulate",
+      "capability_version": "0.1.0"
+    }
+  },
+  "connections": [
+    {
+      "from": "inputs.observations",
+      "to": "simulate.observations"
+    },
+    {
+      "from": "simulate.predictions",
+      "to": "outputs.predictions"
+    }
+  ],
+  "outputs": {
+    "predictions": {
+      "type": "pmp.prediction-set",
+      "type_version": "0.1.0"
+    }
+  }
+}

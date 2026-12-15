@@ -6,6 +6,7 @@
 #include "core/semver.hpp"
 #include "discovery/manifest.hpp"
 #include "document/schema_registry.hpp"
+#include "document/yaml_loader.hpp"
 
 #include "instance_fixtures.hpp"
 #include "loader/library_gate.hpp"
@@ -683,6 +684,34 @@ TEST(ModuleCheck, ConvertingModulePassesWithTheConversionService) {
         << shown(refused);
 }
 
+TEST(ModuleCheck, SimCoreModulePasses) {
+    // sim-core-module's own test vectors simulate a composite and an SBML model through the
+    // simulation core service of the fixture provider test-sim-core, one of them with a pole,
+    // which the service reports in its verification, not as a failure.
+    const auto context = praenora::test::make_provider_context({"test-sim-core"});
+    const ModuleCheckReport report = praenora::detail::check_module(
+        fixture_manifest("sim-core-module"), std::nullopt, *context, nullptr);
+    EXPECT_EQ(ids_of(report), kCheckIds);
+    EXPECT_TRUE(report.passed()) << shown(report);
+    for (const char* id : {"library.load", "lifecycle.full", "invoke.result_schema",
+                           "invoke.expected_outputs", "invoke.determinism"}) {
+        EXPECT_EQ(check_of(report, id).status, "pass") << id << "\n" << shown(report);
+    }
+    EXPECT_EQ(check_of(report, "unload").status, expected_unload_status()) << shown(report);
+    const std::string& load = check_of(report, "library.load").message;
+    EXPECT_TRUE(contains(load, "praenora.sim-core@0 from provider test-sim-core@0.1.0")) << load;
+
+    // Without the provider, the module cannot be checked.
+    const auto without = praenora::test::make_provider_context({});
+    const ModuleCheckReport refused = praenora::detail::check_module(
+        fixture_manifest("sim-core-module"), std::nullopt, *without, nullptr);
+    EXPECT_EQ(check_of(refused, "library.load").status, "fail") << shown(refused);
+    EXPECT_EQ(check_of(refused, "library.load").message.rfind("SERVICE_UNAVAILABLE: ", 0), 0u)
+        << shown(refused);
+    EXPECT_TRUE(contains(check_of(refused, "library.load").message, "praenora.sim-core"))
+        << shown(refused);
+}
+
 namespace {
 
 // A call into fixture module `name`'s library that was abandoned, as an unresponsive invoke of
@@ -773,4 +802,58 @@ TEST(Runtime, ValidateLoadRefusesALibraryWithAnAbandonedCall) {
 
     abandoned.reset();
     EXPECT_TRUE(runtime.validate(file, load).ok());
+}
+
+// A draft-07 parameters_schema with keywords beside a "$ref" passes, with a note: draft-07 ignores
+// them, a default among them. A 2020-12 one needs no note.
+TEST(ModuleCheck, DefaultBesideReferenceInDraft07IsNoted) {
+    const fs::path source = fixture_manifest("fx-echo");
+    for (const bool modern : {false, true}) {
+        SCOPED_TRACE(modern ? "2020-12" : "draft-07");
+        ScratchDir dir;
+        json document = praenora::detail::load_document_file(source).json;
+        const fs::path library = praenora::detail::load_manifest(source).library_path;
+        fs::copy_file(library, dir.path() / library.filename(),
+                      fs::copy_options::overwrite_existing);
+        document["library"]["path"] = library.filename().u8string();
+        document["parameters_schema"] =
+            modern ? json::parse(R"({"$schema": "https://json-schema.org/draft/2020-12/schema",
+                                     "type": "object", "$defs": {"n": {"type": "number"}},
+                                     "properties": {"gain": {"$ref": "#/$defs/n", "default": 1}}})")
+                   : json::parse(R"({"type": "object", "definitions": {"n": {"type": "number"}},
+                                     "properties": {"gain": {"$ref": "#/definitions/n",
+                                                             "default": 1}}})");
+        write_text_file(dir.path() / "module.pmm.json", document.dump(2));
+        const Runtime runtime(check_options());
+        const ModuleCheckReport report = runtime.check_module(utf8(dir.path() / "module.pmm.json"));
+        const CheckResult& semantics = check_of(report, "manifest.semantics");
+        EXPECT_EQ(semantics.status, "pass") << shown(report);
+        EXPECT_EQ(contains(semantics.message, "warning: parameters_schema is draft-07"), !modern)
+            << semantics.message;
+        if (!modern) {
+            EXPECT_TRUE(contains(semantics.message, "/properties/gain (default)"))
+                << semantics.message;
+        }
+    }
+}
+
+// A draft-07 parameters_schema that is a "$ref" into its own `definitions` is a usual layout:
+// the definitions beside the "$ref" are not ignored keywords, so the check gives no warning.
+TEST(ModuleCheck, DefinitionsBesideARootReferenceAreNotNoted) {
+    const fs::path source = fixture_manifest("fx-echo");
+    ScratchDir dir;
+    json document = praenora::detail::load_document_file(source).json;
+    const fs::path library = praenora::detail::load_manifest(source).library_path;
+    fs::copy_file(library, dir.path() / library.filename(), fs::copy_options::overwrite_existing);
+    document["library"]["path"] = library.filename().u8string();
+    document["parameters_schema"] = json::parse(R"({
+      "$ref": "#/definitions/parameters",
+      "definitions": {"parameters": {"type": "object",
+                                     "properties": {"gain": {"type": "number"}}}}})");
+    write_text_file(dir.path() / "module.pmm.json", document.dump(2));
+    const Runtime runtime(check_options());
+    const ModuleCheckReport report = runtime.check_module(utf8(dir.path() / "module.pmm.json"));
+    const CheckResult& semantics = check_of(report, "manifest.semantics");
+    EXPECT_EQ(semantics.status, "pass") << shown(report);
+    EXPECT_FALSE(contains(semantics.message, "warning")) << semantics.message;
 }

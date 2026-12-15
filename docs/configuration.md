@@ -8,7 +8,7 @@ connections come from the workflow definition
 
 - **Kind and format:** `kind: workflow-config`, `format_version: "0.1.0"`.
 - **Schema:** [`spec/schemas/workflow-config.0.1.schema.json`](../spec/schemas/workflow-config.0.1.schema.json)
-  (JSON Schema draft-07), embedded in the runtime: `praenora schema show workflow-config`.
+  (JSON Schema 2020-12), embedded in the runtime: `praenora schema show workflow-config`.
 - **Example:** [`examples/workflows/estimate-predict/workflow.yaml`](../examples/workflows/estimate-predict/workflow.yaml),
   which sets every section below.
 
@@ -130,7 +130,8 @@ bound, or a binding for an input the definition does not declare, is `INPUT_BIND
 | Key | Type | Content |
 |---|---|---|
 | `source` | `observation-csv` or `json-document` | The kind of data source. |
-| `path` | path | The data file, relative to the configuration file's directory. |
+| `path` | path | The data file, relative to the configuration file's directory. Required, unless an `observation-csv` input has a `descriptor`. |
+| `descriptor` | path | `observation-csv` only: an `ode-uq-spec` target descriptor, relative to the configuration file's directory ([below](#target-descriptor)). |
 | `columns` | map of strings | `observation-csv` only: observation column name to the CSV header it is read from, for example `{ time: t, value: y }`. |
 
 The input's message type, from the definition, decides what the data must hold; for the example's
@@ -161,6 +162,12 @@ observation rows of [specs/protocol.md](specs/protocol.md#message-types), the co
 | `lower_limit`, `upper_limit` | no | Decimal numbers. |
 | `weight` | no | A number of at least 0; default 1. |
 
+Rows whose `time` is before the run's `time.start` lie in no window and are never delivered;
+validation counts them and reports one warning for the input (`TARGET_DATA_INVALID`, severity
+warning, at the first of them in the file; the configuration stays valid), and the run record's
+`execution.inputs.<input>` holds the counts
+([specs/reproducibility.md](specs/reproducibility.md#run-record)).
+
 Other columns are ignored. Numbers are read the same way whatever the process's locale; infinities,
 NaN and surrounding spaces are refused. A row that breaks a rule is `TARGET_DATA_INVALID`, naming
 the file and line; a data file that does not exist, is not a file or cannot be read (a directory on
@@ -170,9 +177,62 @@ observation column is `CONFIG_INVALID`. No two columns may be read from one head
 columns that are not remapped, which read the header of their own name:
 `{ time: value, value: value }` and `{ value: time }` are each one `CONFIG_INVALID`, at the entry
 that causes the clash (of two entries that name one header, the one whose column name sorts later).
-An input whose `path` or `columns` has an error is not read. The example's data file,
+An input whose `path`, `descriptor` or `columns` has an error is not read. The example's data file,
 [`data/observations.csv`](../examples/workflows/estimate-predict/data/observations.csv), uses the
 columns directly.
+
+#### Target descriptor
+
+An `observation-csv` input may name an `ode-uq-spec` target descriptor with `descriptor`
+([ADR-0048](adr/ADR-0048-target-descriptor-intake.md)). It is optional: an input without one is read
+as described above and its fingerprint does not change. The descriptor (JSON, whatever the file is called: YAML or other text that is not JSON is
+`UNSUPPORTED`, and JSON with an error, such as a trailing comma, a duplicate key, nesting deeper
+than 128 or a file beyond 16 MiB, is `PARSE_ERROR`; schema version
+`0.0.0`, validated against `target.schema.json` as `ode-uq-spec` publishes it) gives the CSV's
+dialect, the mapping of its columns, and its variables:
+
+```yaml
+inputs:
+  observations:
+    source: observation-csv
+    descriptor: meta/target.json   # data.href names the CSV; no path needed
+```
+
+- **The data file** is `data.href`, relative to the descriptor's directory (an absolute href as
+  written). A file that does not exist, is not a file or cannot be looked for is
+  `TARGET_DATA_UNAVAILABLE`, located at `/data/href` of the descriptor. A remote href (`https:`, `s3:`, `doi:`, `file:`) cannot be read: the input then needs
+  `path`, which wins. With both, `path` and a local `href` must name one file
+  (`INPUT_BINDING_INVALID`). `data.sha256`, when present, must be the file's digest
+  (`TARGET_DATA_INVALID`, located at `/data/sha256` of the descriptor).
+- **`columns`** of the configuration is refused beside a descriptor (`CONFIG_INVALID`); the
+  descriptor's `columns` is the whole mapping. A header named like an optional observation column
+  that the descriptor does not list is not read, and one warning names such headers (but not a
+  header that the descriptor reads as another column: that one is read).
+- **`dialect`**: `delimiter` and `quotechar` are one ASCII character each (not a line break, not the
+  same, else `SCHEMA_VIOLATION`; a character beyond ASCII is `UNSUPPORTED`); a cell equal to `missing_token` is absent in the `value`, `unit`, `missing`, `censoring`, `lower_limit`, `upper_limit` and `weight` columns (never in an identifier or the time).
+- **Variables.** Every row's `variable_id` must be one of the descriptor's `variables`, and a unit
+  cell must equal the variable's unit (`TARGET_DATA_INVALID` at the CSV line). `time_unit` must equal
+  `run.time.unit` (`INPUT_BINDING_INVALID`); without one the run's unit is used and a warning says
+  so. A value outside a variable's `lower_bound` or `upper_bound` is kept and warned about once.
+  Duplicate variable ids and a `lower_bound` above the `upper_bound` are refused
+  (`TARGET_DATA_INVALID`, located in the descriptor).
+- **`duplicate_policy`**: absent, no check; `error`, two rows with one series, variable and time are
+  refused; `require_observation_id`, such rows need distinct, non-empty observation ids;
+  `aggregate_mean` and `aggregate_median` are `UNSUPPORTED`.
+- **Roles.** Only rows of `response` variables (or variables without a role) reach the model. Rows
+  of `covariate`, `input` and `validation` variables are counted and warned about once, and never
+  delivered; a covariate reaches a module through a `json-document` input. The `x-` keys of the
+  descriptor (outcome lists, for example) are not read.
+- **Warnings** are `TARGET_DATA_INVALID` with severity warning, one per kind with the count and the
+  first case; the configuration stays valid. The warning about rows before `run.time.start` counts
+  among the rows left once the roles have removed theirs ("1 of the 2 rows of response variables
+  have a time before run.time.start"). The run record's `execution.inputs.<input>` holds
+  `rows_total`, `rows_before_start` (of the rows delivered by role), `rows_not_delivered_by_role`
+  and `descriptor_id`.
+- **Fingerprint.** The descriptor adds `descriptor: {digest, schema_version}` to the input's entry.
+  The digest covers what decides what the runtime does with the data (columns, dialect, time unit,
+  duplicate policy, the variables' ids, units, roles and bounds), not prose, paths or `x-` keys:
+  rewording a description or moving the CSV does not change the fingerprint.
 
 #### `json-document`
 
@@ -226,6 +286,12 @@ steps:
 - A step in process mode has the service providers of its module's services loaded in its module
   host; the runtime's process loads only those of the steps that run in it
   ([specs/process-isolation.md](specs/process-isolation.md#service-providers)).
+- A step of a Python module
+  ([module-developer-guide.md](module-developer-guide.md#modules-in-python)) is best run in
+  process mode: a crash then fails only its step, a call that never returns is
+  ended at its deadline, and its module's Python code is imported in a process of its own. It
+  must run there when the runtime runs in a Python interpreter (the Python front end), whose
+  process cannot start a second one ([user-guide.md](user-guide.md#finding-service-providers)).
 - The run record's `execution.isolation` lists every step's resolved settings; they never enter
   the run fingerprint.
 
@@ -300,6 +366,7 @@ steps:
 | `directory` | path or `null` | `null` | Where the run writes its run record, outputs and trace; `null` writes nothing. `--output-dir` (or `WorkflowOptions::output_dir`) wins. A directory that already holds a run record is refused unless overwrite is requested. |
 | `record` | list of workflow output names | every output | The workflow outputs written to `outputs/<output>.jsonl`; an empty list records none, an unknown name is `CONFIG_INVALID`. |
 | `trace_messages` | boolean | `false` | Write every envelope into and out of a step, and the runtime services each call into a step's module looked up, to `trace/messages.jsonl`. `--trace` turns it on. Without an output directory nothing is traced, and a warning says so. |
+| `trace_timings` | boolean | `false` | Write the run's timing profile, where its time went, to `trace/timings.json`: a timeline in the Chrome trace event format, which Perfetto opens ([observability.md](specs/observability.md#timing-profile)). `--trace-timings` turns it on. Without an output directory no profile is written, and a warning says so; the status's timings are kept either way. It changes no output and not the fingerprint. |
 
 The files are described in [user-guide.md](user-guide.md#what-a-run-writes).
 
@@ -340,8 +407,13 @@ A setting given by the caller wins over the file, which wins over the defaults:
 | Output directory | `--output-dir D` | `output_dir` | `outputs.directory` |
 | Replace an earlier run | `--overwrite` | `overwrite` | |
 | Message trace | `--trace` | `trace_messages` | `outputs.trace_messages` |
-| Status file | `--status-file F` | `status_file` | `observability.status_file` |
+| Timing profile | `--trace-timings` | `trace_timings` | `outputs.trace_timings` |
+| Status file (empty: none) | `--status-file F` | `status_file` | `observability.status_file` |
 | Isolation of every step | `--isolation M` | `isolation` | `run.isolation`, `steps.<id>.isolation` |
+
+An empty status file (`--status-file ""`, `WorkflowOptions::status_file = ""`, Python
+`status_file=""`) means no status file, in place of the configuration's; an empty output directory
+is an error (`INVALID_ARGUMENT`).
 
 The logging settings (level, format and file) are resolved each on its own, the level and the
 format also from the environment; their sources and order are specified in
@@ -366,12 +438,19 @@ overrides are the arguments of `Workflow` ([python.md](python.md)).
 | `PRAENORA_LOG_LEVEL` | Logging | The log level ([precedence](specs/observability.md#settings)). |
 | `PRAENORA_LOG_FORMAT` | Logging | The log format ([precedence](specs/observability.md#settings)). |
 | `PRAENORA_DEBUG_KEEP_LIBRARIES` | The loader | `1` keeps every module library loaded until the process ends ([developer-guide.md](developer-guide.md#keeping-module-libraries-loaded)). |
+| `OTEL_SDK_DISABLED`, `OTEL_EXPORTER_OTLP_*`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`, `OTEL_METRIC_EXPORT_INTERVAL`, `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | The OTLP export | Where and how the runtime exports its metrics and logs to an OpenTelemetry collector; nothing is exported without an endpoint ([specs/observability.md](specs/observability.md#otlp-export)). |
+| `PYTHONHASHSEED` and the directory variables of the Python environment's manifest (`environment.paths`, but `PYTHONHOME`) | The Python environment's packages and the Python processes its code starts without `-I` or `-E` | Set by the `praenora` tool and the module host, when their tree has the provider `python`, each only when it is unset: the directories to their paths below the environment's, `PYTHONHASHSEED` to `0`. The Python core warns about each that is unset or differs; a program that embeds the runtime sets them itself ([specs/python-service.md](specs/python-service.md#the-processs-environment)). |
 
-The first five are read only when `RuntimeOptions::use_environment` is set (the default): when a
-`Runtime` is constructed, and `PRAENORA_MODULE_PATH` again when a configuration that lists
-`modules.search_paths` is validated. An empty variable counts as unset, and an invalid log level or
-format is `CONFIG_INVALID`, naming the variable. `PRAENORA_DEBUG_KEEP_LIBRARIES` is read whenever a
-module library is loaded, whatever `use_environment` says.
+The `PRAENORA_*` variables but the last, and the `OTEL_*` variables, are read only when
+`RuntimeOptions::use_environment` is set (the default): when a `Runtime` is constructed, and
+`PRAENORA_MODULE_PATH` again when a configuration that lists `modules.search_paths` is validated.
+An empty variable counts as unset, and an invalid log level or format is `CONFIG_INVALID`, naming
+the variable; an `OTEL_*` value the export cannot use is never an error, but ignored with a
+warning. `PRAENORA_DEBUG_KEEP_LIBRARIES` is read whenever a module library is loaded, whatever
+`use_environment` says. The configuration file has no setting of the OTLP export or of the
+control API: the export is the `Runtime`'s, and the control API is the tool's
+([specs/control-api.md](specs/control-api.md)). The variables of the Python environment are not
+the runtime's: `use_environment` does not change them, and the runtime library never sets them.
 
 ## What changes the run fingerprint
 
@@ -380,8 +459,10 @@ uses, the seed, the tick count, the time base, the timeouts, each step's module 
 library digests), resolved parameters, seed and the runtime services it may use, the service
 providers that serve those services (each provider's identity, manifest and library digests and
 engine), and each input's source kind, column mapping and file digest. The `outputs` and
-`observability` sections, step log levels, the steps' isolation and every path are left out. The
-full list is in [specs/reproducibility.md](specs/reproducibility.md#run-fingerprint).
+`observability` sections, step log levels, the steps' isolation and every path are left out. A
+Python module's library carries the digest of its Python sources, and the engine of the Python
+service names the Python environment and its lock, so both enter the fingerprint too. The full
+list is in [specs/reproducibility.md](specs/reproducibility.md#run-fingerprint).
 
 ## Validation
 
