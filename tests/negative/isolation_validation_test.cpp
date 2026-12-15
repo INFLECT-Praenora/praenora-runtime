@@ -341,6 +341,46 @@ TEST(IsolationValidation, ProvidersAreLoadedWhereTheirStepsRun) {
     }
 }
 
+// The same for the simulation core service: sim-core-module (step a, in a module host) has
+// test-sim-core loaded there, and the runtime's process loads it only for a step that runs in it.
+TEST(IsolationValidation, SimCoreProviderIsLoadedWhereItsStepRuns) {
+    static const std::unique_ptr<praenora::detail::RuntimeContext> context =
+        praenora::test::make_provider_context({"test-sim-core"});
+    ScratchDir dir;
+    write_text_file(dir.path() / "source.json", "{\"value\": 42}");
+    const std::string yaml = "kind: workflow-config\n"
+                             "format_version: \"0.1.0\"\n"
+                             "workflow: { name: test.single, version: \"0.1.0\" }\n"
+                             "run: { ticks: 1 }\n"
+                             "inputs:\n"
+                             "  source: { source: json-document, path: source.json }\n"
+                             "steps:\n"
+                             "  a:\n"
+                             "    module: { name: sim-core-module, version: \"0.1.0\" }\n"
+                             "    isolation: { mode: process }\n";
+    const auto validated = praenora::test::validate_text(dir.path(), yaml, {}, *context);
+    ASSERT_TRUE(validated.workflow.has_value()) << validated.report.to_text();
+    const praenora::detail::ValidatedWorkflow& workflow = *validated.workflow;
+    const auto described = [](const std::vector<praenora::detail::ProviderLoad>& loads) {
+        std::vector<std::string> text;
+        for (const auto& load : loads) {
+            std::string keys;
+            for (const std::string& key : load.keys) {
+                keys += (keys.empty() ? "" : " ") + key;
+            }
+            text.push_back(load.provider->name + ": " + keys);
+        }
+        return text;
+    };
+    EXPECT_TRUE(
+        described(praenora::detail::provider_loads(workflow, IsolationMode::in_process)).empty());
+    EXPECT_EQ(described(praenora::detail::provider_loads(workflow, IsolationMode::process)),
+              (std::vector<std::string>{"test-sim-core: praenora.sim-core@0"}));
+    ASSERT_EQ(workflow.steps.size(), 1u);
+    EXPECT_EQ(described(praenora::detail::provider_loads(workflow, workflow.steps[0].services)),
+              (std::vector<std::string>{"test-sim-core: praenora.sim-core@0"}));
+}
+
 #else
 
 // On Windows a step cannot run in a module host in this version.

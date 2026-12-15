@@ -30,6 +30,7 @@ and identity.
 | Service providers | SemVer | the provider's | the provider manifest's `provider.version` and `describe()` | Its `runtime_version` equals the runtime's version. |
 | Simulation service `praenora.simulation` | `major.minor` | 0.0 | [`simulation.h`](../../include/praenora/sdk/simulation.h); the table header; a provider manifest's `services` | A requirement is satisfied by the same major at a minor of at least the required one; a module uses only the functions that the table's `struct_size` covers ([simulation-service.md](simulation-service.md#evolution)). |
 | Model conversion service `praenora.model-conversion` | `major.minor` | 0.0 | [`model_conversion.h`](../../include/praenora/sdk/model_conversion.h); the table header; a provider manifest's `services` | As for the simulation service ([model-conversion-service.md](model-conversion-service.md#evolution)). |
+| Simulation core service `praenora.sim-core` | `major.minor` | 0.0 | [`sim_core.h`](../../include/praenora/sdk/sim_core.h); the table header; a provider manifest's `services` | As for the simulation service ([sim-core-service.md](sim-core-service.md#evolution)). |
 
 `praenora version --json` prints `{"ok": true, "result": ...}`, whose `result` holds the runtime,
 SDK, PMP and ABI versions and the format version of every document kind that carries

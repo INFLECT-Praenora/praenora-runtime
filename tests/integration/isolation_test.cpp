@@ -1003,15 +1003,17 @@ TEST(IsolationValidation, LoadChecksRunInAModuleHost) {
 // Service providers in module hosts: a step in process mode has the providers of its module's
 // services loaded and started in its module host, before its module; the runtime's process loads
 // only those of its own steps (the white-box test Isolation.TheRuntimesProcessLoadsOnlyTheProviders
-// OfItsSteps checks that). The fixture providers test-simulation and test-conversion are on the
-// caller's provider paths.
+// OfItsSteps checks that). The fixture providers test-simulation, test-conversion and
+// test-sim-core are on the caller's provider paths.
 namespace {
 
-// options_logging_to(), with the fixture providers test-simulation and test-conversion.
+// options_logging_to(), with the fixture providers test-simulation, test-conversion and
+// test-sim-core.
 RuntimeOptions provider_options_logging_to(const fs::path& log_file) {
     RuntimeOptions options = options_logging_to(log_file);
     options.provider_paths = {PRAENORA_TEST_PROVIDERS_DIR "/test-simulation",
-                              PRAENORA_TEST_PROVIDERS_DIR "/test-conversion"};
+                              PRAENORA_TEST_PROVIDERS_DIR "/test-conversion",
+                              PRAENORA_TEST_PROVIDERS_DIR "/test-sim-core"};
     return options;
 }
 
@@ -1077,6 +1079,7 @@ const ProviderCase kProviderCases[] = {
      "{ simulate: { time_domain: { start: 0, end: 2 }, output: { save_at: explicit_times, "
      "times: [0, 1, 2], quantities: [total] } } }",
      {"test-conversion", "test-simulation"}},
+    {"SimCoreModule", "sim-core-module", "{ }", {"test-sim-core"}},
 };
 
 class IsolationRunProviders : public testing::TestWithParam<ProviderCase> {};

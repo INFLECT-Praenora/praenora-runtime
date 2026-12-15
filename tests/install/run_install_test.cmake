@@ -22,7 +22,8 @@
 #   PROVIDERS                   the service providers a default installation includes (the
 #                               roadrunner provider, in a build with PRAENORA_WITH_ROADRUNNER,
 #                               the antimony provider, with PRAENORA_WITH_ANTIMONY, and the
-#                               provider python, with PRAENORA_WITH_PYTHON_ENVIRONMENT)
+#                               providers python and sim-core, with
+#                               PRAENORA_WITH_PYTHON_ENVIRONMENT)
 #   LICENSE_DEPENDENCIES        the dependencies built in the tree (PRAENORA_FETCHED_DEPENDENCIES,
 #                               cmake/PraenoraDependencies.cmake), whose license files the
 #                               installation holds in licenses/<name>/
@@ -48,7 +49,8 @@
 #      LICENSE_DEPENDENCIES; and every file below each of LICENSE_DIRS at its path there, byte for
 #      byte. No file of the Python package
 #      praenora.runtime is installed (the Python files of an installation with the environment are
-#      the environment's, praenora.sdk's beside the Python core and those of Python modules), and
+#      the environment's, praenora.sdk's beside the Python core, the provider sim-core's and those
+#      of Python modules), and
 #      no example module and no example workflow unless INSTALL_EXAMPLES. With example modules
 #      built, cmake --install ... --component Examples then installs them, with their manifests,
 #      and the example workflow in <prefix>/<DATADIR>/praenora/examples/workflows/estimate-predict:
@@ -74,7 +76,11 @@
 #      Where otool (macOS) or readelf (Linux) is found, every RPATH of the core and of the
 #      provider's library is relative to the library (@loader_path, $ORIGIN), and the core has one
 #      (in a sanitizer build on macOS, the directory of the compiler's sanitizer runtime is
-#      accepted too, and does not count as the core's one).
+#      accepted too, and does not count as the core's one). The directory of the provider sim-core,
+#      whose table is implemented in Python, holds its library and manifest, its environment file,
+#      which names ../../python-environment and ../python/<the core's file name>, and python/,
+#      which holds the files of the source tree's src/providers/sim-core/python (but __pycache__),
+#      byte for byte.
 #   2. consumer-module, consumer-python-module and consumer-app are configured, with uninitialized
 #      variables reported (one read in the installed PraenoraConfig.cmake, PraenoraModule.cmake,
 #      PraenoraPythonModule.cmake or PraenoraPythonDigest.cmake fails; each configuration's output
@@ -523,6 +529,40 @@ function(_expect_python_installation root)
         FILES "${provider}/${library}")
 endfunction()
 
+# The Python sources of the provider `name` of this repository whose table is implemented in Python,
+# in `out`: the files below src/providers/<name>/python but those below __pycache__.
+function(_python_provider_sources name out)
+    _files_below("${SOURCE_DIR}/src/providers/${name}/python" files)
+    list(FILTER files EXCLUDE REGEX "(^|/)__pycache__/")
+    set(${out} "${files}" PARENT_SCOPE)
+endfunction()
+
+# Fails unless the installed directory of the provider `name`, whose table is implemented in Python,
+# holds its Python sources byte for byte and an environment file that names the installation's
+# environment and the Python core relative to itself.
+function(_expect_python_provider root name)
+    set(provider "${root}/${LIBDIR}/praenora/providers/${name}")
+    _python_provider_sources("${name}" sources)
+    foreach(file IN LISTS sources)
+        _expect_same_file("step 1" "the provider ${name}'s Python source ${file}"
+            "${provider}/python/${file}" "${SOURCE_DIR}/src/providers/${name}/python/${file}")
+    endforeach()
+    file(GLOB core LIST_DIRECTORIES false RELATIVE "${root}/${LIBDIR}/praenora/providers/python"
+        "${root}/${LIBDIR}/praenora/providers/python/praenora-python-core.*")
+    file(READ "${provider}/python-environment.json" text)
+    string(JSON environment_entry ERROR_VARIABLE json_error GET "${text}" environment)
+    string(JSON core_entry ERROR_VARIABLE core_error GET "${text}" core)
+    if(json_error OR core_error OR NOT environment_entry STREQUAL "../../python-environment"
+       OR NOT core_entry STREQUAL "../python/${core}")
+        message(FATAL_ERROR "step 1: ${provider}/python-environment.json holds:\n${text}\n"
+            "expected the environment ../../python-environment and the core ../python/${core}, "
+            "both relative to the file")
+    endif()
+    list(LENGTH sources count)
+    message(STATUS "step 1: ${provider} holds its ${count} Python sources; "
+        "python-environment.json names ${environment_entry} and ${core_entry}")
+endfunction()
+
 # Writes <dir>/workflow.yaml and <dir>/source.json: the test catalog's test.single, two ticks, its
 # step a bound to `module`, with `settings` (YAML flow-mapping entries of the step after its module;
 # may be empty), and its input {"value": 42}.
@@ -925,13 +965,15 @@ if(WITH_CLI AND NOT EXISTS "${prefix}/${BINDIR}/praenora${exe}")
 endif()
 # No file of the Python package praenora.runtime (a wheel's) is installed. With the environment, the
 # installation's Python files are the environment's, praenora.sdk's in the Python core's
-# directory, and those of Python modules, in <name>.python/ beside their manifests.
+# directory, those of the provider sim-core, in its python/, and those of Python modules, in
+# <name>.python/ beside their manifests.
 file(GLOB_RECURSE python_files LIST_DIRECTORIES false RELATIVE "${prefix}" "${prefix}/*.py"
     "${prefix}/*_bindings*")
 if(NOT PYTHON_ENVIRONMENT STREQUAL "")
     string(REGEX REPLACE "([][+.*()^$?|])" "\\\\\\1" libdir_pattern "${LIBDIR}")
     list(FILTER python_files EXCLUDE REGEX
         "^${libdir_pattern}/praenora/(python-environment|providers/python/python/praenora/sdk)/")
+    list(FILTER python_files EXCLUDE REGEX "^${libdir_pattern}/praenora/providers/sim-core/python/")
     list(FILTER python_files EXCLUDE REGEX
         "^${libdir_pattern}/praenora/modules/[^/]+/[^/]+[.]python/")
 endif()
@@ -1017,6 +1059,12 @@ if(PROVIDERS)
             list(APPEND expected_providers ${core_library} python/python-environment.json
                 ${sdk_files})
         endif()
+        # A provider whose table is implemented in Python: its environment file and Python sources.
+        if(name STREQUAL "sim-core")
+            _python_provider_sources("${name}" python_sources)
+            list(TRANSFORM python_sources PREPEND "${name}/python/")
+            list(APPEND expected_providers "${name}/python-environment.json" ${python_sources})
+        endif()
     endforeach()
     _expect_files(providers "${providers_dir}" "${expected_providers}")
 elseif(EXISTS "${providers_dir}")
@@ -1030,6 +1078,7 @@ if(NOT PYTHON_ENVIRONMENT STREQUAL "")
             "provider python")
     endif()
     _expect_python_installation("${prefix}")
+    _expect_python_provider("${prefix}" sim-core)
 elseif(EXISTS "${prefix}/${LIBDIR}/praenora/python-environment")
     message(FATAL_ERROR "step 1: a Python environment was installed, although the build has none")
 endif()

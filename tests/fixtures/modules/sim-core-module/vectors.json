@@ -1,0 +1,156 @@
+{
+  "kind": "module-test-vectors",
+  "format_version": "0.1.0",
+  "cases": [
+    {
+      "name": "default-composite",
+      "capability": {
+        "id": "test.echo",
+        "version": "0.1.0"
+      },
+      "ticks": [
+        {
+          "inputs": {},
+          "expect": {
+            "outputs": {
+              "out": {
+                "engine": "test-exact",
+                "results": {
+                  "time": [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0],
+                  "y": [10.0, 9.048374180359595, 8.187307530779819, 7.4081822068171785,
+                    6.703200460356394, 6.065306597126334, 5.488116360940264, 4.965853037914095,
+                    4.493289641172216, 4.065696597405991, 3.6787944117144233]
+                },
+                "settings": {
+                  "cross_engine": null,
+                  "duration": 10.0,
+                  "engine": "test-exact",
+                  "interval": 1.0,
+                  "model_kind": "composite",
+                  "observables": null,
+                  "parameters": {}
+                },
+                "verification": {
+                  "admissible": {},
+                  "cross_engine": null,
+                  "finite": true,
+                  "notes": [],
+                  "passed": true,
+                  "ran": true,
+                  "reproduces_card": null
+                }
+              }
+            },
+            "tolerance": {
+              "relative": 1e-12
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "sbml-text-and-engine",
+      "capability": {
+        "id": "test.echo",
+        "version": "0.1.0"
+      },
+      "parameters": {
+        "engine": "test-alternate",
+        "model": {
+          "kind": "sbml",
+          "text": "<sbml level=\"3\" version=\"2\"/>"
+        }
+      },
+      "ticks": [
+        {
+          "inputs": {},
+          "expect": {
+            "outputs": {
+              "out": {
+                "engine": "test-alternate",
+                "results": {
+                  "time": [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0],
+                  "y": [10.0, 9.048374180359595, 8.187307530779819, 7.4081822068171785,
+                    6.703200460356394, 6.065306597126334, 5.488116360940264, 4.965853037914095,
+                    4.493289641172216, 4.065696597405991, 3.6787944117144233]
+                },
+                "settings": {
+                  "cross_engine": null,
+                  "duration": 10.0,
+                  "engine": "test-alternate",
+                  "interval": 1.0,
+                  "model_kind": "sbml",
+                  "observables": null,
+                  "parameters": {}
+                },
+                "verification": {
+                  "admissible": {},
+                  "cross_engine": null,
+                  "finite": true,
+                  "notes": [],
+                  "passed": true,
+                  "ran": true,
+                  "reproduces_card": null
+                }
+              }
+            },
+            "tolerance": {
+              "relative": 1e-12
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "composite-with-a-pole",
+      "capability": {
+        "id": "test.echo",
+        "version": "0.1.0"
+      },
+      "parameters": {
+        "model": {
+          "kind": "composite",
+          "id": "test.blowup"
+        }
+      },
+      "ticks": [
+        {
+          "inputs": {},
+          "expect": {
+            "outputs": {
+              "out": {
+                "engine": "test-exact",
+                "results": {
+                  "time": [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0],
+                  "y": [1.0, null, -1.0, -0.5, -0.3333333333333333, -0.25, -0.2,
+                    -0.16666666666666666, -0.14285714285714285, -0.125, -0.1111111111111111]
+                },
+                "settings": {
+                  "cross_engine": null,
+                  "duration": 10.0,
+                  "engine": "test-exact",
+                  "interval": 1.0,
+                  "model_kind": "composite",
+                  "observables": null,
+                  "parameters": {}
+                },
+                "verification": {
+                  "admissible": {},
+                  "cross_engine": null,
+                  "finite": false,
+                  "notes": [],
+                  "passed": false,
+                  "ran": true,
+                  "reproduces_card": null
+                }
+              }
+            },
+            "tolerance": {
+              "relative": 1e-12
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

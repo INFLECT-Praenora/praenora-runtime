@@ -57,14 +57,15 @@ endif()
 if(PRAENORA_WITH_ANTIMONY)
     list(APPEND _praenora_installed_providers antimony)
 endif()
-# With the Python environment, the provider python, the environment the build uses, which the
-# installation holds, and the Python fixture modules, which the installed tool runs. The
-# environment, about a gigabyte, is copied, compared and archived: the tests get more time.
+# With the Python environment, the provider python, the provider sim-core, whose table is
+# implemented in Python, the environment the build uses, which the installation holds, and the
+# Python fixture modules, which the installed tool runs. The environment, about a gigabyte, is
+# copied, compared and archived: the tests get more time.
 set(_praenora_python_environment "")
 set(_praenora_python_modules "")
 set(_praenora_install_timeout 600)
 if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
-    list(APPEND _praenora_installed_providers python)
+    list(APPEND _praenora_installed_providers python sim-core)
     set(_praenora_python_environment "${PRAENORA_PYTHON_ENVIRONMENT_DIR}")
     set(_praenora_python_modules "${PRAENORA_TEST_PYTHON_MODULES_DIR}")
     set(_praenora_install_timeout 1800)

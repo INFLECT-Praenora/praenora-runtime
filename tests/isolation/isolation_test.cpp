@@ -1066,7 +1066,7 @@ void expect_valid(const json& document, const char* kind, const char* version) {
 
 bool is_timed_key(const std::string& key) {
     return key == "praenora.simulation@0" || key == "praenora.python@0" ||
-           key == "praenora.model-conversion@0";
+           key == "praenora.model-conversion@0" || key == "praenora.sim-core@0";
 }
 
 } // namespace

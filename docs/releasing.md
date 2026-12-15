@@ -447,10 +447,11 @@ The release procedure relies on these settings:
      ```
 
    - Unpack both into one directory, then run its `bin/praenora version` and
-     `bin/praenora providers list` (the three providers, `roadrunner`, `antimony` and `python`,
-     usable), and the example workflow from `share/praenora/examples/workflows/estimate-predict/`
-     with that tool, without `--module-path`: the examples archive holds the example modules, so
-     no local build is needed ([user-guide.md](user-guide.md#getting-the-tool),
+     `bin/praenora providers list` (the four providers, `roadrunner`, `antimony`, `python` and
+     `sim-core`, usable), and the example workflow from
+     `share/praenora/examples/workflows/estimate-predict/` with that tool, without `--module-path`:
+     the examples archive holds the example modules, so no local build is needed
+     ([user-guide.md](user-guide.md#getting-the-tool),
      [user-guide.md](user-guide.md#from-an-installation-or-the-archives)). On a Mac with
      Homebrew's libraries this does not show whether the archives need them; each build job's
      step *Check the archives' libraries* does ([The workflow](#the-workflow)), and its log lists

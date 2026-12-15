@@ -20,6 +20,14 @@
 #       {"lock_sha256","name","package","version"}
 #   PRAENORA_PYTHON_ENGINE_JSON             the engine object of the provider python, compact JSON:
 #       {"environment":<PRAENORA_PYTHON_ENVIRONMENT_JSON>,"name":"cpython","version":<python>}
+#   PRAENORA_PYTHON_SIM_CORE_VERSION        the version of the distribution simulation-core, the
+#                                           library inflect-sim-core, that the environment holds
+#   PRAENORA_PYTHON_SIM_CORE_COMMIT         the commit of inflect-sim-core it was built from
+#                                           (upstreams.inflect-sim-core.commit): 40 lowercase
+#                                           hexadecimal digits. The engine object of the provider
+#                                           sim-core names both (src/providers/sim-core): the lock
+#                                           records the library as a path source, without a
+#                                           commit, so the lock's digest does not follow its code.
 #
 # and the imported target praenora_libpython: the environment's libpython, with its include
 # directory. It is made from the bundle's variables, never with find_package(Python3).
@@ -103,6 +111,51 @@ string(CONCAT PRAENORA_PYTHON_ENGINE_JSON
     "{\"environment\":${PRAENORA_PYTHON_ENVIRONMENT_JSON},"
     "\"name\":\"cpython\",\"version\":\"${PRAENORA_PYTHON_VERSION}\"}")
 
+# The library inflect-sim-core, which the provider sim-core runs: the version of its distribution,
+# simulation-core (an entry of the manifest's list distributions), and the commit it was built from
+# (upstreams.inflect-sim-core.commit). Every bundle holds it; a manifest without them stops the
+# configuration.
+set(PRAENORA_PYTHON_SIM_CORE_VERSION "")
+string(JSON _praenora_pyenv_count ERROR_VARIABLE _praenora_pyenv_error
+    LENGTH "${_praenora_pyenv_manifest}" distributions)
+if(_praenora_pyenv_error)
+    message(FATAL_ERROR "The manifest ${PRAENORA_PYTHON_ENVIRONMENT_MANIFEST} has no list "
+        "'distributions' (${_praenora_pyenv_error}).")
+endif()
+if(_praenora_pyenv_count GREATER 0)
+    math(EXPR _praenora_pyenv_last "${_praenora_pyenv_count} - 1")
+    foreach(_praenora_pyenv_index RANGE ${_praenora_pyenv_last})
+        string(JSON _praenora_pyenv_name ERROR_VARIABLE _praenora_pyenv_error
+            GET "${_praenora_pyenv_manifest}" distributions ${_praenora_pyenv_index} name)
+        if(NOT _praenora_pyenv_error AND _praenora_pyenv_name STREQUAL "simulation-core")
+            string(JSON PRAENORA_PYTHON_SIM_CORE_VERSION ERROR_VARIABLE _praenora_pyenv_error
+                GET "${_praenora_pyenv_manifest}" distributions ${_praenora_pyenv_index} version)
+            if(_praenora_pyenv_error)
+                set(PRAENORA_PYTHON_SIM_CORE_VERSION "")
+            endif()
+            break()
+        endif()
+    endforeach()
+endif()
+if(NOT PRAENORA_PYTHON_SIM_CORE_VERSION MATCHES "^[A-Za-z0-9._+-]+$")
+    message(FATAL_ERROR "The manifest ${PRAENORA_PYTHON_ENVIRONMENT_MANIFEST} names no version of "
+        "the distribution simulation-core (inflect-sim-core), or one that holds another character "
+        "than a letter, a digit, '.', '_', '+' or '-': '${PRAENORA_PYTHON_SIM_CORE_VERSION}'. The "
+        "provider sim-core needs it.")
+endif()
+string(JSON PRAENORA_PYTHON_SIM_CORE_COMMIT ERROR_VARIABLE _praenora_pyenv_error
+    GET "${_praenora_pyenv_manifest}" upstreams inflect-sim-core commit)
+if(_praenora_pyenv_error)
+    set(PRAENORA_PYTHON_SIM_CORE_COMMIT "")
+endif()
+string(LENGTH "${PRAENORA_PYTHON_SIM_CORE_COMMIT}" _praenora_pyenv_commit_length)
+if(NOT PRAENORA_PYTHON_SIM_CORE_COMMIT MATCHES "^[0-9a-f]+$" OR
+   NOT _praenora_pyenv_commit_length EQUAL 40)
+    message(FATAL_ERROR "The manifest ${PRAENORA_PYTHON_ENVIRONMENT_MANIFEST} names no commit of "
+        "inflect-sim-core (upstreams.inflect-sim-core.commit, 40 lowercase hexadecimal digits): "
+        "'${PRAENORA_PYTHON_SIM_CORE_COMMIT}'. The provider sim-core needs it.")
+endif()
+
 if(NOT TARGET praenora_libpython)
     add_library(praenora_libpython SHARED IMPORTED GLOBAL)
     set_target_properties(praenora_libpython PROPERTIES
@@ -138,3 +191,7 @@ unset(_praenora_pyenv_python_version)
 unset(_praenora_pyenv_file)
 unset(_praenora_pyenv_lock_length)
 unset(_praenora_pyenv_dll_name)
+unset(_praenora_pyenv_count)
+unset(_praenora_pyenv_last)
+unset(_praenora_pyenv_index)
+unset(_praenora_pyenv_commit_length)

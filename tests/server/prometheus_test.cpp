@@ -276,7 +276,9 @@ TEST(Prometheus, NewFamiliesInOrder) {
                     R"("value":700)") +
               ",";
     const std::pair<const char*, std::pair<int, int>> services[] = {
-        {"praenora.model-conversion@0", {0, 0}}, {"praenora.simulation@0", {3, 90}}};
+        {"praenora.model-conversion@0", {0, 0}},
+        {"praenora.sim-core@0", {2, 40}},
+        {"praenora.simulation@0", {3, 90}}};
     for (const auto& [service, used] : services) {
         const std::string attributes = of_step(std::string(R"("praenora.service":")") + service +
                                                R"(",)");
@@ -367,12 +369,16 @@ TEST(Prometheus, NewFamiliesInOrder) {
         "praenora_step_service_calls_total{" +
         step_labels(R"(praenora_service="praenora.model-conversion@0",)") + "} 0\n" +
         "praenora_step_service_calls_total{" +
+        step_labels(R"(praenora_service="praenora.sim-core@0",)") + "} 2\n" +
+        "praenora_step_service_calls_total{" +
         step_labels(R"(praenora_service="praenora.simulation@0",)") + "} 3\n" +
         "# HELP praenora_step_service_time_nanoseconds_total The time of the calls a step made "
         "through a service's functions.\n"
         "# TYPE praenora_step_service_time_nanoseconds_total counter\n"
         "praenora_step_service_time_nanoseconds_total{" +
         step_labels(R"(praenora_service="praenora.model-conversion@0",)") + "} 0\n" +
+        "praenora_step_service_time_nanoseconds_total{" +
+        step_labels(R"(praenora_service="praenora.sim-core@0",)") + "} 40\n" +
         "praenora_step_service_time_nanoseconds_total{" +
         step_labels(R"(praenora_service="praenora.simulation@0",)") + "} 90\n" +
         "# HELP praenora_workflow_tick_time_nanoseconds_total Where the time of the run's ticks "

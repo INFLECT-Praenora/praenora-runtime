@@ -91,11 +91,15 @@ else()
 endif()
 # What runs Python, built only with PRAENORA_WITH_PYTHON_ENVIRONMENT (src/providers/python): the
 # Python core, the one library that embeds CPython, the loader that the providers that run Python
-# link, and the provider python, which offers praenora.python@0.
+# link, and the provider python, which offers praenora.python@0; and the provider sim-core
+# (src/providers/sim-core), which offers praenora.sim-core@0 with the environment's library
+# inflect-sim-core, its table implemented in Python.
 if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
     add_subdirectory(src/providers/python)
+    add_subdirectory(src/providers/sim-core)
 else()
     praenora_remove_build_tree_provider(python)
+    praenora_remove_build_tree_provider(sim-core)
 endif()
 # What the two front ends below share (header-only, internal).
 if(PRAENORA_BUILD_CLI OR PRAENORA_BUILD_PYTHON)

@@ -65,6 +65,11 @@
   service `praenora.model-conversion@0`: describe, convert, its options, rules and report,
   threading, cancellation, limits, the antimony provider (Antimony and SBML with libAntimony), the
   test provider and the service checks.
+- [specs/sim-core-service.md](specs/sim-core-service.md): the simulation core service
+  `praenora.sim-core@0`: describe, simulate, its request, model kinds and result, the order of work
+  and the checks every provider shares, threading, cancellation, limits, errors, engines that cannot
+  share a process, the provider `sim-core`, the test provider and the service checks
+  ([ADR-0049](adr/ADR-0049-sim-core-service.md)).
 - [specs/python-service.md](specs/python-service.md): the Python service `praenora.python@0` and
   Python modules: the directory digest of Python sources, the package `praenora.sdk` and its test
   kit, the service's table, Python modules, the Python core and its interpreter, output and child
@@ -114,7 +119,10 @@ The WebAssembly document is a design only: nothing it proposes exists in this ve
 B of the simulation service are built ([specs/simulation-service.md](specs/simulation-service.md));
 level C is not. The model conversion service is built
 ([specs/model-conversion-service.md](specs/model-conversion-service.md)); the future work of its
-feasibility document is not.
+feasibility document is not. The simulation core service is built, with the provider `sim-core`,
+which runs inflect-sim-core in the Python environment
+([specs/sim-core-service.md](specs/sim-core-service.md)); composite models from that provider are
+not.
 
 ## Decisions and open questions
 

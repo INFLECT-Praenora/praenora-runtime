@@ -3,10 +3,10 @@
 This guide is for teams that write Praenora modules: libraries, built in their own repositories,
 that implement one or more capabilities of the protocol catalog and that the runtime loads at run
 time. It covers the module SDK, the rules of the ABI, the C++ adapter, the manifest,
-`praenora_add_module()`, runtime services and the simulation service, the in-process test kit,
-modules in Python, test vectors, the contract checks, the determinism and portability rules, and
-versioning. The normative
-rules are in [specs/module-abi.md](specs/module-abi.md), [specs/manifest.md](specs/manifest.md) and
+`praenora_add_module()`, runtime services and the services that simulate and convert models, the
+in-process test kit, modules in Python, test vectors, the contract checks, the determinism and
+portability rules, and versioning. The normative rules are in
+[specs/module-abi.md](specs/module-abi.md), [specs/manifest.md](specs/manifest.md) and
 [specs/threading-and-ownership.md](specs/threading-and-ownership.md).
 
 The commands were run on macOS arm64 against an installation of this repository's `dev` build.
@@ -40,6 +40,7 @@ needs only a C or C++ compiler: no runtime library and no third-party package.
 | `praenora/sdk/status.h` | The status codes `PRAENORA_STATUS_*` and `praenora_status_name()` (C99). |
 | `praenora/sdk/simulation.h` | The table of the simulation service `praenora.simulation@0` (C99; [Using the simulation service](#using-the-simulation-service)). |
 | `praenora/sdk/model_conversion.h` | The table of the model conversion service `praenora.model-conversion@0` (C99; [Using the model conversion service](#using-the-model-conversion-service)). |
+| `praenora/sdk/sim_core.h` | The table of the simulation core service `praenora.sim-core@0` (C99; [Using the simulation core service](#using-the-simulation-core-service)). |
 | `praenora/sdk/version.h` | The SDK and protocol versions the SDK was built with. |
 | `praenora/sdk/module.hpp` | The optional C++ adapter (header-only, C++17 standard library only). |
 | `praenora/sdk/testing.hpp` | The in-process test kit (header-only). |
@@ -799,6 +800,103 @@ const praenora_status status = conversion->convert(conversion->context, host, op
   `converting-module`
   ([`converting_module.cpp`](../tests/fixtures/modules/converting-module/converting_module.cpp))
   converts with it and simulates the result with `test-simulation`.
+
+## Using the simulation core service
+
+The simulation core service `praenora.sim-core@0` runs one simulation of a model, with its
+verification, on an engine that a service provider brings: the module passes a whole request and
+gets a whole result. Its normative specification is
+[specs/sim-core-service.md](specs/sim-core-service.md), and its table is declared in
+`praenora/sdk/sim_core.h`. Require it in the manifest, and look it up once, as any service
+([Requiring services](#requiring-services)):
+
+```cmake
+praenora_add_module(sim_core_module
+    NAME sim-core-module VERSION 0.1.0 CAPABILITIES example.estimate@0.1.0
+    SOURCES src/module.c
+    REQUIRES_SERVICES praenora.sim-core@0.0)
+```
+
+The table has two functions, `describe` and `simulate`, and hands out no objects. In C, with the
+sink `text` of [Using the model conversion service](#using-the-model-conversion-service):
+
+```c
+#include <praenora/sdk/sim_core.h>
+
+/* In create: the table, once. */
+const praenora_sim_core_v0* sim_core =
+    (const praenora_sim_core_v0*)host->get_service(
+        host->context, PRAENORA_SIM_CORE_SERVICE, 17, PRAENORA_SIM_CORE_SERVICE_MAJOR);
+if (sim_core == NULL || sim_core->header.abi_major != PRAENORA_SIM_CORE_SERVICE_MAJOR ||
+    sim_core->header.reserved != 0 ||
+    sim_core->header.struct_size < PRAENORA_SIM_CORE_V0_BASE_SIZE) {
+    return PRAENORA_STATUS_UNSUPPORTED; /* no usable praenora.sim-core@0 */
+}
+
+/* Later: simulate the SBML model `model` (model_size bytes) for 600 time units, every 60, with
+   the observable S1, which must not become negative. */
+static const char request[] =
+    "{\"model\":{\"kind\":\"sbml\"},\"duration\":600,\"interval\":60,"
+    "\"observables\":[\"S1\"],\"bounds\":{\"S1\":[0,null]}}";
+const praenora_bytes request_json = {request, sizeof request - 1};
+const praenora_bytes model_bytes = {model, model_size};
+text result = {NULL, 0}, error = {NULL, 0};
+praenora_sink result_sink = {&result, text_write};
+praenora_sink error_sink = {&error, text_write};
+const praenora_status status = sim_core->simulate(sim_core->context, host, request_json,
+                                                  model_bytes, &result_sink, &error_sink);
+/* OK: result holds {"engine", "results", "settings", "verification"}. Otherwise error holds the
+   error document; free both buffers when done. */
+```
+
+- **Request.** A strict JSON object in which only `model` is required: `duration` and `interval`
+  (3600 and 60 by default), `observables`, `engine`, `parameters`, `verify`, `bounds`,
+  `cross_engine` and `tolerance` take their defaults when left out. An unknown member is refused
+  (`INVALID_ARGUMENT` with `details.pointer`), and no member takes `null`. The text of an `sbml` or
+  `antimony` model is the call's `model` bytes, never a path; a `composite` or `curated` model is
+  named by `model.id` (a curated one may name a `scenario`), with empty `model` bytes. `describe`
+  lists the kinds and engines the provider offers and its default engine: take another engine from
+  it, not from a list of your own.
+- **Result.** `results` holds `time` and one array per observable, `null` where the engine gave no
+  values and for each value that is not finite; `verification` says whether the engine ran, the
+  values are finite and within their `bounds`, and a `cross_engine` agreed, and sums it up in
+  `passed`; `settings` records what the run used. A check that fails is part of the result, not an
+  error of the call, so read `verification.passed`. Name the observables you need: a provider may
+  have none by default (`sim-core` has none for SBML and Antimony models), and then the result
+  holds `time` alone.
+- **Errors.** A model kind, an engine or a request member the provider does not offer is
+  `UNSUPPORTED`; a model the engine refuses is `DATA_INVALID` with `details.engine_error`; a model's
+  text that would make an engine read a file or an address (an SBML text that is not the document,
+  an Antimony text that imports a file, an SBML document that uses comp) is `DATA_INVALID` with
+  `details.reason` `"model"` and `details.rule`; a request
+  over 1 MiB, a model over 8 MiB or a grid of more than 1,000,000 points is `RESOURCE_EXHAUSTED`;
+  another engine for SBML models than the one that already ran in the process is `INVALID_STATE`,
+  `details.reason` `"engine-clash"`.
+- **Threads, time and isolation.** `simulate` may be called from any thread; a provider may run one
+  simulation at a time, so a call may wait. It polls cancellation once, before the simulation, and a
+  simulation in progress is not interrupted: give the step a timeout for its calls and run it in a
+  module host (`isolation: process`, [In a module host](#in-a-module-host)), where a call past its
+  deadline ends the module host. A step that needs another engine for SBML models than one that ran
+  in its process, or runs beside the providers `roadrunner` or `antimony`, needs a module host.
+  Windows has no module hosts in this version.
+- **The provider `sim-core`** (built with `PRAENORA_WITH_PYTHON_ENVIRONMENT`) runs the Python
+  environment's library inflect-sim-core in the process's interpreter. It offers the kinds `sbml`,
+  `antimony` and, when the environment has their database, `curated`, but not `composite`; it
+  translates `antimony` and `curated` models with the engine `tellurium`, so such a request with
+  another engine is an engine clash; and it runs a `cross_engine` in a child process, which a module
+  host with the restricted sandbox profile does not allow (the result then has a note and does not
+  pass). Its details are in
+  [specs/sim-core-service.md](specs/sim-core-service.md#the-provider-sim-core).
+- **Reproducibility.** The run record names the provider and its engine object, which for
+  `sim-core` names the library's version and commit, so the fingerprint changes with the library;
+  record the result, or a digest of it, with your results.
+- **Testing.** In this repository, the fixture provider `test-sim-core` offers the service without
+  an engine: the kinds `sbml`, whose text it checks but does not interpret (each observable is a
+  toy decay), and
+  `composite` (`test.decay`, `test.blowup`), with the engines `test-exact` and `test-alternate`.
+  The fixture module `sim-core-module`
+  ([`sim_core_module.cpp`](../tests/fixtures/modules/sim-core-module/sim_core_module.cpp))
+  simulates with it in `invoke`.
 
 ## The test kit
 

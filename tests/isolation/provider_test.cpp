@@ -227,6 +227,77 @@ TEST(Isolation, ProvidersStartInTheModuleHostAndLogThroughTheRuntime) {
     EXPECT_EQ(praenora::detail::opened_providers_for_testing(), opened);
 }
 
+// The same for the simulation core service: sim-core-module's table, which the module host serves
+// from the provider it started (a forwarding table, as in this process), simulates the default
+// composite, and charges its calls (describe in initialize, simulate in invoke) to the instance:
+// the module host reports them to the runtime, which adds them to the call's service time.
+TEST(Isolation, SimCoreProviderInAModuleHost) {
+    const std::vector<std::string> opened = praenora::detail::opened_providers_for_testing();
+    CapturedLogs logs;
+    ChildSettings settings = child_settings(logs);
+    settings.timing_events = true;
+    settings.providers = {
+        fixture_provider("test-sim-core", ServiceVersion{"praenora.sim-core", 0, 0}, logs)};
+    const std::string digest = settings.providers.front().library_sha256;
+    const auto module =
+        LoadedModule::load_in_child(load_manifest(fixture_manifest("sim-core-module")), settings);
+    InstanceOptions options = instance_options(logs);
+    options.record_lookups = true;
+    options.timing_events = true;
+    ModuleInstance instance(module, std::move(options));
+    ASSERT_EQ(instance.create(create_document("sim-core-module")).outcome, CallOutcome::succeeded);
+    const praenora::detail::CallResult initialized = instance.initialize(initialize_document());
+    ASSERT_EQ(initialized.outcome, CallOutcome::succeeded) << initialized.error_json;
+    const praenora::detail::CallResult invoked = instance.invoke(invocation_document(0), 0);
+    ASSERT_EQ(invoked.outcome, CallOutcome::succeeded) << invoked.error_json;
+    // y(t) = 10 * exp(-0.1 * t) at the 11 points of the grid.
+    const json data = json::parse(invoked.output).at("outputs").at("out").at("data");
+    EXPECT_EQ(data.at("engine"), "test-exact") << data;
+    EXPECT_EQ(data.at("results").at("time").size(), 11u) << data;
+    EXPECT_EQ(data.at("results").at("y").size(), 11u) << data;
+    EXPECT_EQ(data.at("results").at("y").at(0), 10.0) << data;
+    EXPECT_EQ(data.at("verification").at("passed"), true) << data;
+    const auto lookups = instance.take_lookups();
+    ASSERT_EQ(lookups.size(), 1u);
+    EXPECT_EQ(lookups.front().phase, "create");
+    EXPECT_EQ(lookups.front().service, "praenora.sim-core");
+    EXPECT_TRUE(lookups.front().provided);
+
+    // The calls were timed in the module host and reported: one describe and one simulate.
+    const auto count_of = [](const praenora::detail::CallResult& result) {
+        for (const auto& [key, used] : result.timing.services) {
+            if (key == "praenora.sim-core@0") {
+                return used.calls;
+            }
+        }
+        return std::uint64_t{0};
+    };
+    EXPECT_EQ(count_of(initialized), 1u);
+    EXPECT_EQ(count_of(invoked), 1u);
+    std::vector<std::string> names;
+    for (const auto& event : invoked.timing.events) {
+        names.push_back(event.name);
+    }
+    EXPECT_NE(std::find(names.begin(), names.end(), "praenora.sim-core.simulate"), names.end());
+    names.clear();
+    for (const auto& event : initialized.timing.events) {
+        names.push_back(event.name);
+    }
+    EXPECT_NE(std::find(names.begin(), names.end(), "praenora.sim-core.describe"), names.end());
+
+    const std::vector<json> records = events_of(logs, "provider.test-sim-core");
+    ASSERT_EQ(records.size(), 2u) << logs.events().size();
+    EXPECT_EQ(records[0].at("body"), "test-sim-core started");
+    EXPECT_EQ(records[0].at("attributes"), json({{"logger", "provider.test-sim-core"},
+                                                 {"praenora.provider", "test-sim-core@0.1.0"}}));
+    EXPECT_EQ(records[1].at("body"), "provider test-sim-core@0.1.0 loaded and started");
+    EXPECT_EQ(records[1].at("attributes"), json({{"logger", "provider.test-sim-core"},
+                                                 {"praenora.provider", "test-sim-core@0.1.0"},
+                                                 {"praenora.event", "provider.loaded"},
+                                                 {"praenora.library_sha256", digest}}));
+    EXPECT_EQ(praenora::detail::opened_providers_for_testing(), opened);
+}
+
 // The module host records the levels that the runtime's logger of the provider records, no lower,
 // and answers the provider's log_enabled() with them, as this process would: test-log-levels says
 // at warn whether log_enabled() reports info as recorded, then logs "test-log-levels started" at

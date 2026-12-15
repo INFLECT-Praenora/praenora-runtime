@@ -105,6 +105,19 @@ the pinned environment as it fetches the dependency bundles. The example predict
 Python module too, which gives the same predictions. Verified on macOS arm64 locally; not yet
 verified on Linux, on Windows or by CI.
 
+Then the simulation core service `praenora.sim-core@0`, proposed
+([ADR-0049](docs/adr/ADR-0049-sim-core-service.md),
+[docs/specs/sim-core-service.md](docs/specs/sim-core-service.md)): one call runs one simulation of
+a model (SBML or Antimony text, or a composite or curated model named by its id) on an engine that
+the module may choose, and returns the time series with their verification (the values finite and
+within their bounds, a second engine in agreement) as one document. A build with the Python
+environment has its provider `sim-core`, which runs the environment's library
+[inflect-sim-core](https://github.com/INFLECT-Praenora/inflect-sim-core) in the process's
+interpreter, without HTTP; its engine object names the library's commit, so the run fingerprint
+follows the library's code. Steps that use it should run in module hosts, since some of its
+engines cannot share a process. Verified on macOS arm64 locally, against the pinned environment
+0.1.0; not yet verified on Linux, on Windows or by CI.
+
 ## Quick start
 
 You need CMake 3.24 or newer, Ninja (Visual Studio 2022 on Windows), a C++17 compiler and the

@@ -4,22 +4,28 @@
 #
 #   PRINT=<file>      the print tool's executable
 #   TOOL=<name>       optional: the print tool PRINT is, praenora_simulation_print (the default),
-#                     praenora_conversion_print or praenora_python_print; any other name is an
-#                     error
+#                     praenora_conversion_print, praenora_sim_core_print or
+#                     praenora_python_print; any other name is an error
 #   MANIFEST=<file>   the provider manifest
 #   FORMAT=<value>    the print tool's three arguments after the manifest: for
 #   MODEL=<file>      praenora_simulation_print, the model format, the model file and the end time
 #   END=<value>       of its runs; for praenora_conversion_print, the format to convert from, the
-#                     source file and the format to convert to; for praenora_python_print, the
-#                     directory of the Python sources, the class and the method (in its provider
-#                     mode, --provider, the service and the text to echo)
+#                     source file and the format to convert to; for praenora_sim_core_print, the
+#                     model kind, the model file (or id) and the duration; for
+#                     praenora_python_print, the directory of the Python sources, the class and
+#                     the method (in its provider mode, --provider, the service and the text to
+#                     echo)
+#   MORE=<value>      optional: a fourth argument of the print tool, when not empty: for
+#                     praenora_sim_core_print, the observables its request names, separated by
+#                     commas, each of which the result must hold numbers of
 #   WORK=<directory>  a directory of the build tree, which it makes, where it writes each run's
 #                     standard output, every byte as it was printed, to first.out and second.out
 #
 # The test fails when either run exits with a nonzero code, prints a sanitizer report
 # (tests/support/run_command.cmake) or prints no result (praenora_simulation_print: no simulation
-# and batch; praenora_conversion_print: no conversion and conversion back; praenora_python_print:
-# no service describe and method call), or when the two
+# and batch; praenora_conversion_print: no conversion and conversion back; praenora_sim_core_print:
+# no describe and simulation result, or, with MORE, no numbers of one of its observables;
+# praenora_python_print: no service describe and method call), or when the two
 # standard outputs differ in any byte. Those checks of each run read its outputs as CMake captures
 # them, without the carriage return of each carriage return and line feed and without NUL bytes;
 # the two standard outputs are compared as the files hold them, byte for byte. The report names the
@@ -35,7 +41,7 @@
 # follow, and then the second run's command, exit code and outputs. Where the outputs differ is
 # found from their bytes, as file(READ ... HEX) reads them, two hexadecimal digits for each. Their
 # texts are handled with string(FIND), string(SUBSTRING) and string(LENGTH), never turned into
-# lists: CMake's list commands split at ; and treat [ and ] specially, and both tools' outputs hold
+# lists: CMake's list commands split at ; and treat [ and ] specially, and the tools' outputs hold
 # JSON.
 cmake_minimum_required(VERSION 3.24)
 include("${CMAKE_CURRENT_LIST_DIR}/../support/run_command.cmake")
@@ -103,16 +109,29 @@ elseif(TOOL STREQUAL "praenora_conversion_print")
     set(shows_1 "\nconvert [^\n]*: report [{]")
     set(shows_2 "\nback [^\n]*: report [{]")
     set(shows_nothing "no conversion and conversion back in the output")
+elseif(TOOL STREQUAL "praenora_sim_core_print")
+    set(shows_1 "^describe [{]")
+    set(shows_2 "\nsimulate [^\n]*: result [{]")
+    set(shows_nothing "no describe and simulation result in the output")
 elseif(TOOL STREQUAL "praenora_python_print")
     set(shows_1 "\nservice [{]")
     set(shows_2 "\ncall [^\n]*: [{]")
     set(shows_nothing "no service describe and method call in the output")
 else()
     message(FATAL_ERROR "run_twice.cmake: TOOL '${TOOL}' is not praenora_simulation_print, "
-        "praenora_conversion_print or praenora_python_print")
+        "praenora_conversion_print, praenora_sim_core_print or praenora_python_print")
 endif()
 
 set(command "${PRINT}" "${MANIFEST}" "${FORMAT}" "${MODEL}" "${END}")
+# The observables whose numbers praenora_sim_core_print's result must hold (each an array of the
+# result that starts with a number). Their names hold no ; [ or ], so they are a list.
+set(observables "")
+if(DEFINED MORE AND NOT MORE STREQUAL "")
+    list(APPEND command "${MORE}")
+    if(TOOL STREQUAL "praenora_sim_core_print")
+        string(REPLACE "," ";" observables "${MORE}")
+    endif()
+endif()
 # The outputs of an earlier test, which a run that fails would leave next to its own.
 file(REMOVE "${WORK}/first.out" "${WORK}/second.out")
 # What a report on the first run adds after its problem (nothing), then what a report on the second
@@ -131,6 +150,13 @@ foreach(run IN ITEMS first second)
         praenora_test_fail("${what}" "${shows_nothing}${after_problem}"
             "${command}" "${${prefix}_EXIT}" "${${prefix}_OUT}" "${${prefix}_ERR}")
     endif()
+    foreach(observable IN LISTS observables)
+        if(NOT ${prefix}_OUT MATCHES "\"${observable}\":\\[-?[0-9]")
+            praenora_test_fail("${what}"
+                "no numbers of the observable ${observable} in the result${after_problem}"
+                "${command}" "${${prefix}_EXIT}" "${${prefix}_OUT}" "${${prefix}_ERR}")
+        endif()
+    endforeach()
     string(CONCAT after_problem "\n--- stdout of the first run ---\n${FIRST_OUT}\n"
         "--- stderr of the first run ---\n${FIRST_ERR}\n"
         "Below are the second run's command, exit code and outputs.")

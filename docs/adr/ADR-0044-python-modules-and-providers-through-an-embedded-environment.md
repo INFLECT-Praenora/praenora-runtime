@@ -461,10 +461,11 @@ identity, compared at start) are written in [python-service.md](../specs/python-
 is the library of a Python module ([Python modules](../specs/python-service.md#python-modules)).
 
 Open: Linux and Windows, where none of it is verified yet
-([platforms.md](../platforms.md#verification-status)); a product provider implemented in Python,
-which this version does not add; and the wheel, which holds `praenora.sdk` but neither the
-environment nor a module host, so that the Python front end runs Python steps only with the runtime
-of a build tree or of an installation (OQ-13 covers the wheel's contents).
+([platforms.md](../platforms.md#verification-status)); and the wheel, which holds `praenora.sdk` but
+neither the environment nor a module host, so that the Python front end runs Python steps only with
+the runtime of a build tree or of an installation (OQ-13 covers the wheel's contents). This version
+added no product provider implemented in Python; [ADR-0049](ADR-0049-sim-core-service.md) adds the
+first, `sim-core`.
 
 ## References
 

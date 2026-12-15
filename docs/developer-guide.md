@@ -228,8 +228,9 @@ environment bundle's from `PRAENORA_RUNTIME_PYENV` (below), and set these cache 
 | `CMAKE_OSX_DEPLOYMENT_TARGET` | `ci-macos-arm64-release` only: `14.0`, the macOS bundles'. |
 | `CMAKE_TRY_COMPILE_CONFIGURATION` | `ci-windows-x64-*` only: `Release` or `Debug`, the configuration of the bundle. The antimony provider's probe links the bundle's libraries when the build is configured, and the Visual Studio generator builds such a program in Debug unless this says otherwise, with another MSVC runtime library than a Release bundle's. |
 
-A tree of these presets builds both providers, the provider `python` with the Python modules of the
-tests and the example, the Python bindings and the tests, with warnings as errors. nlohmann/json
+A tree of these presets builds both providers, the providers `python` and `sim-core` with the
+Python modules of the tests and the example, the Python bindings and the tests, with warnings as
+errors. nlohmann/json
 comes from the dependency bundle, which is first on `CMAKE_PREFIX_PATH`; the Python environment,
 from its bundle's CMake package, which `PraenoraRuntimePyenv_DIR` names (the Python bindings are
 still built for `Python3_EXECUTABLE`, not for the environment's interpreter). jsoncons comes from
@@ -423,6 +424,7 @@ The build tree holds:
 | `build/<preset>/lib/praenora/providers/roadrunner/` | The roadrunner provider, with `PRAENORA_WITH_ROADRUNNER`: where the build tree's runtime looks for the providers of its installation. |
 | `build/<preset>/lib/praenora/providers/antimony/` | The antimony provider, with `PRAENORA_WITH_ANTIMONY`, beside it. |
 | `build/<preset>/lib/praenora/providers/python/` | The provider `python`, with `PRAENORA_WITH_PYTHON_ENVIRONMENT`, beside them: its library and manifest, the Python core, the environment file `python-environment.json`, which names the environment the build uses by its absolute path, and the core's copy of `praenora.sdk` ([specs/python-service.md](specs/python-service.md#the-provider-python)). |
+| `build/<preset>/lib/praenora/providers/sim-core/` | The provider `sim-core`, with `PRAENORA_WITH_PYTHON_ENVIRONMENT`, beside them: its library and manifest, its environment file and, in `python/praenora_sim_core/`, the Python code of its table ([specs/sim-core-service.md](specs/sim-core-service.md#the-provider-sim-core)). |
 | `build/<preset>/test-python-modules/<name>/` | The Python fixture modules of the tests, and `build/<preset>/modules/example-predictor-python/` the example Python module, with the environment. |
 | `build/<preset>/python/` | The importable Python package, with `PRAENORA_BUILD_PYTHON`. |
 | `build/<preset>/include/` | Generated headers: `praenora/runtime/export.h`, `praenora/sdk/version.h`. |
@@ -450,7 +452,7 @@ some Linux systems):
 | `include/praenora/` | The public headers of the runtime and the SDK. |
 | `share/praenora/schemas/`, `share/praenora/catalog/` | The schemas and the protocol catalog, as the runtime embeds them. |
 | `share/praenora/licenses/` | The license files ([License files](#license-files)). |
-| `lib/praenora/providers/<name>/` | Each service provider built in the tree, its library beside its manifest: `roadrunner`, `antimony`, and, with `PRAENORA_WITH_PYTHON_ENVIRONMENT`, `python`, whose directory holds the Python core, the environment file `python-environment.json` (`{"environment": "../../python-environment", "core": "<core's file name>"}`) and `python/praenora/sdk/` too. |
+| `lib/praenora/providers/<name>/` | Each service provider built in the tree, its library beside its manifest: `roadrunner`, `antimony`, and, with `PRAENORA_WITH_PYTHON_ENVIRONMENT`, `python`, whose directory holds the Python core, the environment file `python-environment.json` (`{"environment": "../../python-environment", "core": "<core's file name>"}`) and `python/praenora/sdk/` too, and `sim-core`, whose directory holds its environment file (`../../python-environment`, and the core in `../python/`) and its Python sources in `python/praenora_sim_core/`. |
 | `lib/praenora/python-environment/` | With `PRAENORA_WITH_PYTHON_ENVIRONMENT`, the Python environment the build used, unchanged: every file with its permissions, symbolic links as links. |
 | `lib/praenora/modules/<name>/` | The example modules, with the component `Examples` (or `PRAENORA_INSTALL_EXAMPLES`): library, manifest and test vectors, and for `example-predictor-python` its sources in `example-predictor-python.python/`. |
 | `share/praenora/examples/workflows/estimate-predict/` | The example workflow, with the component `Examples` too: `README.md`, `workflow.yaml` and `data/observations.csv`, and, with `PRAENORA_WITH_PYTHON_ENVIRONMENT`, `workflow-python.yaml`. The installation's tool finds the example modules in its module directory, so it runs these configurations without `--module-path`. The files are the source tree's, but `README.md`: the configuration writes a copy into the build tree (`build/<preset>/examples/workflows/estimate-predict/README.md`) whose links to `../../../docs/` name `PRAENORA_DOCUMENTATION_URL` instead, since an installation holds no `docs/`, and installs that; its other bytes are the source's. A change of the source README configures the tree again. |
@@ -515,7 +517,7 @@ cmake --build --preset dev --target package
 
 | File | Content |
 |---|---|
-| `<name>.tar.xz` (`.zip` on Windows) | The installation, below one top-level directory `<name>/`: the default install component, which is what `cmake --install` installs, license files included ([License files](#license-files)), and never the example modules (component `Examples`), even with `PRAENORA_INSTALL_EXAMPLES`. It holds no Python package `praenora.runtime` ([python.md](python.md#building-a-wheel)); with `PRAENORA_WITH_PYTHON_ENVIRONMENT` it holds the Python environment and the provider `python` ([The installation](#the-installation)), symbolic links as links: the archive of `dev-python-release` on macOS arm64 is about 190 MB. |
+| `<name>.tar.xz` (`.zip` on Windows) | The installation, below one top-level directory `<name>/`: the default install component, which is what `cmake --install` installs, license files included ([License files](#license-files)), and never the example modules (component `Examples`), even with `PRAENORA_INSTALL_EXAMPLES`. It holds no Python package `praenora.runtime` ([python.md](python.md#building-a-wheel)); with `PRAENORA_WITH_PYTHON_ENVIRONMENT` it holds the Python environment and the providers `python` and `sim-core` ([The installation](#the-installation)), symbolic links as links: the archive of `dev-python-release` on macOS arm64 is about 190 MB. |
 | `<name>.tar.xz.sha256` (`.zip.sha256`) | The archive's SHA-256 in the format of `sha256sum`: `<hash>`, two spaces, the archive's file name and a newline, so `sha256sum -c` (or `shasum -a 256 -c`) checks it in that directory. |
 
 CPack keeps its staging directory, `_CPack_Packages/`, beside them. The name is
@@ -606,9 +608,9 @@ Checked on macOS arm64 with Ninja, in Debug trees with and without the Python en
 yet verified with a multi-configuration generator, Visual Studio among them. The workflow makes
 one per platform key ([releasing.md](releasing.md#the-workflow)).
 
-The archive of a `ci-*` tree holds the three providers, `roadrunner`, `antimony` and `python`, the
-Python environment in `lib/praenora/python-environment/`, and the license files of the dependency
-bundle and of the environment (`share/praenora/licenses/python-environment/`).
+The archive of a `ci-*` tree holds the four providers, `roadrunner`, `antimony`, `python` and
+`sim-core`, the Python environment in `lib/praenora/python-environment/`, and the license files of
+the dependency bundle and of the environment (`share/praenora/licenses/python-environment/`).
 An archive never holds the shared libraries that the build found installed: its programs load them
 from where the build found them. A `ci-*` job builds yaml-cpp and spdlog in its tree as static
 libraries, from downloaded sources, so its archive needs only the system's libraries, which the job
@@ -715,7 +717,8 @@ option removes the provider from it, as for roadrunner.
 ### The Python environment
 
 What runs Python ([specs/python-service.md](specs/python-service.md)), the Python core, the
-provider `python`, the example Python module and the tests that embed Python, is built with
+providers `python` and `sim-core`, the example Python module and the tests that embed Python, is
+built with
 `PRAENORA_WITH_PYTHON_ENVIRONMENT=ON`, against a Python environment bundle of
 [praenora-runtime-pyenv](https://github.com/INFLECT-Praenora/praenora-runtime-pyenv) for your
 platform key: CPython 3.12 with the packages its lock pins, and the CMake package
@@ -725,7 +728,10 @@ platform key: CPython 3.12 with the packages its lock pins, and the CMake packag
 repository. Without the option, what needs no Python is built all the same: `python.h`,
 `python_module.hpp`, `praenora_add_python_module()`, the digest function, the Python fixture
 modules (their libraries need no Python) and the tests that need no Python
-([testing.md](testing.md#the-python-environment)).
+([testing.md](testing.md#the-python-environment)), among them those of the provider `sim-core`'s
+documents (`SimCoreDocuments.*`) and of its Python adapter against stub libraries
+(`python.sim_core_adapter`, with the Python bindings); the simulation core service itself
+(`sim_core.h`) and its fixture provider `test-sim-core` need no Python either.
 
 Keep it in presets of its own, as for the providers: in `CMakeUserPresets.json`, a hidden
 `dev-python-local` preset and presets that inherit it before `dev-local`
@@ -774,7 +780,8 @@ predictor ([user-guide.md](user-guide.md#running-the-example-workflow)). The tes
 Python run the environment's interpreter in their process; as elsewhere, the listener tests and
 those of the restricted sandbox profile skip in a sandbox
 ([testing.md](testing.md#the-python-environment)). Configuring a tree without the option removes
-the provider `python`'s directory from it, as for the providers. An installation of the tree holds
+the directories of the providers `python` and `sim-core` from it, as for the other providers. An
+installation of the tree holds
 the environment ([The installation](#the-installation)), about a gigabyte, and its archive is
 about 190 MB on macOS arm64.
 
@@ -821,6 +828,24 @@ tested ([testing.md](testing.md#the-python-environment)): its table in the test'
 the runtime's process and in a module host, its sources edited after the build, a run beside a
 Python module, and its library file (`providers.<name>.exports`, and `providers.<name>.processes`
 with `praenora_python_print`'s provider mode).
+
+The provider `sim-core` (`src/providers/sim-core/`) is built the same way, as a product provider:
+`VERSION` is the runtime's, `INSTALL_DESTINATION` installs it in `lib/praenora/providers/sim-core`
+and its build tree directory is the one the build tree's runtime searches, so the tool finds it
+without a provider path. Its `ENGINE_JSON` names the library inflect-sim-core with the version of
+its distribution and the commit it was built from, which
+`cmake/PraenoraPythonEnvironment.cmake` reads from the environment's manifest
+(`PRAENORA_PYTHON_SIM_CORE_VERSION`, `PRAENORA_PYTHON_SIM_CORE_COMMIT`; a manifest without them
+stops the configuration). Its glue (`sim_core_provider.cpp`) checks each request with the checks
+that every provider of the service shares (`src/providers/common/sim_core_request.hpp`) before
+it calls the Python object, and its documents (`sim_core_documents.cpp`) need no Python, so the
+unit tests compile them in every tree. Its Python package `praenora_sim_core` imports the library
+only when the object is created, so its tests (`tests/python_sim_core/`) run against stub
+libraries with the standard library alone
+([specs/sim-core-service.md](specs/sim-core-service.md#the-provider-sim-core),
+[ADR-0049](adr/ADR-0049-sim-core-service.md)). Its tests that start it each import the library,
+which takes seconds, so their executables set a timeout of their own
+(`praenora_add_gtest(... TIMEOUT 600)`; [testing.md](testing.md#the-python-environment)).
 
 ## Debugging modules
 

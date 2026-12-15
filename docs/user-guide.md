@@ -35,7 +35,7 @@ installed brings its license files only through that variable, so the installati
 build holds only `praenora-runtime/LICENSE` and `ode-uq-spec/LICENSE` unless the variable is set
 ([developer-guide.md](developer-guide.md#license-files)). The service providers built in the tree
 are installed too, and a build with the Python environment installs the environment with the
-provider `python`
+providers `python` and `sim-core`
 ([The Python environment in an installation](#the-python-environment-in-an-installation)). The
 example modules are installed only on request, as the component `Examples`, into the
 installation's module directory, where the tool finds them without a search path; the component
@@ -52,10 +52,10 @@ cmake --install build/dev --prefix "${TMPDIR:-/tmp}/praenora-install" --componen
 A release archive holds such an installation, without the example modules, below one directory of
 its own name, `praenora-runtime-<version>-<os>-<arch>-<compiler>-<config>`
 ([developer-guide.md](developer-guide.md#archiving-an-installation)); the Python package is built
-as a wheel instead ([python.md](python.md#building-a-wheel)). It holds the three service
-providers that the CI presets build, `roadrunner`, `antimony` and `python` (those of v0.2.0, made
-before the provider `python`, hold the first two), the Python environment that `python` runs, in
-`lib/praenora/python-environment/` (about a gigabyte unpacked;
+as a wheel instead ([python.md](python.md#building-a-wheel)). It holds the four service
+providers that the CI presets build, `roadrunner`, `antimony`, `python` and `sim-core` (those of
+v0.2.0, made before the provider `python`, hold the first two), the Python environment that
+`python` and `sim-core` run, in `lib/praenora/python-environment/` (about a gigabyte unpacked;
 [The Python environment in an installation](#the-python-environment-in-an-installation)), and the
 license files of the third-party libraries that the providers and the runtime link statically and
 of the environment, in `share/praenora/licenses/` (the environment's in `python-environment/`
@@ -66,7 +66,7 @@ tool where it is (`<name>` stands for the archive's name):
 shasum -a 256 -c <name>.tar.xz.sha256          # sha256sum -c on Linux
 tar -xJf <name>.tar.xz
 ./<name>/bin/praenora version
-./<name>/bin/praenora providers list           # the three providers, usable
+./<name>/bin/praenora providers list           # the four providers, usable
 ```
 
 Beside each archive, a release made by the workflow of [releasing.md](releasing.md) holds the
@@ -459,6 +459,37 @@ environment file (`python-environment.json`, beside its library), the environmen
 Python core is missing or of another build
 ([specs/python-service.md](specs/python-service.md#loading-and-starting-the-core)).
 
+Such a build also holds the provider `sim-core`, which offers `praenora.sim-core@0.0`, the
+simulation core service: a module hands it a request and a model (SBML or Antimony text, or the
+slug of a curated model when the environment has their database) and gets back the simulated time
+series with their verification, from the environment's library inflect-sim-core
+([specs/sim-core-service.md](specs/sim-core-service.md#the-provider-sim-core)). Its engine object
+names the library's version, the commit it was built from and the environment, so a run's
+fingerprint follows the library's code. It has no default observables for SBML and Antimony
+models: a request that names none gets back the time points alone, with `verification.ran` and
+`verification.passed` false, so name the model's ids you want in `observables` (a curated model's
+card may name observables of its own). A model's text is the model itself: an SBML text that is not
+a document (a path or a URI), an Antimony text that imports a file, and an SBML document that uses
+the package comp or requires a package are refused (`DATA_INVALID`), so that no file or address the
+text names is read. It runs Python as the provider `python` does, in the
+one interpreter of the process, and imports the library when it starts, which takes a few seconds.
+`describe` names the engines of the installed library: a step that asks for another engine for
+SBML models than one that already ran in its process is refused (`INVALID_STATE`, an engine clash),
+so run such steps, and steps beside the providers `roadrunner` or `antimony`, in module hosts
+(`isolation: process`, [Process isolation](#process-isolation)). The tool lists it beside the
+others, here in a build with both providers too (the local preset `dev-python-engines`):
+
+```bash
+./build/dev-python-engines/bin/praenora providers list
+```
+
+```text
+antimony    0.2.0  macos-arm64  praenora.model-conversion@0.0  .../build/dev-python-engines/lib/praenora/providers/antimony/antimony.provider.json      usable
+python      0.2.0  macos-arm64  praenora.python@0.0            .../build/dev-python-engines/lib/praenora/providers/python/python.provider.json          usable
+roadrunner  0.2.0  macos-arm64  praenora.simulation@0.0        .../build/dev-python-engines/lib/praenora/providers/roadrunner/roadrunner.provider.json  usable
+sim-core    0.2.0  macos-arm64  praenora.sim-core@0.0          .../build/dev-python-engines/lib/praenora/providers/sim-core/sim-core.provider.json      usable
+```
+
 **Python steps.** A step bound to a Python module
 ([module-developer-guide.md](module-developer-guide.md#modules-in-python)) runs like any other,
 given a provider of `praenora.python@0`: without one, validation refuses it with
@@ -501,6 +532,7 @@ The installation of a build with `PRAENORA_WITH_PYTHON_ENVIRONMENT=ON` holds, be
 |---|---|
 | `lib/praenora/python-environment/` | The Python environment the build used, unchanged: its manifest `praenora-runtime-pyenv.json`, the interpreter and its packages in `python/`, its license files in `licenses/` and its CMake package. About a gigabyte. |
 | `lib/praenora/providers/python/` | The provider `python`: its library and manifest, the Python core (the one library that embeds the interpreter), the environment file `python-environment.json`, which names the environment and the core relative to itself (`../../python-environment`), and `python/praenora/sdk/`, the package `praenora.sdk` that Python modules import. |
+| `lib/praenora/providers/sim-core/` | The provider `sim-core`: its library and manifest, its environment file `python-environment.json` (`../../python-environment`, and the core in `../python/`) and, in `python/praenora_sim_core/`, the Python code of its table. |
 | `share/praenora/licenses/python-environment/` | A copy of the environment's license files. |
 
 Nothing there names a directory outside the installation: the core finds the environment's
@@ -509,7 +541,7 @@ environment file below the installation's library directory, so the installation
 also to a directory whose name holds spaces or characters that are not ASCII. A spawn pool that a
 module opens starts its children with the environment's interpreter, `python/bin/python3.12`, of
 the installation where it now is (on Windows `python/python.exe`, not yet verified). The installed
-tool lists the provider without a provider path:
+tool lists the providers without a provider path:
 
 ```bash
 cmake --install build/dev-python --prefix "${TMPDIR:-/tmp}/praenora-python"
@@ -517,7 +549,8 @@ cmake --install build/dev-python --prefix "${TMPDIR:-/tmp}/praenora-python"
 ```
 
 ```text
-python  0.2.0  macos-arm64  praenora.python@0.0  .../praenora-python/lib/praenora/providers/python/python.provider.json  usable
+python    0.2.0  macos-arm64  praenora.python@0.0    .../praenora-python/lib/praenora/providers/python/python.provider.json      usable
+sim-core  0.2.0  macos-arm64  praenora.sim-core@0.0  .../praenora-python/lib/praenora/providers/sim-core/sim-core.provider.json  usable
 ```
 
 An archive of such a build, made by the target `package`

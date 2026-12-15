@@ -49,12 +49,12 @@
 // Service time. The instance keeps what its module uses of its services
 // (instance/service_timing.hpp): every lookup through get_service(), timed, and, with
 // InstanceOptions::time_services, every call through the forwarding tables that get_service() then
-// hands out for praenora.simulation@0, praenora.model-conversion@0 and praenora.python@0. The
-// worker thread names the instance's call as the calling thread's around each of the module's
-// functions. What a call used, from any thread of the module, until the call returned (or was
-// abandoned) is in its CallResult::timing; what was used at any other time is kept until
-// take_services_between_calls(). Once the instance is gone, nothing is charged to it any more,
-// also through the handles it made.
+// hands out for praenora.simulation@0, praenora.model-conversion@0, praenora.python@0 and
+// praenora.sim-core@0. The worker thread names the instance's call as the calling thread's around
+// each of the module's functions. What a call used, from any thread of the module, until the call
+// returned (or was abandoned) is in its CallResult::timing; what was used at any other time is
+// kept until take_services_between_calls(). Once the instance is gone, nothing is charged to it
+// any more, also through the handles it made.
 //
 // States (praenora::StepState): loaded -> created -> ready -> finalized -> destroyed, `busy` while
 // a call runs. A failed, timed-out or cancelled create, initialize or finalize leaves `failed`;
@@ -196,9 +196,9 @@ struct InstanceOptions {
     // sets it when the run writes a message trace).
     bool record_lookups = false;
     // Whether get_service() hands out this process's forwarding tables of praenora.simulation@0,
-    // praenora.model-conversion@0 and praenora.python@0, which time the calls through them
-    // (instance/service_timing.hpp), in place of the providers' tables. The engine sets it; the
-    // contract checks hand out the providers' tables.
+    // praenora.model-conversion@0, praenora.python@0 and praenora.sim-core@0, which time the calls
+    // through them (instance/service_timing.hpp), in place of the providers' tables. The engine
+    // sets it; the contract checks hand out the providers' tables.
     bool time_services = false;
     // Whether each call keeps the timed events of its service calls and lookups
     // (CallTiming::events; the engine sets it when the run writes a timing profile). Their totals
