@@ -44,6 +44,12 @@ which replaces [ADR-0008](../adr/ADR-0008-json-schema-draft-07-embedded-schemas.
 - Documents are data: the runtime parses and validates them, and never evaluates any part of one.
   Message data reaches modules as it is: a model source, an expression or an `href` in it is for the
   receiving module to interpret, and the runtime neither evaluates it nor fetches what it names.
+- An `href` in message data that is a relative reference names a file relative to the run's work
+  root, the `directories.work_root` of the [create document](#create-document): `a/session.rr` is
+  the file `session.rr` that step `a` wrote in its work directory. A module that hands a file it
+  wrote to a later step SHOULD name it so, because an absolute path would make the outputs of two
+  otherwise identical runs into different output directories differ. The runtime neither checks
+  nor resolves an `href`.
 - Integers that count or seed (ticks, seeds) lie in [0, 9007199254740991], so every JSON
   implementation reads them exactly.
 - `praenora validate --document <file>` validates any document: the kind comes from `kind`; a
@@ -146,6 +152,40 @@ JSON.
 | `capability` | `{id, version}`: the capability the step requires. |
 | `module` | `{name, version}`: the module bound to the step. |
 | `parameters` | The step's parameters, validated against the manifest's `parameters_schema`, with its `default` values filled in. |
+| `directories` | `{base, work, work_root}`: the directories of the step, below. |
+
+`directories` holds three paths, each UTF-8, absolute and lexically normal (symbolic links are not
+resolved), and no other member
+([ADR-0050](../adr/ADR-0050-module-directories.md)):
+
+- `base`: the directory against which the module resolves the relative paths in its parameters,
+  which the runtime never reads as paths. In a run it is the configuration file's directory,
+  against which the runtime resolves the configuration's own relative paths
+  ([configuration.md](../configuration.md#paths)). In the contract checks it is the directory of
+  the test vectors file, or the manifest's directory when there are no vectors.
+- `work`: the step's own work directory, always `<work_root>/<step>`. It exists when `create()` is
+  called, and the module MAY write anything below it; it is where a module leaves files for a later
+  step. In a run, a work directory that exists already is used as it is: the runtime does not
+  empty it.
+- `work_root`: the directory that holds the work directory of every step.
+  - In a run with an output directory it is `work/` in that directory. The runtime makes it, with
+    a work directory for each step of the configuration, when the run starts, before it loads any
+    provider or module, and keeps it after the run; an overwrite removes it with the other files
+    the runtime manages there ([reproducibility.md](reproducibility.md#output-files)). A work
+    directory that cannot be made fails the start with `IO_ERROR`.
+  - In a run without an output directory it is a private temporary directory
+    (`praenora-run-XXXXXX`) below the real path of the system's temporary directory, removed with
+    everything in it once the run has ended; what cannot be removed is left, with a warning.
+  - In the contract checks it is a private temporary directory (`praenora-check-XXXXXX`), removed
+    when the checks end. Its one work directory, `<work_root>/check` (`check` is the step the
+    checks' instances belong to), is removed and made again, empty, before each instance is
+    created.
+
+A module SHOULD write only below its own work directory. Under the restricted sandbox profile a
+step can write only there and below its module host's temporary directory
+([process-isolation.md](process-isolation.md#the-restricted-profile)); every step can read what
+another wrote. The directories enter neither the run fingerprint nor the run record, and the create
+document is in no output and not in the message trace.
 
 ### Initialize document
 

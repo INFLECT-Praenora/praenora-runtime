@@ -338,7 +338,7 @@ model once between them: the provider of the first keeps the compiled model in a
 runtime's process, and the others load it from there
 ([configuration.md](configuration.md#shared-compiled-models)). On macOS, a step in a module host
 with `sandbox: restricted` keeps its module host's own process from the network, from starting
-programs and from writing files outside its own temporary directory
+programs and from writing files outside its own temporary directory and the step's work directory
 ([configuration.md](configuration.md#the-restricted-sandbox-profile)); it is no boundary against a
 module meant to do harm, and a runtime that itself runs in a sandbox cannot give a module host the
 profile. Each call costs a round trip to the module host;
@@ -571,7 +571,9 @@ policy "Enable Win32 long paths". Where they are not, install into a short direc
 ## What a run writes
 
 Without an output directory (`--output-dir`, or `outputs.directory` in the configuration) a run
-writes nothing to disk. With one, it writes:
+writes nothing but its steps' work directories, which are then in a private temporary directory
+(`praenora-run-XXXXXX`, in the system's temporary directory), removed once the run has ended. With
+one, it writes:
 
 | File | Content |
 |---|---|
@@ -579,10 +581,11 @@ writes nothing to disk. With one, it writes:
 | `outputs/<output>.jsonl` | One envelope per line for each recorded workflow output (`outputs.record`, by default all of them). |
 | `trace/messages.jsonl` | With `--trace` (or `outputs.trace_messages: true`): every envelope into and out of a step, as `{"tick", "step", "direction", "port", "envelope"}`, plus the result's `diagnostics` when it has them, and the runtime services each call into a step's module looked up, as `{"tick", "step", "phase", "service", "major", "provided", "count"}`. |
 | `trace/timings.json` | With `--trace-timings` (or `outputs.trace_timings: true`): the timing profile, where the run's time went, as a timeline ([Profiling a slow run](#profiling-a-slow-run)). The run record's `execution.timings` gives its SHA-256 and number of events. |
+| `work/<step>/` | The work directory of each step, made when the run starts and kept after it: the step's module may write files there, and a later step read them ([module-developer-guide.md](module-developer-guide.md#files-a-module-reads-and-writes)). What is in them is the modules'; it enters neither the fingerprint nor the run record. |
 | `status.json` | The status file, when it is configured inside the directory. |
 
-Every file is UTF-8 with `\n` line endings, and the outputs and the trace are byte-deterministic;
-the timing profile is not (it holds instants), and changes none of the others.
+Every file the runtime writes is UTF-8 with `\n` line endings, and the outputs and the trace are
+byte-deterministic; the timing profile is not (it holds instants), and changes none of the others.
 An envelope carries the data of one output and where it came from:
 
 ```bash
@@ -594,7 +597,7 @@ head -n 1 "$RUN/outputs/state.jsonl"
 {"data":{"estimates":[{"basis":"observation","series_id":"S01","time":0.0,"value":10.0,"variable_id":"population"},{"basis":"observation","series_id":"S02","time":0.54,"value":28.191,"variable_id":"population"}],"time_unit":"d"},"id":"<16 hex digits>:0:estimate.state","logical_time":1.0,"pmp_version":"0.1.0","source":"estimate.state","tick":0,"type":"example.state-estimate","type_version":"0.1.0"}
 ```
 
-An overwrite removes only these managed files (`run-record.json`, `outputs/`, `trace/`,
+An overwrite removes only these managed files (`run-record.json`, `outputs/`, `trace/`, `work/`,
 `status.json`); other contents of the directory stay. A log file must not lie among the managed
 files, because an overwrite would remove it (`CONFIG_INVALID`); `logs/praenora.log` inside the
 directory is fine. The formats are specified in

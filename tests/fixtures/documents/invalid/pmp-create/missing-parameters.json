@@ -8,5 +8,10 @@
   "module": {
     "name": "example-estimator",
     "version": "0.1.0"
+  },
+  "directories": {
+    "base": "/home/me/runs/estimate-predict",
+    "work": "/home/me/runs/out/work/estimate",
+    "work_root": "/home/me/runs/out/work"
   }
 }

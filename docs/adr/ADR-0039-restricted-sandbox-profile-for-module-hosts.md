@@ -4,6 +4,8 @@
 - Date: 2026-11-20
 - Supersedes: none
 - Superseded by: none
+- Amended by: [ADR-0050](ADR-0050-module-directories.md) (the profile also allows writes below the
+  step's work directory)
 
 ## Context
 

@@ -122,7 +122,13 @@ class Host:
 
 class CreateContext:
     """What a module's constructor gets: host (a Host) and document (the create document: the
-    step's name, its parameters and the run's identity, as a dict)."""
+    step's name, its parameters, the run's identity and the step's directories, as a dict).
+
+    document["directories"] is {"base", "work", "work_root"}, absolute paths: the module resolves
+    the relative paths of its parameters against "base", writes only below "work", its own work
+    directory, which exists, and reads a file that a message names by a relative "href" at
+    os.path.join(work_root, href), "work_root" holding the work directory of every step.
+    """
 
     def __init__(self, host, document):
         self.host = host

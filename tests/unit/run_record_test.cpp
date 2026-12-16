@@ -592,6 +592,25 @@ TEST(OutputDir, OverwriteRemovesOnlyManagedFiles) {
     EXPECT_TRUE(fs::exists(out / "status.json"));
 }
 
+// The steps' work directories are the earlier run's too: an overwrite removes work/ with what is
+// in it, and leaves what lies beside it.
+TEST(OutputDir, OverwriteRemovesTheWorkDirectories) {
+    ScratchDir dir;
+    const fs::path out = dir.path() / "run";
+    EXPECT_EQ(praenora::detail::managed_output_paths(out),
+              (std::vector<fs::path>{out / "outputs", out / "trace", out / "work",
+                                     out / "status.json", out / "run-record.json"}));
+    write_text_file(out / "run-record.json", "{}");
+    write_text_file(out / "work" / "a" / "note.txt", "earlier");
+    write_text_file(out / "keep.txt", "mine");
+
+    prepare_output_dir(out, true);
+
+    EXPECT_FALSE(fs::exists(out / "work"));
+    EXPECT_FALSE(fs::exists(out / "run-record.json"));
+    EXPECT_EQ(read_file(out / "keep.txt"), "mine");
+}
+
 // The record says where each step's manifest was found, relative to a search path that it names
 // only by origin and index. Like the rest of a record without an error, it holds no absolute path,
 // so it names neither the machine's directories nor its user.

@@ -1397,10 +1397,11 @@ void expect_no_second_sandbox(ErrorCode code, const std::string& message,
 
 // A run gives a step's module host the step's profile: fx-sandbox-probe, in a step under the
 // restricted profile, is refused the network, new processes and writes outside its temporary
-// directory (also through links, and to /dev/stderr opened by its path), and may write in it and
-// read; its standard error is the runtime's, not /dev/null; the run record lists the profile. In a
-// runtime that runs in a sandbox already, the step's load fails instead (MODULE_HOST_UNAVAILABLE,
-// reason "sandbox", the system's text), and the run fails at it.
+// directory and its work directory (also through links, and to /dev/stderr opened by its path),
+// and may write in them and read, but not in the work root; its standard error is the runtime's,
+// not /dev/null; the run record lists the profile. In a runtime that runs in a sandbox already,
+// the step's load fails instead (MODULE_HOST_UNAVAILABLE, reason "sandbox", the system's text),
+// and the run fails at it.
 TEST(IsolationRun, ARestrictedStepRunsUnderItsProfile) {
     if (!praenora::test::restricted_profile_available()) {
         GTEST_SKIP() << praenora::test::kNoRestrictedProfileSkip;
@@ -1430,6 +1431,8 @@ TEST(IsolationRun, ARestrictedStepRunsUnderItsProfile) {
         EXPECT_EQ(data.at("spawn"), EPERM) << data;
         EXPECT_EQ(data.at("write_outside"), EPERM) << data;
         EXPECT_EQ(data.at("write_temp"), 0) << data;
+        EXPECT_EQ(data.at("write_work"), 0) << data;
+        EXPECT_EQ(data.at("write_work_root"), EPERM) << data;
         EXPECT_EQ(data.at("read"), 0) << data;
         EXPECT_EQ(data.at("link_outside"), EPERM) << data;
         EXPECT_EQ(data.at("write_through_symlink"), EPERM) << data;
@@ -1440,6 +1443,51 @@ TEST(IsolationRun, ARestrictedStepRunsUnderItsProfile) {
                   "restricted");
     }
     expect_module_hosts_gone(log);
+}
+
+// A step under the restricted profile may write below its own work directory: step a writes
+// note.txt in its work directory, from data/greeting.txt, and step b, under the profile too, reads
+// it back through the href a gave it. The run completes with the outputs of the same run in the
+// runtime's process. Skipped in a process that runs in a sandbox already.
+TEST(IsolationRun, ARestrictedStepWritesInItsWorkDirectory) {
+    if (const char* why = praenora::test::restricted_profile_skip()) {
+        GTEST_SKIP() << why;
+    }
+    ScratchDir dir;
+    std::map<std::string, std::string> results;
+    for (const std::string& name : {std::string("in-process"), std::string("restricted")}) {
+        SCOPED_TRACE(name);
+        const fs::path base = dir.path() / name;
+        write_text_file(base / "data" / "greeting.txt", "hello");
+        const std::string isolation =
+            name == "restricted" ? "    isolation: { mode: process, sandbox: restricted }\n" : "";
+        const std::string config =
+            write_config(base, "test.chain", "run: { ticks: 3, seed: 5 }\n",
+                         step("a", "fx-files", "{ read: data/greeting.txt, write: note.txt }",
+                              isolation) +
+                             step("b", "fx-files", "{}", isolation));
+        const fs::path log = base / "run.log";
+        const fs::path out = base / "out";
+        const Runtime runtime(options_logging_to(log));
+        WorkflowOptions overrides;
+        overrides.output_dir = utf8(out);
+        {
+            const auto workflow = runtime.open(config, overrides);
+            const praenora::RunSummary summary = workflow->run();
+            ASSERT_EQ(summary.final_state, WorkflowState::completed)
+                << (summary.error ? summary.error->message : std::string());
+        }
+        results[name] = read_text(out / "outputs" / "result.jsonl");
+        std::istringstream lines(results[name]);
+        std::size_t count = 0;
+        for (std::string line; std::getline(lines, line); ++count) {
+            EXPECT_EQ(json::parse(line).at("data"), json({{"read_back", "hello"}})) << line;
+        }
+        EXPECT_EQ(count, 3u);
+        EXPECT_EQ(read_text(out / "work" / "a" / "note.txt"), "hello");
+        expect_module_hosts_gone(log);
+    }
+    EXPECT_EQ(results.at("restricted"), results.at("in-process"));
 }
 
 // validate --load gives a step's module host its profile too: it loads under the restricted

@@ -56,6 +56,22 @@ TEST(Sandbox, TheRestrictedProfileAllowsWritesBelowItsDirectoryOnly) {
               "(literal \"/dev/null\"))\n");
 }
 
+TEST(Sandbox, TheRestrictedProfileAllowsWritesBelowTheWorkDirectoryToo) {
+    EXPECT_EQ(restricted_profile_text("/private/var/folders/x/T/praenora-module-host-abc",
+                                      "/Users/me/run/out/work/a"),
+              "(version 1)\n"
+              "(allow default)\n"
+              "(deny network*)\n"
+              "(deny process-fork)\n"
+              "(deny process-exec)\n"
+              "(deny job-creation)\n"
+              "(deny lsopen)\n"
+              "(deny appleevent-send)\n"
+              "(deny file-write*)\n"
+              "(allow file-write* (subpath \"/private/var/folders/x/T/praenora-module-host-abc\") "
+              "(subpath \"/Users/me/run/out/work/a\") (literal \"/dev/null\"))\n");
+}
+
 TEST(Sandbox, TheRestrictedProfileQuotesItsDirectory) {
     const std::string text = restricted_profile_text("/tmp/a \"b\" \\c/d\xC3\xA9");
     EXPECT_NE(text.find("(subpath \"/tmp/a \\\"b\\\" \\\\c/d\xC3\xA9\")"), std::string::npos)
@@ -69,6 +85,28 @@ TEST(Sandbox, TheRestrictedProfileIsAvailableOnMacOSOnly) {
     EXPECT_FALSE(praenora::detail::restricted_sandbox_available());
     EXPECT_NE(praenora::detail::apply_restricted_profile("/tmp"), std::nullopt);
 #endif
+}
+
+// On every platform, a private temporary directory is named by the prefix it is given and six
+// characters more, below the real path of the system's temporary directory, and goes away with
+// what is in it when destroyed: a run's work root without an output directory is one.
+TEST(Sandbox, APrivateTemporaryDirectoryHasThePrefixItIsGiven) {
+    std::string problem;
+    fs::path path;
+    {
+        const std::optional<PrivateTemporaryDirectory> directory =
+            PrivateTemporaryDirectory::make(problem, "praenora-run");
+        ASSERT_TRUE(directory.has_value()) << problem;
+        path = praenora::detail::path_from_utf8(directory->path());
+        EXPECT_TRUE(fs::is_directory(path));
+        EXPECT_EQ(path.parent_path(), fs::canonical(fs::temp_directory_path()));
+        const std::string name = praenora::detail::path_to_utf8(path.filename());
+        EXPECT_EQ(name.rfind("praenora-run-", 0), 0u) << name;
+        EXPECT_EQ(name.size(), std::string("praenora-run-XXXXXX").size()) << name;
+        std::ofstream(path / "file") << "written";
+    }
+    std::error_code ec;
+    EXPECT_FALSE(fs::exists(path, ec)) << path;
 }
 
 #ifndef _WIN32

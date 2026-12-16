@@ -96,6 +96,24 @@ and `ci-macos-arm64-release` with this change, Linux and Windows (CI), inflect-s
 which the next release of the Python environment is to carry, and a cross-engine check in a module
 host with the restricted sandbox profile.
 
+The directories of a module ([ADR-0050](adr/ADR-0050-module-directories.md)) are verified on macOS
+arm64 with AppleClang 17, every tree configured, built without warnings and fully tested from a
+shell outside any sandbox with `PRAENORA_TESTS_REQUIRE_LISTENERS=1`, the tests of the restricted
+sandbox profile among them: `dev` and `dev-release`, 1668 tests each; `dev-asan`, 1665, without a
+sanitizer report; `dev-tsan`, 1665, without a sanitizer report, of which two failed once:
+`RunRegistry.ForcedIsolationRefusesAnotherOne`, on the segmentation fault inside ThreadSanitizer's
+runtime that the paragraph above describes, and
+`OtlpExporter.AWarningCountsTheFailuresSinceTheLastOne`, which counts warnings within an interval
+of wall-clock time and then passed in ten runs in a row; `dev-python`, 1805; `dev-python-engines`,
+1945; `dev-python-tsan`, 1802, without a sanitizer report, of which
+`PythonModuleRun.ConcurrentInstances` ended on the same segmentation fault; and
+`dev-python-engines` built again with `PRAENORA_WARNINGS_AS_ERRORS=ON`, 1945. That segmentation
+fault comes before this change: in 30 runs of each test in `dev-python-tsan`,
+`PythonModuleRun.ConcurrentInstances` ended on it 9 times without the change and 6 times with it,
+and `RunRegistry.ForcedIsolationRefusesAnotherOne` twice either way. The tests that skip, and those
+disabled in the sanitizer trees, are those of the paragraph above. Not yet verified: Linux and
+Windows (CI), and with them how a private temporary directory is made on Windows.
+
 ## Common to every platform
 
 - **Compilers.** C++17 without extensions and C99. Configuration stops below GCC 9, Clang 10,

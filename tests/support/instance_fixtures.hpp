@@ -102,13 +102,17 @@ inline detail::InstanceOptions instance_options(CapturedLogs& logs, const std::s
 // The create document of step `step` bound to fixture module `module` with `parameters`.
 inline std::string create_document(std::string_view module,
                                    const nlohmann::json& parameters = nlohmann::json::object(),
-                                   std::string_view step = "s") {
-    return nlohmann::json{{"pmp_version", "0.1.0"},
-                          {"step", step},
-                          {"capability", {{"id", "test.echo"}, {"version", "0.1.0"}}},
-                          {"module", {{"name", module}, {"version", "0.1.0"}}},
-                          {"parameters", parameters}}
-        .dump();
+                                   std::string_view step = "s",
+                                   const nlohmann::json& directories = nullptr) {
+    nlohmann::json document = {{"pmp_version", "0.1.0"},
+                               {"step", step},
+                               {"capability", {{"id", "test.echo"}, {"version", "0.1.0"}}},
+                               {"module", {{"name", module}, {"version", "0.1.0"}}},
+                               {"parameters", parameters}};
+    if (!directories.is_null()) {
+        document["directories"] = directories;
+    }
+    return document.dump();
 }
 
 inline std::string initialize_document() {

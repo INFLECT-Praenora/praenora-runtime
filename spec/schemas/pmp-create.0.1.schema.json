@@ -2,14 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:praenora:schema:pmp-create:0.1",
   "title": "PMP create document",
-  "description": "What create() receives: the step, its capability and module, and the resolved parameters (validated, defaults applied).",
+  "description": "What create() receives: the step, its capability and module, the resolved parameters (validated, defaults applied), and the step's directories: the base for relative paths in the parameters, its own work directory and the directory that holds every step's work directory.",
   "type": "object",
   "required": [
     "pmp_version",
     "step",
     "capability",
     "module",
-    "parameters"
+    "parameters",
+    "directories"
   ],
   "properties": {
     "pmp_version": {
@@ -26,6 +27,9 @@
     },
     "parameters": {
       "type": "object"
+    },
+    "directories": {
+      "$ref": "#/$defs/directories"
     }
   },
   "patternProperties": {
@@ -52,6 +56,30 @@
     "catalog_id": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$"
+    },
+    "directories": {
+      "type": "object",
+      "description": "Absolute, lexically normal UTF-8 paths: base, against which the module resolves relative paths in its parameters; work, the step's own work directory, which exists and which the module may write below; work_root, which holds every step's work directory (work is <work_root>/<step>).",
+      "required": [
+        "base",
+        "work",
+        "work_root"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "base": {
+          "type": "string",
+          "minLength": 1
+        },
+        "work": {
+          "type": "string",
+          "minLength": 1
+        },
+        "work_root": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     },
     "module_name": {
       "type": "string",

@@ -11,5 +11,10 @@
   },
   "parameters": {
     "gain": 0.5
+  },
+  "directories": {
+    "base": "/home/me/runs/estimate-predict",
+    "work": "/home/me/runs/out/work/estimate",
+    "work_root": "/home/me/runs/out/work"
   }
 }

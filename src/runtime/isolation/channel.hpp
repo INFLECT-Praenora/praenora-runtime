@@ -45,7 +45,8 @@ enum class FrameKind : std::uint32_t {
                       //  "providers": [{"manifest", "manifest_sha256", "library",
                       //  "library_sha256", "services": [{"name", "major", "minor"}],
                       //  "log_level"}], "share_compiled_models", "sandbox",
-                      //  "temporary_directory" (or null), "timing_events"}
+                      //  "temporary_directory" (or null), "work_directory" (or null),
+                      //  "timing_events"}
     create = 3,       // a call: u64 output limit, u64 error limit, i32 log threshold, u8 cancelled,
     initialize = 4,   // then the call's document; the id numbers the call
     invoke = 5,       //

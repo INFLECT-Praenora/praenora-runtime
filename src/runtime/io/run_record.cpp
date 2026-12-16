@@ -64,7 +64,8 @@ void check_output_dir(const fs::path& dir, bool overwrite) {
 }
 
 std::vector<fs::path> managed_output_paths(const fs::path& dir) {
-    return {dir / "outputs", dir / "trace", dir / "status.json", dir / kRunRecordFile};
+    return {dir / "outputs", dir / "trace", dir / "work", dir / "status.json",
+            dir / kRunRecordFile};
 }
 
 void prepare_output_dir(const fs::path& dir, bool overwrite) {
