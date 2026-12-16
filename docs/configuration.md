@@ -402,6 +402,13 @@ resolves the relative paths in its parameters against it, as the runtime resolve
 whatever the current directory. The runtime never reads parameters as paths, so the content of a
 file that a parameter names does not enter the run fingerprint; only the parameter's value does.
 
+Write `/` as the separator, in the file's paths and in parameters that name paths. Windows reads
+`/` and `\` alike, while on Linux and macOS `\` is a character of a file name, so `data\obs.csv`
+names one file in the base directory there. `/` also needs no escaping, where `\` starts an escape
+in a double-quoted YAML string (`"data\new.csv"` holds a line feed) and is written `\\` in JSON.
+The runtime rewrites no separator. An absolute path stays as it is; on Windows a path that starts
+with `/` but names no drive, such as `/data`, is on the drive of the directory it resolves against.
+
 Each step has a work directory named by its id, `work/<step>` in the output directory (or in a
 temporary directory without one), which the runtime makes when the run starts. On Windows, which
 reserves the names of devices, a step id such as `con`, `prn`, `aux`, `nul`, `com1` or `lpt1` may

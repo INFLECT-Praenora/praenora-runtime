@@ -508,9 +508,13 @@ Directories directories_of(const praenora::sdk::CreateContext& context) {
 }
 ```
 
-With them, a relative path from the parameters is `base / fs::u8path(text)` (`is_relative()`), a
-file the step writes `work / "session.rr"`, with `href` `"<step>/session.rr"`, and the file an
-input's `href` names `work_root / fs::u8path(href)`.
+With them, `base / fs::u8path(text)` resolves a path from the parameters as the runtime resolves
+the configuration's own ([configuration.md](configuration.md#paths)): an absolute `text` replaces
+`base`, and on Windows a `text` such as `/data` that names no drive takes `base`'s drive.
+`fs::u8path()` reads `/` as a separator on every platform and `\` only on Windows, so a
+configuration's parameters are best written with `/`. A file the step writes is
+`work / "session.rr"`, with `href` `"<step>/session.rr"`, and the file an input's `href` names is
+`work_root / fs::u8path(href)`.
 
 ## The manifest
 
@@ -1024,7 +1028,8 @@ input of port `x` is an envelope, and its payload is `document["inputs"]["x"]["d
 The step's directories are in the create document, `context.document["directories"]`, a dict with
 `base`, `work` and `work_root`
 ([Files a module reads and writes](#files-a-module-reads-and-writes)):
-`os.path.join(directories["base"], path)` resolves a relative path of the parameters,
+`os.path.join(directories["base"], path)` resolves a path of the parameters as `base / text` does
+in C++ (an absolute `path` replaces the base; `\` separates only on Windows),
 `directories["work"]` is where the module writes, and `os.path.join(directories["work_root"],
 href)` is the file that a relative `href` in an input's data names. `diagnostics()` returns `{}`
 unless you override it. Raise

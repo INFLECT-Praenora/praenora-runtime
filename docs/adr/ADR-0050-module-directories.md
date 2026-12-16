@@ -100,6 +100,11 @@ file it hands on to a later step, needs two things that the runtime does not giv
   start, so that a manifest that fails its early checks makes none. When it cannot be made, or
   `work` cannot be made empty, the checks that create an instance fail with the reason, as for any
   other problem of the module's environment, and `check_module()` throws nothing.
+- Separators are left as written: neither the runtime nor the SDKs rewrite `\` as `/`, in the
+  configuration's paths or in parameters, because `\` is a character of a file name on Linux and
+  macOS and the runtime never reads parameters as paths. The documentation recommends `/`
+  instead, which `std::filesystem` and Python read as a separator on every platform and which
+  needs no escaping in YAML or JSON.
 
 ## Alternatives considered
 

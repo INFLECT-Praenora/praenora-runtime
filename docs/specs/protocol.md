@@ -162,7 +162,10 @@ resolved), and no other member
   which the runtime never reads as paths. In a run it is the configuration file's directory,
   against which the runtime resolves the configuration's own relative paths
   ([configuration.md](../configuration.md#paths)). In the contract checks it is the directory of
-  the test vectors file, or the manifest's directory when there are no vectors.
+  the test vectors file, or the manifest's directory when there are no vectors. A module that
+  joins a path from its parameters to `base` with `std::filesystem::path`'s `/` or Python's
+  `os.path.join()` resolves it as the runtime resolves the configuration's own: an absolute path
+  replaces `base`, and `/` separates on every platform, `\` only on Windows.
 - `work`: the step's own work directory, always `<work_root>/<step>`. It exists when `create()` is
   called, and the module MAY write anything below it; it is where a module leaves files for a later
   step. In a run, a work directory that exists already is used as it is: the runtime does not
