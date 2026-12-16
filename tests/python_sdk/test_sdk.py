@@ -4,11 +4,14 @@ The package is imported from the directory that PRAENORA_SDK_PYTHON_DIR names (t
 isolated, which ignores PYTHONPATH), and status.h is read from PRAENORA_STATUS_HEADER.
 """
 
+import gc
 import multiprocessing
 import os
 import pickle
 import re
+import shutil
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.environ["PRAENORA_SDK_PYTHON_DIR"])
@@ -196,7 +199,7 @@ class TestingTest(unittest.TestCase):
         for field in ("pmp_version", "id", "type", "type_version", "logical_time"):
             self.assertIn(field, envelope)
         create = driver.module.context.document
-        for field in ("pmp_version", "step", "capability", "module", "parameters"):
+        for field in ("pmp_version", "step", "capability", "module", "parameters", "directories"):
             self.assertIn(field, create)
         self.assertEqual(driver.initialize_document["time"],
                          {"unit": "1", "start": 0.0, "period": 1.0})
@@ -292,6 +295,57 @@ class TestingTest(unittest.TestCase):
         with self.assertRaises(sdk.Error) as caught:
             testing.ModuleDriver(Poller).self_test()
         self.assertEqual(caught.exception.code, sdk.Status.UNSUPPORTED)
+
+
+class KeepsDirectories(sdk.Module):
+    """A module of the tests that keeps the directories of its create document."""
+
+    def __init__(self, context):
+        super().__init__(context)
+        self.directories = context.document["directories"]
+
+
+class DriverDirectoriesTest(unittest.TestCase):
+    def test_create_document_has_directories(self):
+        driver = testing.ModuleDriver(KeepsDirectories, step="a")
+        module = driver.create()
+        directories = module.directories
+        self.assertEqual(set(directories), {"base", "work", "work_root"})
+        self.assertEqual(directories["base"], os.getcwd())
+        self.assertEqual(directories["work"], os.path.join(directories["work_root"], "a"))
+        self.assertTrue(os.path.isabs(directories["work_root"]))
+        self.assertTrue(os.path.isdir(directories["work"]))
+        self.assertEqual(directories, driver.directories)
+        self.assertEqual(driver.create_document()["directories"], directories)
+
+    def test_directories_before_create_agree_with_the_create_document(self):
+        driver = testing.ModuleDriver(KeepsDirectories)
+        directories = driver.directories
+        self.assertEqual(driver.create_document()["directories"], directories)
+        self.assertEqual(driver.create().directories, directories)
+        self.assertEqual(directories["work"], os.path.join(directories["work_root"], "s"))
+
+    def test_the_work_root_lasts_as_long_as_the_driver(self):
+        driver = testing.ModuleDriver(KeepsDirectories)
+        work_root = driver.create().directories["work_root"]
+        self.assertTrue(os.path.basename(work_root).startswith("praenora-driver-"))
+        self.assertTrue(os.path.isdir(work_root))
+        driver.create()
+        self.assertTrue(os.path.isdir(work_root))
+        self.assertEqual(driver.directories["work_root"], work_root)
+        del driver
+        gc.collect()
+        self.assertFalse(os.path.exists(work_root))
+
+    def test_given_directories_are_used(self):
+        parent = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, parent, True)
+        work_root = os.path.join(parent, "missing")
+        given = {"base": "/b", "work": os.path.join(work_root, "s"), "work_root": work_root}
+        driver = testing.ModuleDriver(KeepsDirectories, directories=given)
+        self.assertEqual(driver.create().directories, given)
+        self.assertEqual(driver.directories, given)
+        self.assertFalse(os.path.exists(work_root))
 
 
 class RuntimeHooksTest(unittest.TestCase):

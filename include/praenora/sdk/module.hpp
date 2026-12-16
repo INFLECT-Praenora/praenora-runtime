@@ -110,8 +110,11 @@ private:
 };
 
 // What a module's constructor receives from create(). `host` stays valid until the instance is
-// destroyed; `create_json` (pmp_version, step, capability, module, parameters) is borrowed for
-// the constructor's duration only.
+// destroyed; `create_json` (pmp_version, step, capability, module, parameters, directories) is
+// borrowed for the constructor's duration only. `directories` {base, work, work_root} holds
+// absolute paths: `base`, against which the relative paths in the parameters resolve; `work`, the
+// step's own work directory, which exists and which the module may write below; `work_root`, the
+// directory that holds every step's work directory. The SDK parses none of it.
 struct CreateContext {
     const Host& host;
     std::string_view create_json;

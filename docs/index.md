@@ -53,7 +53,9 @@
 
 - [specs/module-abi.md](specs/module-abi.md): the module ABI v0.
 - [specs/protocol.md](specs/protocol.md): the Praenora Module Protocol (PMP) 0.1: documents,
-  envelope, module-ABI documents, catalog, execution semantics, CloudEvents mapping.
+  envelope, module-ABI documents (with the directories a module gets in its create document,
+  [ADR-0050](adr/ADR-0050-module-directories.md)), catalog, execution semantics, CloudEvents
+  mapping.
 - [specs/manifest.md](specs/manifest.md): the Praenora Module Manifest (PMM) 0.2, with the
   services a module requires.
 - [specs/runtime-services.md](specs/runtime-services.md): runtime services and service providers:

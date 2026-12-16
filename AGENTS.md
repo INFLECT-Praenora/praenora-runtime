@@ -49,6 +49,9 @@ linked:
   ([configuration.md](docs/configuration.md#target-descriptor)).
 - The simulation core service `praenora.sim-core@0` and its provider `sim-core`, Proposed
   ([sim-core-service.md](docs/specs/sim-core-service.md)).
+- The directories of a module: a base for the relative paths of its parameters and a work
+  directory of its own for each step, Proposed
+  ([protocol.md](docs/specs/protocol.md#create-document)).
 
 What is verified where: [docs/platforms.md](docs/platforms.md#verification-status) and
 [docs/releasing.md](docs/releasing.md#what-the-runs-verified). What is still open:

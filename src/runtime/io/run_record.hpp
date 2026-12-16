@@ -31,17 +31,18 @@ namespace praenora::detail {
 void check_output_dir(const std::filesystem::path& dir, bool overwrite);
 
 // The paths in output directory `dir` that Praenora manages and that an overwrite removes
-// (prepare_output_dir()): outputs/, trace/ (trace/messages.jsonl and trace/timings.json),
-// status.json and run-record.json, in that order.
+// (prepare_output_dir()): outputs/, trace/ (trace/messages.jsonl and trace/timings.json), work/
+// (the work root, which holds each step's work directory), status.json and run-record.json, in
+// that order.
 std::vector<std::filesystem::path> managed_output_paths(const std::filesystem::path& dir);
 
 // Makes `dir` ready to receive a run's files: check_output_dir() first, then it creates `dir` (and
 // its parents) when it is missing. When it holds run-record.json, it holds an earlier run, which
 // `overwrite` replaces: the files Praenora manages there are removed, and only those: outputs/,
-// trace/, status.json and run-record.json (the last one last). Everything else stays, log files
-// included: they are appended to across runs. A directory without run-record.json is used as it
-// is, even with `overwrite`. Throws praenora::Error(IO_ERROR) as check_output_dir() does, and when
-// `dir` cannot be created or cleaned.
+// trace/, work/, status.json and run-record.json (the last one last). Everything else stays, log
+// files included: they are appended to across runs. A directory without run-record.json is used
+// as it is, even with `overwrite`. Throws praenora::Error(IO_ERROR) as check_output_dir() does,
+// and when `dir` cannot be created or cleaned.
 void prepare_output_dir(const std::filesystem::path& dir, bool overwrite);
 
 // Keeps the run record of one run and writes it, replacing the file atomically each time, as

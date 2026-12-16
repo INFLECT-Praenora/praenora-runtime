@@ -48,14 +48,19 @@ What changes the fingerprint, and what does not:
   library file, the services a module declares, a provider of the run's services (another
   provider, or its manifest, library file or engine), an input file's bytes (re-encoding a file
   counts), a catalog entry the workflow uses, and the runtime, ABI or PMP version.
-- It does not change with paths (of the configuration, the input files, the manifests and the
-  libraries), with the `outputs` and `observability` settings, with step log levels, with where
-  the steps' module instances run (their isolation: in the runtime's process or in module hosts,
-  which give the same results, [process-isolation.md](process-isolation.md#determinism)), or with
-  the wall-clock time: the same configuration and data at other paths give the same fingerprint.
+- It does not change with paths (of the configuration, the input files, the manifests, the
+  libraries and the steps' directories), with the `outputs` and `observability` settings, with step
+  log levels, with where the steps' module instances run (their isolation: in the runtime's process
+  or in module hosts, which give the same results,
+  [process-isolation.md](process-isolation.md#determinism)), or with the wall-clock time: the same
+  configuration and data at other paths give the same fingerprint.
 - Parameters are hashed after the defaults of the module's parameter schema are filled in, so an
   omitted parameter and an explicit default give the same fingerprint. Numbers keep their JSON type:
   `100` and `100.0` hash differently ([open-questions.md](../open-questions.md), OQ-20).
+- A parameter is hashed as a value: the runtime never reads one as a path, so the content of a file
+  that a parameter names, which the module reads relative to its `base` directory
+  ([protocol.md](protocol.md#create-document)), does not enter the fingerprint. Data whose every
+  byte must count is a workflow input.
 
 **Python.** A step of a Python module ([python-service.md](python-service.md#python-modules)) is
 fingerprinted as any step, and what it runs is named by three entries:
@@ -192,6 +197,7 @@ A run writes files only when it has an output directory (`outputs.directory`, `p
   outputs/<output>.jsonl   one envelope per line, for each recorded workflow output
   trace/messages.jsonl     the message trace, when tracing is on
   trace/timings.json       the timing profile, when outputs.trace_timings is on
+  work/<step>/             the work directory of each step, which its module may write in
   status.json              the status file, when one is configured at this path
 ```
 
@@ -203,8 +209,16 @@ A run writes files only when it has an output directory (`outputs.directory`, `p
 - A directory that already holds `run-record.json` holds an earlier run. The runtime refuses it
   (`IO_ERROR`) unless the caller asks for an overwrite (`praenora run --overwrite`,
   `WorkflowOptions::overwrite`), which removes the files Praenora manages there, and only those:
-  `outputs/`, `trace/`, `status.json` and, last, `run-record.json`. Everything else stays; log files
-  are appended to.
+  `outputs/`, `trace/`, `work/`, `status.json` and, last, `run-record.json`. Everything else stays;
+  log files are appended to.
+- `work/` is the run's work root ([protocol.md](protocol.md#create-document)): the runtime makes it,
+  with a work directory for each step of the configuration, when the run starts, before it loads
+  any provider or module, uses a directory that exists already as it is, and keeps them after the
+  run. What a module writes there is the module's: the runtime neither reads nor hashes it, and the
+  work directories enter neither the fingerprint nor the run record. A module that names such a
+  file in message data names it relative to `work/` (`<step>/<file>`), so that the outputs and the
+  trace stay the same bytes in another output directory. Without an output directory the work root
+  is a private temporary directory, removed with everything in it once the run has ended.
 - An output file or a final run record that cannot be written turns a completed or stopped run into
   a failed one (`IO_ERROR`).
 

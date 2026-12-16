@@ -14,6 +14,7 @@
 #include "engine/envelope.hpp"
 #include "engine/result_check.hpp"
 #include "instance/module_instance.hpp"
+#include "isolation/sandbox.hpp"
 #include "loader/library_file.hpp"
 #include "loader/library_gate.hpp"
 #include "loader/loaded_module.hpp"
@@ -31,7 +32,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -483,7 +486,7 @@ private:
 
     void prepare_cases() {
         const ModuleManifest& manifest = *manifest_;
-        const std::optional<fs::path> path = vectors_path_ ? vectors_path_ : manifest.test_vectors;
+        const std::optional<fs::path> path = vectors_file();
         if (!path) {
             vectors_problem_ = "no test vectors: the manifest names none (tests.vectors) and "
                                "none were given";
@@ -498,6 +501,66 @@ private:
         }
         lifecycle_case_ =
             default_case(manifest, catalog_, !vectors_invalid_.empty(), lifecycle_problem_);
+    }
+
+    // The test vectors in use: the ones given, else the manifest's.
+    std::optional<fs::path> vectors_file() const {
+        return vectors_path_ ? vectors_path_ : manifest_->test_vectors;
+    }
+
+    // -- The directories of the instances.
+
+    // The `directories` member of the create document of a new instance (docs/specs/protocol.md):
+    // `base`, the directory of the test vectors in use, else of the manifest, which relative paths
+    // in the parameters resolve against; `work_root`, a private temporary directory made once, at
+    // the first instance, and removed with the checker; and `work`, <work_root>/<kCheckStep>,
+    // which each instance gets empty. All absolute and lexically normal. nullopt, with `problem`
+    // saying why, when they cannot be given; the checks that create an instance then fail.
+    std::optional<json> instance_directories(std::string& problem) {
+        if (!work_root_tried_) {
+            work_root_tried_ = true;
+            std::string reason;
+            work_root_ = PrivateTemporaryDirectory::make(reason, "praenora-check");
+            if (!work_root_) {
+                work_root_problem_ = "cannot make the checks' work directory: " + reason;
+            }
+        }
+        if (!work_root_) {
+            problem = work_root_problem_;
+            return std::nullopt;
+        }
+        const std::optional<fs::path> vectors = vectors_file();
+        std::error_code ec;
+        const fs::path file = fs::absolute(vectors ? *vectors : manifest_path_, ec);
+        if (ec) {
+            problem = "cannot find the base directory of the checks: " + ec.message();
+            return std::nullopt;
+        }
+        const fs::path base = file.lexically_normal().parent_path();
+        const fs::path work_root = path_from_utf8(work_root_->path());
+        const fs::path work = (work_root / kCheckStep).lexically_normal();
+        fs::remove_all(work, ec);
+        if (!ec) {
+            fs::create_directory(work, ec);
+        }
+        if (ec) {
+            problem = "cannot make the work directory '" + path_to_utf8(work) +
+                      "' of the checks: " + ec.message();
+            return std::nullopt;
+        }
+        return json{{"base", path_to_utf8(base)},
+                    {"work", path_to_utf8(work)},
+                    {"work_root", path_to_utf8(work_root)}};
+    }
+
+    // The create document of a new instance of case `c`, with its directories; nullopt, with
+    // `problem`, when it cannot get them.
+    std::optional<std::string> create_text(const CheckCase& c, std::string& problem) {
+        const std::optional<json> directories = instance_directories(problem);
+        if (!directories) {
+            return std::nullopt;
+        }
+        return create_document(c, *manifest_, *directories);
     }
 
     // -- Calls into the module.
@@ -581,10 +644,13 @@ private:
     // Creates and initializes an instance for case `c`; nullptr, with `problem` set, when either
     // call does not succeed (the instance is then torn down).
     std::unique_ptr<ModuleInstance> ready_instance(const CheckCase& c, std::string& problem) {
+        const std::optional<std::string> create = create_text(c, problem);
+        if (!create) {
+            return nullptr;
+        }
         auto instance = new_instance(c.fingerprint);
         std::optional<std::string> ignored;
-        if (!succeeded("", "create", instance->create(create_document(c, *manifest_)),
-                       deadlines_.lifecycle, problem) ||
+        if (!succeeded("", "create", instance->create(*create), deadlines_.lifecycle, problem) ||
             !succeeded("", "initialize", instance->initialize(initialize_document(c)),
                        deadlines_.lifecycle, problem)) {
             finish(*instance, "", ignored);
@@ -636,11 +702,15 @@ private:
             results_.skip(id, lifecycle_problem_);
             return;
         }
-        auto instance = new_instance(lifecycle_case_->fingerprint);
         std::string problem;
+        const std::optional<std::string> create = create_text(*lifecycle_case_, problem);
+        if (!create) {
+            results_.fail(id, problem);
+            return;
+        }
+        auto instance = new_instance(lifecycle_case_->fingerprint);
         std::optional<std::string> teardown;
-        const std::string create = create_document(*lifecycle_case_, *manifest_);
-        if (!succeeded("", "create", instance->create(create), deadlines_.lifecycle, problem)) {
+        if (!succeeded("", "create", instance->create(*create), deadlines_.lifecycle, problem)) {
             finish(*instance, "", teardown);
             results_.fail(id, problem);
             return;
@@ -923,6 +993,9 @@ private:
     std::vector<CaseRun> first_runs_;         // invoke.result_schema's runs, by case
     std::vector<std::vector<json>> outputs_;  // their outputs, by case and tick
     std::optional<std::string> unresponsive_; // the call that never returned
+    bool work_root_tried_ = false;
+    std::optional<PrivateTemporaryDirectory> work_root_; // of the instances' work directories
+    std::string work_root_problem_;                      // why there is none
 };
 
 } // namespace

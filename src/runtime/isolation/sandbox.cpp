@@ -12,6 +12,9 @@
 #ifndef _WIN32
 #include <stdlib.h> // mkdtemp() (glibc)
 #include <unistd.h> // mkdtemp() (macOS)
+#else
+#include <cstddef>
+#include <random>
 #endif
 
 #if defined(__APPLE__)
@@ -61,7 +64,8 @@ bool restricted_sandbox_available() noexcept {
 #endif
 }
 
-std::string restricted_profile_text(std::string_view temporary_directory) {
+std::string restricted_profile_text(std::string_view temporary_directory,
+                                    std::string_view work_directory) {
     // Allowed by default; the denials follow, and the last rule that matches an operation decides,
     // so the writes allowed at the end are the only ones left. Besides fork() and exec(), new
     // processes could come from a launchd job (job-creation), from LaunchServices opening an
@@ -76,12 +80,15 @@ std::string restricted_profile_text(std::string_view temporary_directory) {
            "(deny appleevent-send)\n"
            "(deny file-write*)\n"
            "(allow file-write* (subpath " +
-           quoted(temporary_directory) + ") (literal \"/dev/null\"))\n";
+           quoted(temporary_directory) +
+           (work_directory.empty() ? std::string() : ") (subpath " + quoted(work_directory)) +
+           ") (literal \"/dev/null\"))\n";
 }
 
-std::optional<std::string> apply_restricted_profile(std::string_view temporary_directory) {
+std::optional<std::string> apply_restricted_profile(std::string_view temporary_directory,
+                                                    std::string_view work_directory) {
 #if defined(__APPLE__)
-    const std::string profile = restricted_profile_text(temporary_directory);
+    const std::string profile = restricted_profile_text(temporary_directory, work_directory);
     char* error = nullptr;
     // sandbox_init() is deprecated, and has no successor for a process that sandboxes itself; its
     // flags 0 takes the profile's text. The warning is silenced here only.
@@ -103,19 +110,28 @@ std::optional<std::string> apply_restricted_profile(std::string_view temporary_d
     return problem;
 #else
     static_cast<void>(temporary_directory);
+    static_cast<void>(work_directory);
     return std::string("the restricted sandbox profile is available only on macOS in this version");
 #endif
 }
 
-std::optional<PrivateTemporaryDirectory> PrivateTemporaryDirectory::make(std::string& problem) {
-#ifndef _WIN32
+std::optional<PrivateTemporaryDirectory> PrivateTemporaryDirectory::make(std::string& problem,
+                                                                          std::string_view prefix) {
+    // Two calls: canonical() clears `ec`, and takes an empty path (which temp_directory_path
+    // returns on failure) for the current directory.
     std::error_code ec;
-    const fs::path system = fs::canonical(fs::temp_directory_path(ec), ec);
+    const fs::path temporary = fs::temp_directory_path(ec);
     if (ec) {
         problem = "the system's temporary directory cannot be found: " + ec.message();
         return std::nullopt;
     }
-    std::string pattern = path_to_utf8(system / "praenora-module-host-XXXXXX");
+    const fs::path system = fs::canonical(temporary, ec);
+    if (ec) {
+        problem = "the system's temporary directory cannot be found: " + ec.message();
+        return std::nullopt;
+    }
+#ifndef _WIN32
+    std::string pattern = path_to_utf8(system / path_from_utf8(std::string(prefix) + "-XXXXXX"));
     std::vector<char> name(pattern.begin(), pattern.end());
     name.push_back('\0');
     if (::mkdtemp(name.data()) == nullptr) {
@@ -124,7 +140,28 @@ std::optional<PrivateTemporaryDirectory> PrivateTemporaryDirectory::make(std::st
     }
     return PrivateTemporaryDirectory(std::string(name.data()));
 #else
-    problem = "not available on Windows in this version";
+    // As mkdtemp() does: six characters drawn at random until they name a directory that is new.
+    static constexpr char kCharacters[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    std::random_device device;
+    std::uniform_int_distribution<std::size_t> pick(0, sizeof(kCharacters) - 2);
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        std::string name(prefix);
+        name += '-';
+        for (int i = 0; i < 6; ++i) {
+            name += kCharacters[pick(device)];
+        }
+        const fs::path path = system / path_from_utf8(name);
+        if (fs::create_directory(path, ec)) {
+            return PrivateTemporaryDirectory(path_to_utf8(path));
+        }
+        std::error_code status_error;
+        if (ec && !fs::exists(fs::symlink_status(path, status_error))) {
+            problem = ec.message(); // not a name that is taken: the directory cannot be made
+            return std::nullopt;
+        }
+    }
+    problem = "every name tried below " + path_to_utf8(system) + " is taken";
     return std::nullopt;
 #endif
 }

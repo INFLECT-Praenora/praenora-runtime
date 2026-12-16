@@ -173,12 +173,14 @@ flowchart TB
    declare to service providers (nothing is loaded), validates parameters and fills in their
    defaults, reads and checks the input data, and computes the run fingerprint. Every problem is
    collected in one report before anything runs.
-2. **Start.** First the providers of the services of the steps that run in the runtime's process
-   are loaded and started, each once per process. Then the steps start one at a time, in schedule
-   order: the step's module library is loaded and checked (function table, `describe()` identity)
-   unless an earlier step loaded it, or, for a step in process mode, a module host of its own is
-   started and loads the providers of the step's services and then the module there; then an
-   instance is created and initialized for the step.
+2. **Start.** First the work directory of each step is made, in `work/` of the output directory or
+   in a temporary directory without one
+   ([specs/protocol.md](specs/protocol.md#create-document)). Then the providers of the services of
+   the steps that run in the runtime's process are loaded and started, each once per process. Then
+   the steps start one at a time, in schedule order: the step's module library is loaded and
+   checked (function table, `describe()` identity) unless an earlier step loaded it, or, for a step
+   in process mode, a module host of its own is started and loads the providers of the step's
+   services and then the module there; then an instance is created and initialized for the step.
 3. **Ticks.** In tick `t`, every workflow input first produces its message for the tick's
    logical-time window. Each step then runs once, in schedule order: it receives the messages of
    its delay-0 inputs from this tick and of its delay-1 inputs from the previous tick. The runtime
@@ -186,7 +188,8 @@ flowchart TB
    messages that reach workflow outputs are recorded.
 4. **End.** A run completes after `run.ticks` ticks or when its replay inputs are exhausted; it
    stops on request and fails at the first step failure. Either way the instances are finalized and
-   destroyed in reverse order, the libraries unloaded and the run record written.
+   destroyed in reverse order, the libraries unloaded, a temporary work directory removed and the
+   run record written.
 
 The rules are in [specs/protocol.md](specs/protocol.md#execution-semantics) and
 [specs/workflow-definitions.md](specs/workflow-definitions.md); time and stopping in
@@ -370,10 +373,11 @@ module instance in a module host, a process of its own
   ([ADR-0038](adr/ADR-0038-shared-compiled-models-between-module-hosts.md)).
 - **The restricted profile** (macOS). A module host of a step with `sandbox: restricted` applies a
   sandbox profile to itself (`src/runtime/isolation/sandbox.hpp`, `sandbox_init()`) at the start of
-  its load, before any provider or module library: its own process gets no network, no new
-  processes and no writes but in a temporary directory of its own, which the runtime makes and,
-  once the module host has ended, removes. It limits a module; it is no boundary against one meant
-  to do harm ([ADR-0039](adr/ADR-0039-restricted-sandbox-profile-for-module-hosts.md)).
+  its load, before any provider or module library: its own process gets no network, no new processes
+  and no writes but in the step's work directory and in a temporary directory of its own, which the
+  runtime makes and, once the module host has ended, removes. It limits a module; it is no boundary
+  against one meant to do harm
+  ([ADR-0039](adr/ADR-0039-restricted-sandbox-profile-for-module-hosts.md)).
 - **Same results.** The outputs, the message trace and the fingerprint do not depend on where a
   module runs, on whether its module host shares compiled models, or on its sandbox profile; the
   run record's `execution.isolation` says where each step ran, whether it shared, and its

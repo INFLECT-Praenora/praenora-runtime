@@ -69,10 +69,12 @@ std::optional<CheckCase> default_case(const ModuleManifest& manifest, const Cata
                                       bool vectors_invalid, std::string& problem);
 
 // The documents of a case's calls, as canonical JSON: create (the step kCheckStep, the case's
-// capability and parameters, the module), initialize (the case's fingerprint, seed and time base)
-// and the invocation of tick `t` (its logical time the end of window t, each input's data in an
-// envelope of its port's message type with source inputs.<port>).
-std::string create_document(const CheckCase& c, const ModuleManifest& manifest);
+// capability and parameters, the module, and the instance's `directories`: {base, work,
+// work_root}), initialize (the case's fingerprint, seed and time base) and the invocation of tick
+// `t` (its logical time the end of window t, each input's data in an envelope of its port's
+// message type with source inputs.<port>).
+std::string create_document(const CheckCase& c, const ModuleManifest& manifest,
+                            const nlohmann::json& directories);
 std::string initialize_document(const CheckCase& c);
 std::string invocation_document(const CheckCase& c, std::size_t t);
 

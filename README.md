@@ -47,10 +47,10 @@ Then process isolation: a step's module instance can run in a module host
 a crash in the module fails only that step and a call that never returns is ended by killing the
 module host. Steps in module hosts can share compiled models through a store in the runtime's
 process, and on macOS a module host can apply a restricted sandbox profile to itself: no network,
-no new processes and no writes outside its own temporary directory
-([docs/specs/process-isolation.md](docs/specs/process-isolation.md)). Modules do not change, and
-neither do the results. It is verified on macOS arm64 and, by CI, on Linux x86-64; Windows does
-not have it in this version.
+no new processes and no writes outside its own temporary directory and the step's work
+directory ([docs/specs/process-isolation.md](docs/specs/process-isolation.md)). Modules do not
+change, and neither do the results. It is verified on macOS arm64 and, by CI, on Linux x86-64;
+Windows does not have it in this version.
 
 | Platform | Status |
 |---|---|
@@ -117,6 +117,15 @@ interpreter, without HTTP; its engine object names the library's commit, so the 
 follows the library's code. Steps that use it should run in module hosts, since some of its
 engines cannot share a process. Verified on macOS arm64 locally, against the pinned environment
 0.1.0; not yet verified on Linux, on Windows or by CI.
+
+Then the directories of a module, proposed
+([ADR-0050](docs/adr/ADR-0050-module-directories.md),
+[docs/specs/protocol.md](docs/specs/protocol.md#create-document)): the create document gives each
+step a base directory, the configuration file's, against which its module resolves the relative
+paths of its parameters, and a work directory of its own, below `work/` in the output directory
+(with an output directory), where the module may write files that a later step reads, also under
+the restricted sandbox profile. Verified on macOS arm64 locally; not yet verified on Linux, on
+Windows or by CI.
 
 ## Quick start
 

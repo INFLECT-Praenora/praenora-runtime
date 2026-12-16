@@ -1,11 +1,18 @@
 // The execution engine: runs one validated workflow, tick by tick.
 //
 // start(). With an output directory, the directory must hold no earlier run (prepare_output_dir()
-// without overwrite), run-record.json is written (status running), and the output files and, when
-// tracing, trace/messages.jsonl and, with outputs.trace_timings, the timing profile
-// trace/timings.json are opened. Without an output directory nothing is written to disk: the run
-// record is kept in memory, and a message trace or a timing profile that was asked for is skipped
-// with a warning each (event trace.skipped, praenora.trace messages or timings). Then, unless a
+// without overwrite), the work root work/ is made in it with a work directory work/<step> for each
+// step (a directory that exists already is used as it is) and kept after the run, run-record.json
+// is written (status running), and the output files and, when tracing, trace/messages.jsonl and,
+// with outputs.trace_timings, the timing profile trace/timings.json are opened. Without an output
+// directory the work root is a private temporary directory, praenora-run-XXXXXX below the real
+// path of the system's temporary directory (PrivateTemporaryDirectory), with the steps' work
+// directories in it, removed once the teardown is over (what cannot be removed is left, with a
+// warning: event run.work_directory_left, praenora.path the directory); nothing else is written to
+// disk: the run record is kept in memory, and a message trace or a timing profile that was asked
+// for is skipped with a warning each (event trace.skipped, praenora.trace messages or timings). A
+// work directory that cannot be made fails the start with IO_ERROR, located at it, before any
+// provider or module is loaded. Then, unless a
 // stop was requested, the providers of the services of the steps in this process (isolation mode
 // "in-process") are loaded (load_provider(), each provider once, with every such service the run
 // gets from it, in the order of the reproducibility section's `services` keys):
@@ -21,7 +28,9 @@
 // the providers' records on the run's provider.<name>; MODULE_HOST_UNAVAILABLE when no module host
 // can be started, MODULE_CRASHED when it ends while it loads, and the step is then `crashed`); an
 // instance is created with the create document {pmp_version, step, capability {id, version},
-// module {name, version}, parameters} and initialized with the initialize document {pmp_version,
+// module {name, version}, parameters, directories {base, work, work_root}} (base: the
+// configuration file's directory; work: the step's work directory, <work_root>/<step>; each
+// absolute, lexically normal and UTF-8) and initialized with the initialize document {pmp_version,
 // run {fingerprint, seed (the step's)}, time {unit, start, period}}. The instance is served the
 // provider services of its step (ResolvedStep::services), by the providers in its own process, and
 // no other provider service; in this process also the built-in services (EngineSettings::services),
@@ -178,6 +187,7 @@
 #include "io/run_record.hpp"
 #include "io/timing_writer.hpp"
 #include "io/trace_writer.hpp"
+#include "isolation/sandbox.hpp"
 #include "loader/loaded_module.hpp"
 #include "observability/logging.hpp"
 #include "observability/metrics.hpp"
@@ -193,6 +203,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -413,6 +424,10 @@ private:
     // completed or stopped run into a failed one, if any; otherwise problems are only logged.
     std::optional<Error> finish(WorkflowState final_state, std::optional<ErrorRecord> error);
     void teardown() noexcept;
+    // Makes the work root and each step's work directory (open_output()).
+    void make_work_directories();
+    // Removes the temporary work root, if any, once the teardown is over; what is left is logged.
+    void remove_temporary_work_root() noexcept;
 
     void set_state(WorkflowState next);
     void sync_step_state(const Step& step) noexcept;
@@ -438,6 +453,14 @@ private:
     std::atomic<WorkflowState> state_{WorkflowState::created};
     std::atomic<std::uint64_t> ticks_completed_{0};
     std::atomic<bool> end_reached_{false}; // the ticks are complete or the inputs exhausted
+
+    // The run's directories (open_output()): the configuration file's directory, against which
+    // modules resolve the relative paths of their parameters, and the work root, which holds each
+    // step's work directory: work/ in the output directory, or, without one, the private temporary
+    // directory below, which finish() removes; declared before the steps, so that it outlives them.
+    std::filesystem::path base_dir_;
+    std::filesystem::path work_root_;
+    std::optional<PrivateTemporaryDirectory> temporary_work_root_;
 
     std::vector<Step> steps_; // in schedule order
     std::map<const ModuleManifest*, std::shared_ptr<LoadedModule>> modules_;

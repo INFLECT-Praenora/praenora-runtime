@@ -23,6 +23,11 @@ thread too, the instance's own, so what Python keeps per thread (context variabl
 error state, threading.local values) lasts from one call to the next in both.
 """
 
+import os
+import shutil
+import tempfile
+import weakref
+
 from . import Error, Host, Status, _runtime
 
 # The largest document, in bytes of UTF-8, that the runtime takes from a module
@@ -106,12 +111,19 @@ class ModuleDriver:
     documents). capability, module and time can be given; the defaults are a capability
     "test.capability" 0.1.0, a module "test-module" 0.1.0 and a time base of unit "1", start 0.0
     and period 1.0.
+
+    The create document holds the step's directories, as in a run: directories is a dict with
+    "base", "work" and "work_root", used as it is (the driver makes and checks nothing). Without
+    it, the first use of driver.directories or of create_document() makes them: "base" is the
+    current directory, "work_root" a new temporary directory, "praenora-driver-*" in the system's,
+    which lasts as long as the driver and is removed with it, and "work" is "<work_root>/<step>",
+    made. driver.directories is the dict the create document holds.
     """
 
     PMP_VERSION = "0.1.0"
 
     def __init__(self, cls, parameters=None, step="s", seed=1, host=None, capability=None,
-                 module=None, time=None):
+                 module=None, time=None, directories=None):
         self.cls = cls
         self.parameters = {} if parameters is None else parameters
         self.step = step
@@ -120,6 +132,7 @@ class ModuleDriver:
         self.capability = capability or {"id": "test.capability", "version": "0.1.0"}
         self.module_identity = module or {"name": "test-module", "version": "0.1.0"}
         self.time = time or {"unit": "1", "start": 0.0, "period": 1.0}
+        self._directories = directories
         self.module = None
         self.adapter = None
         self.initialize_document = None
@@ -128,6 +141,19 @@ class ModuleDriver:
     def logs(self):
         return self.host.logs
 
+    @property
+    def directories(self):
+        """The step's directories, {"base", "work", "work_root"}, as the create document holds
+        them: the dict that was given, or the one made on the first use."""
+        if self._directories is None:
+            # Not a TemporaryDirectory object: its cleanup by the garbage collector warns.
+            work_root = tempfile.mkdtemp(prefix="praenora-driver-")
+            weakref.finalize(self, shutil.rmtree, work_root, True)
+            work = os.path.join(work_root, self.step)
+            os.makedirs(work, exist_ok=True)
+            self._directories = {"base": os.getcwd(), "work": work, "work_root": work_root}
+        return self._directories
+
     def create_document(self):
         return {
             "pmp_version": self.PMP_VERSION,
@@ -135,6 +161,7 @@ class ModuleDriver:
             "capability": self.capability,
             "module": self.module_identity,
             "parameters": self.parameters,
+            "directories": self.directories,
         }
 
     def _adapter(self, args):

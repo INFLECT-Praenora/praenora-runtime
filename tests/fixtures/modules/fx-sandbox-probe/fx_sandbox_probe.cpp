@@ -9,6 +9,11 @@
 //   - spawn: posix_spawn() of /usr/bin/true, waited for;
 //   - write_outside: creating a file in `outside`;
 //   - write_temp: creating and writing a file in std::filesystem::temp_directory_path();
+//   - write_work: creating and writing a file in the step's work directory, `directories.work` of
+//     the create document; -1 when the create document has no `directories`;
+//   - write_work_root: creating and writing a file directly in `directories.work_root`, the
+//     directory of every step's work directory; -1 when the create document has no
+//     `directories`;
 //   - read: reading `read`;
 //   - link_outside: a hard link to `read` made in the temporary directory;
 //   - write_through_symlink: a symbolic link to `read` made in the temporary directory, opened for
@@ -107,6 +112,10 @@ public:
         port_ = parameters.at("connect_port").get<int>();
         keep_ = parameters.value("keep", false);
         write_stderr_ = parameters.value("write_stderr", false);
+        if (const auto directories = document.find("directories"); directories != document.end()) {
+            work_ = directories->at("work").get<std::string>();
+            work_root_ = directories->at("work_root").get<std::string>();
+        }
     }
 
     void initialize(const sdk::InitializeContext&) override {}
@@ -119,6 +128,8 @@ public:
                                {"spawn", spawn()},
                                {"write_outside", write_outside()},
                                {"write_temp", write_temp()},
+                               {"write_work", write_in(work_, "work")},
+                               {"write_work_root", write_in(work_root_, "work-root")},
                                {"read", read()},
                                {"link_outside", link_outside()},
                                {"write_through_symlink", write_through_symlink()},
@@ -197,6 +208,14 @@ private:
             return ec.value();
         }
         return create_file_in(directory.string(), "temp-" + std::to_string(::getpid()));
+    }
+
+    // A file created and written in `directory`, then removed; -1 when `directory` is empty.
+    static int write_in(const std::string& directory, const std::string& name) {
+        if (directory.empty()) {
+            return -1;
+        }
+        return create_file_in(directory, name + "-" + std::to_string(::getpid()));
     }
 
     int read() const {
@@ -294,6 +313,7 @@ private:
     static int spawn() { return -1; }
     int write_outside() const { return -1; }
     static int write_temp() { return -1; }
+    static int write_in(const std::string&, const std::string&) { return -1; }
     int read() const { return -1; }
     int link_outside() const { return -1; }
     int write_through_symlink() const { return -1; }
@@ -305,6 +325,8 @@ private:
 
     sdk::Host host_;
     std::string outside_, read_;
+    // The create document's directories.work and .work_root; empty without `directories`.
+    std::string work_, work_root_;
     int port_ = 0;
     bool keep_ = false;
     bool write_stderr_ = false;

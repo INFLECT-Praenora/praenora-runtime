@@ -90,7 +90,7 @@ and `praenora.sdk` are separate packages of it.
 | Name | Meaning |
 |---|---|
 | `Module` | The base class of a Python module. `Module(context)` keeps `context`; `initialize(document)` and `finalize()` do nothing; `invoke(document)` raises `Error(Status.UNSUPPORTED, ...)` until overridden; `diagnostics()` returns `{}`. A class method `self_test(host)` may be defined, returning a document `{"passed": bool, "checks": [...]}`. |
-| `CreateContext(host, document)` | What a constructor gets: `.host` (a `Host`) and `.document` (the create document, a dict). |
+| `CreateContext(host, document)` | What a constructor gets: `.host` (a `Host`) and `.document` (the create document, a dict, whose `directories` member holds the step's `base`, `work` and `work_root` directories, [protocol.md](protocol.md#create-document)). |
 | `Host(backend)` | `log(level, message)`, `log_enabled(level) -> bool` and `cancel_requested() -> bool`. `backend` supplies the three. |
 | `LogLevel` | `IntEnum`: `TRACE` 0, `DEBUG` 1, `INFO` 2, `WARN` 3, `ERROR` 4, `CRITICAL` 5 (the `PRAENORA_LOG_*` values of `abi.h`). |
 | `Status` | `IntEnum` of the 13 codes of `status.h`, `OK` 0 to `DATA_INVALID` 12, with the names of `PRAENORA_STATUS_*` without the prefix. |
@@ -151,7 +151,12 @@ raises the JSON writer's `TypeError` or `ValueError`.
   host acts only for the call that runs on the calling thread
   ([Threading, records and cancellation](#threading-records-and-cancellation)).
 - `ModuleDriver(cls, parameters=None, step="s", seed=1, host=None, capability=None, module=None,
-  time=None)` builds the documents as the runtime does. `create()` creates the module with
+  time=None, directories=None)` builds the documents as the runtime does. The create document's
+  `directories` are the given ones, as they are; without them, the driver makes them when the
+  create document is first built (or `driver.directories` first read): `base` is the current
+  directory, `work_root` a new temporary directory (`praenora-driver-*`) that lasts as long as the
+  driver and is removed with it, and `work` is `<work_root>/<step>`, which it creates.
+  `driver.directories` is the dict in use. `create()` creates the module with
   `{"create": <create document>}`, which constructs the class with a `CreateContext` that holds
   the host and the create document; `initialize()` calls `initialize` with `pmp_version`, `run`
   (`fingerprint`, `seed`) and `time` (default `{"unit": "1", "start": 0.0, "period": 1.0}`);

@@ -13,6 +13,7 @@
 #include "loader/loaded_module.hpp"
 #include "module_fixtures.hpp"
 #include "provider_fixtures.hpp"
+#include "scoped_environment.hpp"
 #include "test_support.hpp"
 #include "validation_fixtures.hpp"
 
@@ -41,6 +42,7 @@ using praenora::ModuleCheckReport;
 using praenora::Runtime;
 using praenora::RuntimeOptions;
 using praenora::test::fixture_manifest;
+using praenora::test::ScopedEnvironment;
 using praenora::test::ScratchDir;
 using praenora::test::utf8_path;
 using praenora::test::write_text_file;
@@ -438,6 +440,108 @@ TEST(ModuleCheck, InvalidVectorsFailWhenNoInstanceCanBeCreated) {
     const CheckResult& refusal = check_of(refused, "invoke.result_schema");
     EXPECT_EQ(refusal.status, "fail") << shown(refused);
     EXPECT_TRUE(contains(refusal.message, "/cases/0/parameters/gain")) << refusal.message;
+}
+
+// Test vectors for fx-files, in `dir`: one case of capability test.echo with `parameters`, one tick
+// whose input is {} and whose outputs are expected to be `expected` (fx-echo's test.echo accepts
+// any object).
+std::string files_vectors(const ScratchDir& dir, const json& parameters, const json& expected) {
+    const fs::path file = dir.path() / "vectors.json";
+    write_text_file(file, json{{"kind", "module-test-vectors"},
+                               {"format_version", "0.1.0"},
+                               {"cases",
+                                {{{"name", "files"},
+                                  {"capability", {{"id", "test.echo"}, {"version", "0.1.0"}}},
+                                  {"parameters", parameters},
+                                  {"ticks",
+                                   {{{"inputs", {{"in", json::object()}}},
+                                     {"expect", {{"outputs", {{"out", expected}}}}}}}}}}}}
+                              .dump(2));
+    return utf8(file);
+}
+
+// A directory with data/greeting.txt, "hello", for the vectors of fx-files to read.
+void write_greeting(const ScratchDir& dir) {
+    write_text_file(dir.path() / "data" / "greeting.txt", "hello");
+}
+
+TEST(ModuleCheck, ARelativeParameterPathResolvesAgainstTheVectorsDirectory) {
+    // The test's current directory is not the vectors' directory, so the module reads the file
+    // only when `base` is the directory of the vectors file.
+    ScratchDir dir;
+    write_greeting(dir);
+    const std::string vectors =
+        files_vectors(dir, {{"read", "data/greeting.txt"}}, {{"text", "hello"}});
+    const Runtime runtime(check_options());
+    const ModuleCheckReport report =
+        runtime.check_module(utf8(fixture_manifest("fx-files")), vectors);
+    EXPECT_EQ(check_of(report, "invoke.expected_outputs").status, "pass") << shown(report);
+    EXPECT_TRUE(report.passed()) << shown(report);
+}
+
+TEST(ModuleCheck, EachInstanceStartsWithAnEmptyWorkDirectory) {
+    // fx-files fails when the file it writes in its work directory is there already; the checks
+    // create the case's instance more than once (lifecycle, results, determinism).
+    ScratchDir dir;
+    write_greeting(dir);
+    const std::string vectors =
+        files_vectors(dir, {{"read", "data/greeting.txt"}, {"write", "note.txt"}},
+                      {{"text", "hello"}, {"href", "check/note.txt"}});
+    const Runtime runtime(check_options());
+    const ModuleCheckReport report =
+        runtime.check_module(utf8(fixture_manifest("fx-files")), vectors);
+    EXPECT_EQ(check_of(report, "invoke.expected_outputs").status, "pass") << shown(report);
+    EXPECT_EQ(check_of(report, "invoke.determinism").status, "pass") << shown(report);
+    EXPECT_TRUE(report.passed()) << shown(report);
+}
+
+// The environment variable that names the system's temporary directory.
+#ifdef _WIN32
+constexpr const char* kTemporaryDirectoryVariable = "TMP";
+#else
+constexpr const char* kTemporaryDirectoryVariable = "TMPDIR";
+#endif
+
+TEST(ModuleCheck, TheWorkRootIsRemovedWhenTheChecksEnd) {
+    ScratchDir dir;
+    write_greeting(dir);
+    const std::string vectors =
+        files_vectors(dir, {{"read", "data/greeting.txt"}, {"write", "note.txt"}},
+                      {{"text", "hello"}, {"href", "check/note.txt"}});
+    ScratchDir temporary;
+    const Runtime runtime(check_options());
+    ModuleCheckReport report;
+    {
+        const ScopedEnvironment environment(kTemporaryDirectoryVariable, utf8(temporary.path()));
+        report = runtime.check_module(utf8(fixture_manifest("fx-files")), vectors);
+    }
+    EXPECT_TRUE(report.passed()) << shown(report);
+    for (const fs::directory_entry& entry : fs::directory_iterator(temporary.path())) {
+        ADD_FAILURE() << "left in the temporary directory: " << utf8(entry.path());
+    }
+}
+
+TEST(ModuleCheck, ChecksThatCreateAnInstanceFailWhenTheWorkRootCannotBeMade) {
+    ScratchDir dir;
+    write_greeting(dir);
+    const std::string vectors =
+        files_vectors(dir, {{"read", "data/greeting.txt"}}, {{"text", "hello"}});
+    const Runtime runtime(check_options());
+    ModuleCheckReport report;
+    {
+        // The system's temporary directory does not exist.
+        const ScopedEnvironment environment(kTemporaryDirectoryVariable,
+                                            utf8(dir.path() / "missing"));
+        report = runtime.check_module(utf8(fixture_manifest("fx-files")), vectors);
+    }
+    EXPECT_FALSE(report.passed()) << shown(report);
+    const CheckResult& created = check_of(report, "lifecycle.create_destroy");
+    EXPECT_EQ(created.status, "fail") << shown(report);
+    EXPECT_TRUE(contains(created.message, "work directory")) << created.message;
+    EXPECT_TRUE(contains(created.message, "temporary directory")) << created.message;
+    const CheckResult& malformed = check_of(report, "invoke.malformed_input");
+    EXPECT_EQ(malformed.status, "skip") << shown(report);
+    EXPECT_EQ(check_of(report, "library.load").status, "pass") << shown(report);
 }
 
 TEST(ModuleCheck, SelfTestReportDecidesTheCheck) {

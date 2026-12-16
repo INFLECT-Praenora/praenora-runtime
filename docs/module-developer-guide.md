@@ -344,7 +344,8 @@ other major it returns NULL. Both the entry point and `describe` must be thread-
 side effects.
 
 **Lifecycle.** For each step, the runtime calls `create` with the create document (step,
-capability, module and the validated parameters, defaults filled in), then `initialize` with the
+capability, module, the validated parameters, defaults filled in, and the step's directories:
+[Files a module reads and writes](#files-a-module-reads-and-writes)), then `initialize` with the
 initialize document (run fingerprint, the step's seed, the time base), `invoke` once per tick with
 the invocation document (tick, logical time, the inputs as envelopes; absent optional inputs left
 out), `finalize` once at the end if `initialize` succeeded, and `destroy` exactly once for every
@@ -418,7 +419,7 @@ and expand `PRAENORA_SDK_DEFINE_MODULE(ClassName)` once in the library, at names
 | Name | What it is |
 |---|---|
 | `Module` | The base class: `invoke(std::string_view invocation_json)` returns the result document (required); `initialize(const InitializeContext&)`, `finalize()` and `diagnostics()` have defaults. The constructor is `create`, the destructor `destroy`. |
-| `CreateContext` | `host` (valid until the instance is destroyed) and `create_json` (valid during the constructor). |
+| `CreateContext` | `host` (valid until the instance is destroyed) and `create_json` (valid during the constructor), the create document with the parameters and the step's directories. |
 | `InitializeContext` | `initialize_json`, which holds the run fingerprint, the step's seed and the time base. |
 | `Host` | `log()`, `log_enabled()`, `cancel_requested()` and `service()`; each checks the host's `struct_size` first. `api()` gives the host API itself, for service functions that take it. |
 | `LogLevel` | `trace`, `debug`, `info`, `warn`, `error`, `critical`. |
@@ -454,6 +455,66 @@ must report the same ones: when a later SDK raises the ABI minor (`PRAENORA_ABI_
 that writes its ABI version by hand must be updated, or it is refused when it is loaded. Update the
 `abi_minor` of its table's header with it (the C fixtures write `0u`; `PRAENORA_ABI_MINOR` keeps it
 current): the host does not compare it, so nothing refuses a stale one.
+
+## Files a module reads and writes
+
+The create document gives each step three directories in `directories`, each an absolute,
+lexically normal UTF-8 path ([specs/protocol.md](specs/protocol.md#create-document)):
+
+| Member | What it is |
+|---|---|
+| `base` | The directory against which the module resolves the relative paths in its parameters: in a run, the configuration file's directory, against which the runtime resolves the configuration's own relative paths ([configuration.md](configuration.md#paths)); in the contract checks, the directory of the test vectors file, or the manifest's without one. The runtime never reads parameters as paths. |
+| `work` | The step's own work directory, `<work_root>/<step>`, which exists when the instance is created. The module may write anything below it, and should write nowhere else: under the restricted sandbox profile it can write only there and in its module host's temporary directory ([In a module host](#in-a-module-host)). The runtime does not empty it. |
+| `work_root` | The directory that holds every step's work directory: `work/` in the run's output directory, kept after the run, or, without an output directory, a private temporary directory, removed once the run has ended. The contract checks use a private temporary directory too, removed when they end ([Contract checks](#contract-checks)). |
+
+A module that hands a file to a later step writes it below its own work directory and names it in
+its output's data by an `href` relative to the work root, `<step>/<file>`: `a/session.rr` is the
+file `session.rr` that step `a` wrote. The receiving module reads `<work_root>/<href>`. An absolute
+path would make the outputs of two otherwise identical runs into different output directories
+differ; a relative `href` keeps them, and the trace, the same bytes. The runtime neither checks nor
+resolves an `href`, and every step can read what another wrote.
+
+The run fingerprint covers a parameter as a value, not the file it names: a run that reads a file
+named by its parameters has the same fingerprint when the file's content changes. Data whose every
+byte must count is a workflow input, which the runtime reads, checks and hashes
+([specs/reproducibility.md](specs/reproducibility.md#run-fingerprint)).
+
+The C++ adapter parses no JSON; a module reads the directories from `context.create_json`, here
+with nlohmann/json, as UTF-8 paths (`std::filesystem::u8path()` reads them as UTF-8 on every
+platform):
+
+```cpp
+#include <praenora/sdk/module.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <filesystem>
+#include <string>
+
+namespace fs = std::filesystem;
+
+struct Directories {
+    fs::path base, work, work_root;
+};
+
+Directories directories_of(const praenora::sdk::CreateContext& context) {
+    const auto create =
+        nlohmann::json::parse(context.create_json.begin(), context.create_json.end());
+    const auto& directories = create.at("directories");
+    const auto path = [&](const char* name) {
+        return fs::u8path(directories.at(name).get<std::string>());
+    };
+    return {path("base"), path("work"), path("work_root")};
+}
+```
+
+With them, `base / fs::u8path(text)` resolves a path from the parameters as the runtime resolves
+the configuration's own ([configuration.md](configuration.md#paths)): an absolute `text` replaces
+`base`, and on Windows a `text` such as `/data` that names no drive takes `base`'s drive.
+`fs::u8path()` reads `/` as a separator on every platform and `\` only on Windows, so a
+configuration's parameters are best written with `/`. A file the step writes is
+`work / "session.rr"`, with `href` `"<step>/session.rr"`, and the file an input's `href` names is
+`work_root / fs::u8path(href)`.
 
 ## The manifest
 
@@ -964,7 +1025,14 @@ class Estimator(sdk.Module):
 
 Documents are the PMP documents as dicts of JSON values ([protocol.md](specs/protocol.md)); the
 input of port `x` is an envelope, and its payload is `document["inputs"]["x"]["data"]`.
-`diagnostics()` returns `{}` unless you override it. Raise
+The step's directories are in the create document, `context.document["directories"]`, a dict with
+`base`, `work` and `work_root`
+([Files a module reads and writes](#files-a-module-reads-and-writes)):
+`os.path.join(directories["base"], path)` resolves a path of the parameters as `base / text` does
+in C++ (an absolute `path` replaces the base; `\` separates only on Windows),
+`directories["work"]` is where the module writes, and `os.path.join(directories["work_root"],
+href)` is the file that a relative `href` in an input's data names. `diagnostics()` returns `{}`
+unless you override it. Raise
 `sdk.Error(sdk.Status.INVALID_ARGUMENT, "message", {"detail": 1})` to fail a call with a status
 code and details; any other exception fails it with `INTERNAL`, the message `"<Type>: <message>"`
 and its traceback in the details (`details.traceback`, a list of lines). Poll
@@ -1280,7 +1348,7 @@ Under the restricted sandbox profile (macOS, `sandbox: restricted`,
 [In a module host](#in-a-module-host)) a module host may read files and load libraries, and the
 interpreter runs; but it may start no process, so a `multiprocessing` pool fails (a Python
 exception, which fails the step as any exception does), and it may write only below its own
-temporary directory (a `PermissionError` elsewhere).
+temporary directory and below the step's work directory (a `PermissionError` elsewhere).
 
 ### The Python test kit
 
@@ -1302,7 +1370,14 @@ class EstimatorTest(unittest.TestCase):
 ```
 
 The driver builds the create, initialize and invocation documents with the fields the runtime sends;
-pass `capability=`, `module=` or `time=` to change the defaults. It drives the class as the runtime
+pass `capability=`, `module=` or `time=` to change the defaults. The create document holds the
+step's `directories`, as in a run: unless you pass `directories=`, a dict of `base`, `work` and
+`work_root`, which the driver then uses as it is, it makes them when the create document is first
+built, with `base` the current directory, `work_root` a new temporary directory (`praenora-driver-*`
+in the system's) that lasts as long as the driver and is removed with it, and `work` its
+subdirectory named for the step, which it creates. `driver.directories` gives the dict in use, for a
+test that looks in the work directory or puts a file in `base` or `work_root` before `create()`.
+The driver drives the class as the runtime
 does: it creates the module through the class method that `sdk.Module` defines (a class of its own
 fails here as it fails `create` in a run), and it writes every document and every result as JSON
 and reads it back, as the runtime does. A result that the runtime cannot write fails the call here
@@ -1355,6 +1430,11 @@ gives the `data` of each input port, from which the checks build the envelopes, 
 match when `|a - b| <= max(absolute, relative * max(|a|, |b|))`; everything else must be equal, and
 the expected and actual outputs must have the same ports.
 
+A relative path in a case's `parameters` resolves against the directory of the vectors file, the
+`base` that the checked instance's create document gives
+([Files a module reads and writes](#files-a-module-reads-and-writes)): ship the files a case reads
+beside the vectors, and write such a path relative to them.
+
 Good vectors come from real runs: the example modules' vectors are the envelopes they received and
 produced in the first two ticks of the example workflow, taken from its message trace
 ([`examples/modules/estimator/vectors.json`](../examples/modules/estimator/vectors.json)). Ship the
@@ -1394,6 +1474,15 @@ Without test vectors the lifecycle checks use the first capability and the param
 defaults, and the checks that need inputs are skipped, so a module should ship vectors. The checks
 and their order are specified in [ADR-0024](adr/ADR-0024-contract-checks-and-test-vectors.md).
 
+Each instance the checks create gets its `directories` in the create document, as a step of a run
+does ([Files a module reads and writes](#files-a-module-reads-and-writes)). `base` is the directory
+of the test vectors file in use, or of the manifest without one. `work_root` is a private temporary
+directory that the checks make and remove when they end, and `work` is `check` in it, which the
+checks remove and make again before they create each instance: an instance never finds what an
+earlier one wrote, and a module that writes a file in it can be checked, though the checks create
+several instances of a case (the lifecycle checks, then two runs of its ticks). When the temporary
+directory cannot be made, the checks that create an instance fail with the reason.
+
 **The acceptance gate.** Before this project adopts a module version, the module's own test suite
 passes, `praenora modules check` passes on its manifest, and its test vectors are part of the module
 ([testing.md](testing.md#the-module-acceptance-gate)).
@@ -1426,9 +1515,12 @@ results are the same. What a module can meet there:
   static initializers included, may not use the network, may not start processes (`fork`, `exec`,
   `posix_spawn`, `system()`, nor through launchd, LaunchServices or Apple events), and may not
   write files anywhere but below its temporary directory (`TMPDIR`,
-  `std::filesystem::temp_directory_path()`), which is its module host's own, and to `/dev/null`.
-  Links do not get around it: a hard link to a file outside cannot be made there, and a symbolic
-  link to one cannot be written through. Write to standard output and error through descriptors
+  `std::filesystem::temp_directory_path()`), which is its module host's own, below the step's work
+  directory (`directories.work` of the create document,
+  [Files a module reads and writes](#files-a-module-reads-and-writes)), and to `/dev/null`; not in
+  the work root itself, nor in another step's work directory, which it may read. Links do not get
+  around it: a hard link to a file outside cannot be made there, and a symbolic link to one cannot
+  be written through. Write to standard output and error through descriptors
   1 and 2 (`stdout`, `stderr`, `std::cerr`): opening `/dev/stdout`, `/dev/stderr`, `/dev/tty` or
   `/dev/fd/<n>` by its path for writing is refused. What it may not do fails with `EPERM`
   ("Operation not permitted"): return an error then (`PRAENORA_STATUS_UNSUPPORTED` or
@@ -1451,10 +1543,13 @@ check tests in part:
 
 - **No global mutable state.** Keep all state in the instance: two instances of a module, in one
   run or in two, must not influence each other. Statics are for constant data only.
-- **No file I/O in algorithm code.** Everything a module computes from comes through its documents:
-  parameters, inputs and the initialize document. Data a step needs is a workflow input, which the
-  runtime reads, checks and covers with the fingerprint. Report through outputs, diagnostics and the
-  log callback, not files.
+- **Files only through the step's directories.** Everything a module computes from comes through
+  its documents (parameters, inputs and the initialize document) and the files they name: those
+  its parameters name, relative to `base`, and those an earlier step wrote, named by an input's
+  `href` relative to `work_root`. Data a step needs is best a workflow input, which the runtime
+  reads, checks and covers with the fingerprint; the files that parameters name are not hashed.
+  Write only below the step's `work` directory, and report through outputs, diagnostics and the log
+  callback ([Files a module reads and writes](#files-a-module-reads-and-writes)).
 - **No wall-clock time.** Use the tick's `logical_time` and the time base; never the system clock,
   timers or the process id.
 - **Randomness only from the seed.** Seed every generator from the step's seed in the initialize
@@ -1468,8 +1563,9 @@ check tests in part:
 - **Floating point.** Results agree across platforms only within a tolerance. Compile with
   `-ffp-contract=off` (GCC and Clang) to stop fused multiply-adds from changing results, as the
   example modules do, and parse and format numbers without the process's locale.
-- **Text and paths.** Every document is UTF-8 JSON. A module receives no paths; if it must name a
-  file in its outputs, use UTF-8.
+- **Text and paths.** Every document is UTF-8 JSON, the paths in it included: the step's
+  directories, which are absolute, and the paths in its parameters. A file a module names in its
+  outputs is named relative to `work_root`, in UTF-8, never by an absolute path.
 
 ## Versioning
 

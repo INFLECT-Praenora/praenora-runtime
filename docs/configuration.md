@@ -328,9 +328,9 @@ On macOS, a step in process mode with `sandbox: restricted` has its module host 
 profile to itself before it loads any library: the module and its providers may not use the
 network, may not start processes (`fork`, `exec`, `posix_spawn`, nor through launchd,
 LaunchServices or Apple events), and may not write files anywhere but in the module host's own
-temporary directory (which `TMPDIR` names) and to `/dev/null`. They may read files, load
-libraries and generate code (the provider `roadrunner` compiles its models as usual), and their
-records and outputs reach the run as without the profile
+temporary directory (which `TMPDIR` names), below the step's work directory and to `/dev/null`.
+They may read files, load libraries and generate code (the provider `roadrunner` compiles its
+models as usual), and their records and outputs reach the run as without the profile
 ([specs/process-isolation.md](specs/process-isolation.md#the-restricted-profile)). The results do
 not change, for a module that does nothing the profile refuses.
 
@@ -363,7 +363,7 @@ steps:
 
 | Key | Type | Default | Content |
 |---|---|---|---|
-| `directory` | path or `null` | `null` | Where the run writes its run record, outputs and trace; `null` writes nothing. `--output-dir` (or `WorkflowOptions::output_dir`) wins. A directory that already holds a run record is refused unless overwrite is requested. |
+| `directory` | path or `null` | `null` | Where the run writes its run record, outputs and trace, and keeps the steps' work directories (`work/<step>`); `null` writes none of them, and the work directories are then in a temporary directory, removed once the run has ended. `--output-dir` (or `WorkflowOptions::output_dir`) wins. A directory that already holds a run record is refused unless overwrite is requested. |
 | `record` | list of workflow output names | every output | The workflow outputs written to `outputs/<output>.jsonl`; an empty list records none, an unknown name is `CONFIG_INVALID`. |
 | `trace_messages` | boolean | `false` | Write every envelope into and out of a step, and the runtime services each call into a step's module looked up, to `trace/messages.jsonl`. `--trace` turns it on. Without an output directory nothing is traced, and a warning says so. |
 | `trace_timings` | boolean | `false` | Write the run's timing profile, where its time went, to `trace/timings.json`: a timeline in the Chrome trace event format, which Perfetto opens ([observability.md](specs/observability.md#timing-profile)). `--trace-timings` turns it on. Without an output directory no profile is written, and a warning says so; the status's timings are kept either way. It changes no output and not the fingerprint. |
@@ -395,6 +395,25 @@ Relative paths in the file (input paths, `modules.search_paths`, `outputs.direct
 `status_file`) resolve against the configuration file's directory; paths given on the command line
 or through the API resolve against the current directory. The run fingerprint does not depend on
 paths, so a configuration and its data moved elsewhere run with the same fingerprint.
+
+The configuration file's directory is also the `base` of every step's directories, which the
+create document gives its module ([specs/protocol.md](specs/protocol.md#create-document)): a module
+resolves the relative paths in its parameters against it, as the runtime resolves the file's own,
+whatever the current directory. The runtime never reads parameters as paths, so the content of a
+file that a parameter names does not enter the run fingerprint; only the parameter's value does.
+
+Write `/` as the separator, in the file's paths and in parameters that name paths. Windows reads
+`/` and `\` alike, while on Linux and macOS `\` is a character of a file name, so `data\obs.csv`
+names one file in the base directory there. `/` also needs no escaping, where `\` starts an escape
+in a double-quoted YAML string (`"data\new.csv"` holds a line feed) and is written `\\` in JSON.
+The runtime rewrites no separator. An absolute path stays as it is; on Windows a path that starts
+with `/` but names no drive, such as `/data`, is on the drive of the directory it resolves against.
+
+Each step has a work directory named by its id, `work/<step>` in the output directory (or in a
+temporary directory without one), which the runtime makes when the run starts. On Windows, which
+reserves the names of devices, a step id such as `con`, `prn`, `aux`, `nul`, `com1` or `lpt1` may
+name no directory that can be made: the start then fails with `IO_ERROR`, naming the path. The
+runtime does not rename a work directory to avoid them.
 
 ## Overrides and precedence
 

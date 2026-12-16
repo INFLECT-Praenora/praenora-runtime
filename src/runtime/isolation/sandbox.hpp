@@ -36,25 +36,33 @@ std::optional<SandboxProfile> sandbox_profile_from_name(std::string_view name) n
 bool restricted_sandbox_available() noexcept;
 
 // The restricted profile, in the system's sandbox profile language: writes are allowed below
-// `temporary_directory` (UTF-8, a real path with symlinks resolved) and to /dev/null only.
-std::string restricted_profile_text(std::string_view temporary_directory);
+// `temporary_directory`, below `work_directory` unless it is empty (the step's work directory),
+// and to /dev/null only; both directories UTF-8, real paths with symlinks resolved.
+std::string restricted_profile_text(std::string_view temporary_directory,
+                                    std::string_view work_directory = {});
 
 // Applies the restricted profile to this process, for good. nullopt when it is applied; otherwise
 // the system's text ("Operation not permitted" in a process that runs in a sandbox already), and
 // off macOS that the profile is not available.
-std::optional<std::string> apply_restricted_profile(std::string_view temporary_directory);
+std::optional<std::string> apply_restricted_profile(std::string_view temporary_directory,
+                                                    std::string_view work_directory = {});
 
-// A private temporary directory for one module host: praenora-module-host-XXXXXX, made by
-// mkdtemp() (readable and writable by its owner only) below the real path of the system's
-// temporary directory (std::filesystem::temp_directory_path(), symlinks resolved). Removed, with
-// everything in it, by remove() or when destroyed; what cannot be removed (a file a module made
-// immutable, say) is left, and remove() says so. A process that is killed removes nothing: its
-// directory stays until the system cleans its temporary directory.
+// A private temporary directory, <prefix>-XXXXXX, below the real path of the system's temporary
+// directory (std::filesystem::temp_directory_path(), symlinks resolved), such as
+// praenora-module-host-XXXXXX for one module host and praenora-run-XXXXXX for the work root of a
+// run without an output directory. On POSIX it is made by mkdtemp() (readable, writable and
+// searchable by its owner only); on Windows six characters are drawn at random from [A-Za-z0-9]
+// until they name a directory that is new (at most 100 tries), which has the rights that the
+// system's temporary directory, the user's own, gives what is made in it. Removed, with everything
+// in it, by remove() or when destroyed; what cannot be removed (a file a module made immutable,
+// say) is left, and remove() says so. A process that is killed removes nothing: its directory stays
+// until the system cleans its temporary directory.
 class PrivateTemporaryDirectory {
 public:
-    // Makes one; nullopt with the system's text in `problem` when it cannot be made (and always on
-    // Windows).
-    static std::optional<PrivateTemporaryDirectory> make(std::string& problem);
+    // Makes one, named `prefix` (a plain name, UTF-8) and six characters more; nullopt with the
+    // system's text in `problem` when it cannot be made.
+    static std::optional<PrivateTemporaryDirectory>
+    make(std::string& problem, std::string_view prefix = "praenora-module-host");
 
     PrivateTemporaryDirectory(PrivateTemporaryDirectory&& other) noexcept;
     PrivateTemporaryDirectory& operator=(PrivateTemporaryDirectory&& other) noexcept;
