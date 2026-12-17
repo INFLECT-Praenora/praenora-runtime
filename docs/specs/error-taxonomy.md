@@ -199,6 +199,22 @@ Notes on the table:
   for example those of `SERVICE_UNAVAILABLE`); its text form is one line per diagnostic in the
   compiler-style format `file:line:col: severity[NAME]: pointer: message`. Only diagnostics of
   severity `error` fail a validation; warnings and notes do not.
+- **Schema issues.** A document checked against a JSON Schema yields issues, each a JSON pointer
+  and a message that names the rule and quotes the offending value (a string that fails a
+  `pattern`, for example). Wherever an issue is reported (a diagnostic, an error's message,
+  `details.issues`), a quoted value longer than 256 bytes shows only its first 256 bytes, ending
+  on a whole UTF-8 character, followed by `...`, and no issue message is longer than 1024 bytes,
+  so that the size of a message does not grow with the size of the document (a `data:` URI of
+  several MiB, say). The pointer is bounded too, as a key can be as long as the document: one
+  with a reference token longer than 256 bytes, or longer than 1024 bytes in all, is cut back to
+  its deepest ancestor that is not, which still names a place in the document (a value that
+  holds the problem; its line and column for a configuration), and the message then starts with
+  the rest, `at '<rest>': `, each token of the rest longer than 64 bytes shortened to its first
+  64, back to a whole UTF-8 character and a whole `~0` or `~1` escape, and `...`, and the rest
+  shortened the same way to at most 256 bytes. When the rest is only the property that a message
+  about a property that is not allowed, or that fails the schema of `additionalProperties`,
+  names, it is left out: the issue is reported at the object that holds the property, the
+  message naming it (`property '<name>...' is not allowed`).
 - **CLI.** Human-readable messages go to standard error. With `--json`, standard output holds
   exactly one document: `{"ok": true, "result": ...}` or
   `{"ok": false, "error": <Error::to_json()>, "diagnostics": [...]}`. The `diagnostics` of the

@@ -1,5 +1,6 @@
 // Compiled JSON Schemas (draft-07 and 2020-12), the schema registry and embedded resources.
 #include "core/semver.hpp"
+#include "document/json_util.hpp"
 #include "document/resources.hpp"
 #include "document/schema.hpp"
 #include "document/schema_registry.hpp"
@@ -1056,6 +1057,187 @@ TEST(Schema, LibraryMessageTextsTheAdapterReliesOn) {
         EXPECT_NE(shown(issues).find("is not a valid UUID"), std::string::npos) << shown(issues);
         EXPECT_NE(shown(issues).find("does not match pattern '^[0-9a-f-]+$'"), std::string::npos)
             << shown(issues);
+    }
+}
+
+// jsoncons quotes the offending value whole, so a string of several MiB would make a message of
+// several MiB. A quoted value longer than 256 bytes shows its first 256, cut back to a whole UTF-8
+// character, and "..."; no message is longer than 1024 bytes; shorter values show whole.
+TEST(Schema, LongValuesShortenedInMessages) {
+    constexpr std::size_t kShown = 256;
+    constexpr std::size_t kMax = 1024;
+    for (const char* dialect : {"http://json-schema.org/draft-07/schema#",
+                                "https://json-schema.org/draft/2020-12/schema"}) {
+        SCOPED_TRACE(dialect);
+        const auto make = [&](const std::string& body) {
+            return CompiledSchema(
+                json::parse(std::string(R"({"$schema": ")") + dialect + R"(", )" + body + "}"),
+                "long");
+        };
+        const auto only_message = [](const std::vector<SchemaIssue>& issues) {
+            EXPECT_EQ(issues.size(), 1u) << shown(issues);
+            return issues.empty() ? std::string() : issues[0].message;
+        };
+
+        // A `data:` URI without its comma: Catalog.LargeInvalidDataHrefMessageShortened has one
+        // of several MiB in a model set. 64 KiB keeps this test quick in the sanitizer trees, as
+        // the standard library's regular expressions try the pattern at every offset.
+        const CompiledSchema data = make(R"("type": "string", "pattern": "^data:[^,]{0,256},")");
+        const std::string uri = "data:" + std::string(64u * 1024u, 'A');
+        std::string message = only_message(data.validate(json(uri)));
+        EXPECT_EQ(message, "String '" + uri.substr(0, kShown) +
+                               "...' does not match pattern '^data:[^,]{0,256},'.");
+
+        // At most 256 bytes show whole; the cut never splits a character, of two, three or four
+        // bytes, that would end beyond the 256th byte.
+        const CompiledSchema pattern = make(R"("type": "string", "pattern": "^b")");
+        const std::string fits(kShown, 'a');
+        EXPECT_EQ(only_message(pattern.validate(json(fits))),
+                  "String '" + fits + "' does not match pattern '^b'.");
+        for (const std::string character : {"\xC3\xA4", "\xE2\x82\xAC", "\xF0\x9F\x98\x80"}) {
+            for (std::size_t before = kShown - character.size() + 1; before < kShown; ++before) {
+                const std::string value = std::string(before, 'a') + character + "zz";
+                message = only_message(pattern.validate(json(value)));
+                EXPECT_EQ(message, "String '" + std::string(before, 'a') +
+                                       "...' does not match pattern '^b'.")
+                    << character.size() << " " << before;
+                EXPECT_TRUE(praenora::detail::is_valid_utf8(message));
+            }
+            const std::string whole = std::string(kShown - character.size(), 'a') + character;
+            EXPECT_EQ(only_message(pattern.validate(json(whole + "zz"))),
+                      "String '" + whole + "...' does not match pattern '^b'.");
+        }
+
+        // The uuid format, a format of jsoncons' own, an `enum` with a value of another type
+        // (serialized) and a property's name: every quoted value is shortened alike. The issue of
+        // the property is reported at the object that holds it (Schema.LongPointersCutBack).
+        const std::string long_text(4096, 'x');
+        EXPECT_EQ(only_message(make(R"("format": "uuid")").validate(json(long_text))),
+                  "String '" + long_text.substr(0, kShown) + "...' is not a valid UUID");
+        EXPECT_EQ(only_message(make(R"("format": "date")").validate(json(long_text))),
+                  "'" + long_text.substr(0, kShown) + "...' is not a RFC 3339 date string.");
+        json numbers = json::array();
+        for (int i = 0; i < 10000; ++i) {
+            numbers.push_back(i);
+        }
+        message = only_message(make(R"("enum": [0])").validate(numbers));
+        EXPECT_EQ(message.size(),
+                  1u + kShown + 3u + std::string("' is not a valid enum value.").size())
+            << message;
+        EXPECT_EQ(message.compare(0, 6, "'[0,1,"), 0) << message;
+        const auto issues = make(R"("type": "object", "additionalProperties": false)")
+                                .validate(json{{long_text, 1}});
+        ASSERT_EQ(issues.size(), 1u);
+        EXPECT_EQ(issues[0].pointer, "");
+        EXPECT_EQ(issues[0].message,
+                  "property '" + long_text.substr(0, kShown) + "...' is not allowed");
+
+        // A value with quotes in it is cut part by part and the rule still shows; one with so
+        // many quotes that its parts are all short is caught by the bound on the whole message,
+        // which is cut on a whole character too.
+        const std::string quoted = "it's " + long_text;
+        EXPECT_EQ(only_message(pattern.validate(json(quoted))),
+                  "String 'it'" + quoted.substr(3, kShown) + "...' does not match pattern '^b'.");
+        std::string quotes;
+        for (int i = 0; i < 10000; ++i) {
+            quotes += "'\xF0\x9F\x98\x80";
+        }
+        message = only_message(pattern.validate(json(quotes)));
+        EXPECT_LE(message.size(), kMax);
+        EXPECT_GT(message.size(), kMax - 4u - 3u);
+        EXPECT_EQ(message.substr(message.size() - 3), "...");
+        EXPECT_TRUE(praenora::detail::is_valid_utf8(message));
+    }
+}
+
+// A key of the instance can be as long as the instance, and so could a pointer. A pointer whose
+// tokens have at most 256 bytes, and that has at most 1024, is kept whole; another is cut back to
+// its deepest ancestor that is not, and the message starts with the rest, "at '<rest>': ", each
+// token of the rest beyond 64 bytes shortened, unless the rest is the property the message names.
+TEST(Schema, LongPointersCutBack) {
+    for (const char* dialect : {"http://json-schema.org/draft-07/schema#",
+                                "https://json-schema.org/draft/2020-12/schema"}) {
+        SCOPED_TRACE(dialect);
+        const auto make = [&](const std::string& body) {
+            return CompiledSchema(
+                json::parse(std::string(R"({"$schema": ")") + dialect + R"(", )" + body + "}"),
+                "pointers");
+        };
+        const auto only_issue = [](const std::vector<SchemaIssue>& issues) {
+            EXPECT_EQ(issues.size(), 1u) << shown(issues);
+            return issues.empty() ? SchemaIssue{} : issues[0];
+        };
+        const std::string huge(1024u * 1024u, 'k');
+
+        // A property that `additionalProperties` refuses, and one that fails its schema: each is
+        // reported at the object that holds it, the message naming it. A token of 256 bytes is
+        // kept.
+        const CompiledSchema closed = make(R"("type": "object",
+            "properties": {"a": {"type": "object", "additionalProperties": false}})");
+        SchemaIssue issue = only_issue(closed.validate(json{{"a", {{huge, 1}}}}));
+        EXPECT_EQ(issue.pointer, "/a");
+        EXPECT_EQ(issue.message, "property '" + huge.substr(0, 256) + "...' is not allowed");
+        const std::string fits(256, 'f');
+        issue = only_issue(closed.validate(json{{"a", {{fits, 1}}}}));
+        EXPECT_EQ(issue.pointer, "/a/" + fits);
+        EXPECT_EQ(issue.message, "property '" + fits + "' is not allowed");
+        const CompiledSchema map = make(R"("additionalProperties": {"type": "integer"})");
+        issue = only_issue(map.validate(json{{huge, "x"}}));
+        EXPECT_EQ(issue.pointer, "");
+        EXPECT_EQ(issue.message, "property '" + huge.substr(0, 256) + "...' is invalid");
+
+        // A problem below a long key: the message names the rest of the pointer. A token is
+        // shortened on a whole escape ("~1" for the '/' at its 64th byte) and a whole character.
+        const CompiledSchema pattern = make(R"("type": "object",
+            "patternProperties": {"^k": {"properties": {"b": {"type": "integer"}}}})");
+        issue = only_issue(pattern.validate(json{{huge, {{"b", "s"}}}}));
+        EXPECT_EQ(issue.pointer, "");
+        EXPECT_EQ(issue.message,
+                  "at '/" + huge.substr(0, 64) + ".../b': Expected integer, found string");
+        const std::string slash = std::string(63, 'k') + "/" + std::string(300, 'k');
+        issue = only_issue(pattern.validate(json{{slash, {{"b", "s"}}}}));
+        EXPECT_EQ(issue.message,
+                  "at '/" + std::string(63, 'k') + ".../b': Expected integer, found string");
+        const std::string wide = std::string(62, 'k') + "\xE2\x82\xAC" + std::string(300, 'k');
+        issue = only_issue(pattern.validate(json{{wide, {{"b", "s"}}}}));
+        EXPECT_EQ(issue.message,
+                  "at '/" + std::string(62, 'k') + ".../b': Expected integer, found string");
+        EXPECT_TRUE(praenora::detail::is_valid_utf8(issue.message));
+
+        // Short tokens that make a pointer longer than 1024 bytes: it keeps the ancestor of five
+        // tokens of 200 bytes (1005), and the message names the sixth.
+        const CompiledSchema tree =
+            make(R"("type": "object", "patternProperties": {"": {"$ref": "#"}})");
+        std::vector<std::string> keys;
+        for (char c = 'a'; c <= 'f'; ++c) {
+            keys.emplace_back(200, c);
+        }
+        json nested = 1;
+        for (auto key = keys.rbegin(); key != keys.rend(); ++key) {
+            nested = json{{*key, nested}};
+        }
+        issue = only_issue(tree.validate(nested));
+        std::string kept;
+        for (std::size_t i = 0; i < 5; ++i) {
+            kept += "/" + keys[i];
+        }
+        EXPECT_EQ(issue.pointer, kept);
+        EXPECT_EQ(issue.message,
+                  "at '/" + keys[5].substr(0, 64) + "...': Expected object, found integer");
+
+        // A rest longer than 256 bytes is cut to 253 and "...": a long key, then ten of 60 bytes.
+        json deep = 1;
+        std::string rest = "/" + huge.substr(0, 64) + "...";
+        for (char c = 'j'; c >= 'a'; --c) {
+            deep = json{{std::string(60, c), deep}};
+        }
+        for (char c = 'a'; c <= 'j'; ++c) {
+            rest += "/" + std::string(60, c);
+        }
+        issue = only_issue(tree.validate(json{{huge, deep}}));
+        EXPECT_EQ(issue.pointer, "");
+        EXPECT_EQ(issue.message,
+                  "at '" + rest.substr(0, 253) + "...': Expected object, found integer");
     }
 }
 

@@ -160,6 +160,17 @@ std::string replace_invalid_utf8(std::string_view text) {
     return nlohmann::json::parse(quoted).get<std::string>();
 }
 
+std::string utf8_prefix(std::string_view text, std::size_t limit) {
+    if (text.size() <= limit) {
+        return std::string(text);
+    }
+    std::size_t end = limit;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0u) == 0x80u) {
+        --end; // text[end] continues a sequence that starts before it
+    }
+    return std::string(text.substr(0, end));
+}
+
 std::optional<double> parse_decimal(std::string_view text) {
     const auto is_digit = [](char c) { return c >= '0' && c <= '9'; };
     const auto digits_from = [&](std::size_t i) {

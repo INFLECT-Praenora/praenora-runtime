@@ -54,9 +54,6 @@ struct AcceptedResult {
 // The message type of a port.
 using PortTypeLookup = std::function<const MessageTypeDef&(const PortDef& port)>;
 
-// The first `limit` bytes of `text`, without a UTF-8 sequence cut in two at the end.
-std::string utf8_prefix(const std::string& text, std::size_t limit);
-
 // Schema issues as JSON: [{"pointer", "message"}, ...], as error details list them.
 nlohmann::json issues_json(const std::vector<SchemaIssue>& issues);
 

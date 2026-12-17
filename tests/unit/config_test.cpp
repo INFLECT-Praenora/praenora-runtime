@@ -481,6 +481,27 @@ steps:
     EXPECT_EQ(bad.diagnostics.front().location.pointer, "/run/isolation/share_compiled_models");
 }
 
+// A key of a configuration longer than 256 bytes is not repeated whole in the pointer: the
+// diagnostic is located at the object that holds it, line and column included. (YAML allows an
+// implicit key of at most 1024 characters.)
+TEST(Config, LongUnknownKeyLocatedAtItsObject) {
+    ScratchDir scratch;
+    const std::string key(1000, 'k');
+    const fs::path file = scratch.path() / "workflow.yaml";
+    write_text_file(file, std::string(kMinimal) + "run:\n  ticks: 1\n  " + key + ": 1\n");
+    ValidationReport report;
+    EXPECT_FALSE(read_workflow_config(file, report).has_value());
+    ASSERT_EQ(report.diagnostics.size(), 1u) << report.to_text().substr(0, 400);
+    const auto& diagnostic = report.diagnostics.front();
+    EXPECT_EQ(diagnostic.code, ErrorCode::SCHEMA_VIOLATION);
+    EXPECT_EQ(diagnostic.location.pointer, "/run");
+    EXPECT_EQ(diagnostic.location.line, 8); // "run:"
+    EXPECT_LE(diagnostic.message.size(), 1024u);
+    EXPECT_NE(diagnostic.message.find("property '" + key.substr(0, 256) + "...' is not allowed"),
+              std::string::npos)
+        << diagnostic.message.substr(0, 400);
+}
+
 // The override in-process resets every step's sharing (it has no module host to share with); the
 // override process keeps what the file says.
 TEST(Config, IsolationOverrideInProcessStopsSharing) {

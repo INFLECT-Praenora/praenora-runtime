@@ -481,6 +481,39 @@ TEST(Catalog, LargeDataHrefValidates) {
     }
 }
 
+// A `data:` URI of several MiB without its comma fails its pattern, and the message shows only
+// the start of the `href` (the bound of every validation message, ADR-0047): it stays short and
+// valid UTF-8, and still names the rule. 2 MiB, as the pattern runs at every offset of it.
+TEST(Catalog, LargeInvalidDataHrefMessageShortened) {
+    const Catalog catalog = Catalog::load({});
+    const std::string href = "data:" + std::string(2u * 1024u * 1024u, 'A');
+    const auto issues =
+        message_schema(catalog, "pmp.model-set").validate(with_href("pmp.model-set", href));
+    ASSERT_FALSE(issues.empty());
+    for (const auto& issue : issues) {
+        EXPECT_LE(issue.message.size(), 1024u) << issue.message.substr(0, 80);
+        EXPECT_TRUE(praenora::detail::is_valid_utf8(issue.message));
+    }
+    EXPECT_TRUE(std::any_of(issues.begin(), issues.end(), [&](const SchemaIssue& issue) {
+        return issue.pointer == "/models/0/href" &&
+               issue.message == "String '" + href.substr(0, 256) +
+                                    "...' does not match pattern '^data:[^,]{0,256},'.";
+    })) << issues_text(issues);
+}
+
+// A property of several MiB that a model set does not allow is reported at the model that holds
+// it, the message naming it shortened: neither the pointer nor the message grows with the key.
+TEST(Catalog, LongUnknownPropertyReportedAtItsObject) {
+    const Catalog catalog = Catalog::load({});
+    const std::string key(2u * 1024u * 1024u, 'k');
+    json set = with_href("pmp.model-set", "a/m.xml");
+    set["models"][0][key] = 1;
+    const auto issues = message_schema(catalog, "pmp.model-set").validate(set);
+    ASSERT_EQ(issues.size(), 1u) << issues_text(issues).substr(0, 400);
+    EXPECT_EQ(issues[0].pointer, "/models/0");
+    EXPECT_EQ(issues[0].message, "property '" + key.substr(0, 256) + "...' is not allowed");
+}
+
 TEST(Catalog, LongRelativeHrefRefusedWithoutRegex) {
     // An `href` beyond 4096 characters that is not a `data:` URI is refused by `maxLength` alone:
     // the pattern of a relative path never runs over it, so its length costs no regex stack.
