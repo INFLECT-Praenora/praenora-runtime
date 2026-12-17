@@ -45,8 +45,8 @@ which replaces [ADR-0008](../adr/ADR-0008-json-schema-draft-07-embedded-schemas.
   Message data reaches modules as it is: a model source, an expression or an `href` in it is for the
   receiving module to interpret, and the runtime neither evaluates it nor fetches what it names.
 - The `href` of a model, `models[].href` of a `pmp.model-set` and `candidates[].model.href` of a
-  `pmp.candidate-set`, takes exactly one of two forms
-  ([ADR-0052](../adr/ADR-0052-model-hrefs-and-model-files.md)):
+  `pmp.candidate-set`, takes exactly one of two forms, and in either holds no line break (U+000A
+  or U+000D) ([ADR-0052](../adr/ADR-0052-model-hrefs-and-model-files.md)):
   - **A relative path**, resolved against the run's work root, the `directories.work_root` of the
     [create document](#create-document): one or more segments separated by `/`, none of them empty,
     `.` or `..`, none containing `\` or U+0000, each at most 255 bytes of UTF-8, and no `:` in the
@@ -60,17 +60,17 @@ which replaces [ADR-0008](../adr/ADR-0008-json-schema-draft-07-embedded-schemas.
     parameter before the `,` is `;base64` (ASCII case-insensitive), the data is base64 (RFC 4648,
     the standard alphabet, padding required, no whitespace). Otherwise a `%` and the two hexadecimal
     digits after it stand for one byte, a `%` without them is an error, and every other character
-    stands for its UTF-8 bytes, so model text may appear as it is, spaces and all. The bytes the
-    `href` yields are the decoded data. The media type is for the receiver; the runtime and the
-    SDK's helpers ignore it.
+    stands for its UTF-8 bytes, so model text may appear as it is, spaces and all, its line breaks
+    escaped (`%0A`, `%0D`). The bytes the `href` yields are the decoded data. The media type is for
+    the receiver; the runtime and the SDK's helpers ignore it.
 
   Anything else is invalid. The schemas of the two message types admit only these forms, so a
   `json-document` input that holds another `href` fails validation with `INPUT_BINDING_INVALID`,
   and a step output that holds one fails with `OUTPUT_INVALID`; the validator matches a pattern
   only up to a string's first U+0000, so the SDK's helpers, which check the whole `href`, refuse a
-  relative path that holds one. Whether the base64 or the percent escapes of a `data:` URI decode
-  is not in the schemas. The runtime never resolves, reads or fetches an `href`, and never checks
-  a `sha256`.
+  relative path that holds one, and a line break after one. Whether the base64 or the percent
+  escapes of a `data:` URI decode is not in the schemas. The runtime never resolves, reads or
+  fetches an `href`, and never checks a `sha256`.
 - The `sha256` beside an `href` is the SHA-256, in lower-case hex, of the bytes the `href` yields
   (for a `data:` URI, the decoded bytes); the writer computes it over the bytes it wrote. A module
   that reads an `href` MUST compute the SHA-256 of the bytes it obtained and compare it with

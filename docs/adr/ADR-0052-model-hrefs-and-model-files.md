@@ -30,7 +30,7 @@ never a path, so a module always turns an `href` into bytes itself.
 ### The forms of an `href`
 
 An `href` in a model set (`models[].href`) or a candidate set (`candidates[].model.href`) is
-exactly one of:
+exactly one of the following, and in either form holds no line break (U+000A or U+000D):
 
 - **A relative path**, resolved against `directories.work_root`: one or more segments separated by
   `/`, none of them empty, `.` or `..`, none containing `\` or U+0000, each at most 255 bytes of
@@ -44,25 +44,39 @@ exactly one of:
   case-insensitive), the data is base64 (RFC 4648, the standard alphabet, padding required, no
   whitespace). Otherwise a `%` and the two hexadecimal digits after it stand for one byte, a `%`
   without them is an error, and every other character stands for its UTF-8 bytes: model text may
-  appear as it is, spaces and all. The bytes are the decoded data. The media type is for the
-  receiver; the runtime and the SDK's helpers ignore it.
+  appear as it is, spaces and all, its line breaks escaped (`%0A`, `%0D`). The bytes are the
+  decoded data. The media type is for the receiver; the runtime and the SDK's helpers ignore it.
 
 Anything else is invalid, remote `href`s (`https:`, `s3:`, `doi:`), `file:` URIs and absolute
 paths among them. The schemas of the two catalog entries admit only these two forms, edited in
-place. They say it with `if`/`then`/`else` on the prefix `data:`: an `href` that begins with it
-must be a `data:` URI, and any other a relative path. The pattern of a `data:` URI looks only at
-its start, `^data:[^,]{0,256},`, so a large embedded model costs no scan of its data. Any other
-`href` meets a second `if`/`then`/`else` on `maxLength` 4096: one within it must match the pattern
-of a relative path, which bounds each segment, and a longer one is refused by `maxLength` alone.
-Not `anyOf`: the validator (jsoncons) applies every branch of an `anyOf`, so the pattern of a
-relative path would run over every `data:` URI, and the nested `if` keeps that pattern, whose
-matching recurses over the subject in some regular expression libraries
+place. A `not` of the pattern `[\n\r]` refuses a line break anywhere in an `href`. The forms are
+told apart with `if`/`then`/`else` on the prefix `data:`: an `href` that begins with it must be a
+`data:` URI, and any other a relative path. The pattern of a `data:` URI looks only at its start,
+`^data:[^,]{0,256},`, so the search for a line break is the one check that runs over its data.
+Any other `href` meets a second `if`/`then`/`else` on `maxLength` 4096: one within it must match
+the pattern of a relative path, which bounds each segment, and a longer one is refused by
+`maxLength` alone. Not `anyOf`: the validator (jsoncons) applies every branch of an `anyOf`, so the
+pattern of a relative path would run over every `data:` URI, and the nested `if` keeps that
+pattern, whose matching recurses over the subject in some regular expression libraries
 ([ADR-0047](ADR-0047-json-schema-dialects-and-validator.md)), off strings longer than the limit.
+The pattern of a relative path nests no repetition in another: a negative lookahead names each way
+a path can be wrong (an empty segment, a segment `.` or `..`, a `:` in the first segment, a run of
+256 bytes without `/`), then a run of characters other than `\` and U+0000 takes the rest.
 Since the runtime validates workflow inputs and step outputs against their message types, a
 `json-document` input with a bad `href` fails with `INPUT_BINDING_INVALID` and a step output with
 one fails with `OUTPUT_INVALID`.
 Whether a `data:` URI's base64 or percent escapes decode is not in the schemas; the helpers report
 it. The runtime still never resolves, reads or fetches an `href`, and never checks a `sha256`.
+
+The rule on line breaks and the shape of the pattern of a relative path come from the regular
+expression library of MSVC in Visual Studio 2022, which the validator uses through `std::regex` on
+Windows. Its `^` and `$` also match after and before a line feed, and no ECMAScript pattern can
+tell the start of a string from the start of a later line: with line breaks allowed, the schemas
+could not refuse there an `href` such as `x\ndata:,y`, which that library takes for a `data:` URI
+by its second line. With none allowed, a pattern means the same with that library as with any
+other. The library also matches a repetition nested in another by recursion, a level for each
+repetition, and fails with `regex_error(error_stack)` beyond 600 levels, so a single pattern of
+segments, each bounded, fails on a path of more than about 600 bytes.
 
 ### The digest
 
@@ -116,7 +130,7 @@ inputs:
   at `/inputs/<input>/models/<id>` of the configuration (one that cannot be opened or read, at the
   file); a file beyond 64 MiB, the simulation service's limit on model text, is
   `TARGET_DATA_INVALID`; a file whose name cannot be a segment of a relative `href` (it contains
-  `\` or is longer than 255 bytes) is `INPUT_BINDING_INVALID`.
+  `\` or a line break, or is longer than 255 bytes) is `INPUT_BINDING_INVALID`.
 - Every tick the source delivers the same message, `{"models": [...]}`, its models in the byte
   order of their ids, each `{id, href, sha256}` with `href` `inputs/<input>/<id>/<file name>`.
   `<file name>` is the file name of the path as the configuration writes it (a symbolic link's own
@@ -167,11 +181,11 @@ inputs:
 
 - **The segments of a delivered `href`.** A model id is at most 255 bytes so that every segment of
   `inputs/<input>/<id>/<file name>` can be a segment of a relative path. Validation checks each
-  file name before the source is built, so that a name with `\` or of more than 255 bytes is
-  reported at its entry, `/inputs/<input>/models/<id>`; the source then checks the model set it
-  built against the message type, as a `json-document` is checked, which also refuses an input
-  whose name is longer than 255 bytes, since the workflow definition schema does not bound the
-  names of inputs.
+  file name before the source is built, so that a name with `\` or a line break, or of more than
+  255 bytes, is reported at its entry, `/inputs/<input>/models/<id>`; the source then checks the
+  model set it built against the message type, as a `json-document` is checked, which also refuses
+  an input whose name is longer than 255 bytes, since the workflow definition schema does not
+  bound the names of inputs.
 - **Sizes.** The helpers' default `max_bytes` is the limit of a model file, so a helper with its
   default reads every model that a `model-files` input delivers. The files of one input have no
   limit in total, as the files of several `observation-csv` inputs have none: each is kept in
@@ -219,6 +233,11 @@ inputs:
   branch of an `anyOf`, so the pattern of a relative path would run over the whole data of every
   `data:` URI, and over strings of any length, since `maxLength` beside a `pattern` does not keep
   the pattern from running.
+- **Line breaks allowed, the gap on Windows written down.** Model text could then appear in a
+  `data:` URI with its line breaks as they are, and the helpers would stay the full check. But the
+  runtime built with MSVC's library of Visual Studio 2022 would accept some `href`s with a line
+  feed that it refuses elsewhere, and refuse some that it accepts elsewhere: a workflow would be
+  valid on one platform and not on another.
 
 ## Consequences
 
@@ -230,6 +249,10 @@ inputs:
 - The runtime refuses an `href` of another form where it validates message data. The schema
   validator matches a pattern against a string only up to its first U+0000, so the runtime does
   not see what follows one; the helpers check the whole `href`.
+- Model text embedded as a `data:` URI escapes its line breaks, or is base64. The search for a
+  line break runs over the whole of every `href` the runtime validates, a `data:` URI's data
+  included: with `std::regex`, about 10 ns a byte with libstdc++ and 40 with libc++, so tens of
+  milliseconds for a model of a MiB. Large models travel as files.
 - Every module that reads an `href` checks its digest; the helpers do it in one call.
 - A `model-files` input costs a copy of each file when the run starts, and keeps the files in
   memory from validation until the run ends.

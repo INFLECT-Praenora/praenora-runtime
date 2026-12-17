@@ -39,17 +39,19 @@ def _form_error(href):
     """Why href is of neither form, or None when it is a relative path or a data: URI.
 
     The rule is that of the schemas of pmp.model-set and pmp.candidate-set, U+0000 in a relative
-    path among it, checked over the whole href: the runtime's validator matches a pattern only up
-    to a string's first U+0000. A lone surrogate (not Unicode text) is refused anywhere. Lengths: a
-    segment of a relative path at most 255 bytes of its UTF-8, the whole path at most 4096
-    characters (code points), the media type and parameters of a data: URI at most 256 bytes of
-    UTF-8.
+    path and a line break (U+000A, U+000D) anywhere among it, checked over the whole href: the
+    runtime's validator matches a pattern only up to a string's first U+0000. A lone surrogate (not
+    Unicode text) is refused anywhere. Lengths: a segment of a relative path at most 255 bytes of
+    its UTF-8, the whole path at most 4096 characters (code points), the media type and parameters
+    of a data: URI at most 256 bytes of UTF-8.
     """
     if not href:
         return "it is empty"
     # isascii() is a flag of the str: a long base64 data: URI is not scanned.
     if not href.isascii() and _SURROGATE.search(href):
         return "a lone surrogate, which is not Unicode text"
+    if "\n" in href or "\r" in href:
+        return "a line break"
     if href.startswith("data:"):
         comma = href.find(",", 5)
         if comma < 0:

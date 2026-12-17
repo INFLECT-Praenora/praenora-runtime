@@ -110,14 +110,17 @@ inline void sha256_block(std::array<std::uint32_t, 8>& state, const unsigned cha
 
 // Why `href` is of neither form, or an empty view when it is a relative path or a `data:` URI.
 // The rule is that of the schemas of pmp.model-set and pmp.candidate-set, U+0000 in a relative
-// path among it, checked over the whole `href`: the runtime's validator matches a pattern only up
-// to a string's first U+0000. Lengths: a segment of a relative path at most 255 bytes, the whole
-// path at most 4096 characters (code points of its UTF-8), the media type and parameters of a
-// `data:` URI at most 256 bytes.
+// path and a line break (U+000A, U+000D) anywhere among it, checked over the whole `href`: the
+// runtime's validator matches a pattern only up to a string's first U+0000. Lengths: a segment of
+// a relative path at most 255 bytes, the whole path at most 4096 characters (code points of its
+// UTF-8), the media type and parameters of a `data:` URI at most 256 bytes.
 inline std::string_view href_form_error(std::string_view href) noexcept {
     constexpr std::size_t kDataPrefix = 5; // "data:"
     if (href.empty()) {
         return "it is empty";
+    }
+    if (href.find_first_of("\n\r") != std::string_view::npos) {
+        return "a line break";
     }
     if (href.substr(0, kDataPrefix) == "data:") {
         const std::size_t comma = href.find(',', kDataPrefix);

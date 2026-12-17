@@ -586,7 +586,7 @@ private:
                     add(ErrorCode::INPUT_BINDING_INVALID, at(pointer + member),
                         "input '" + input + "': the model file name '" + file_name +
                             "' cannot be part of an href, whose segments are 1 to 255 bytes "
-                            "long and hold no backslash");
+                            "long and hold no backslash or line break");
                     unavailable = true;
                 }
             }

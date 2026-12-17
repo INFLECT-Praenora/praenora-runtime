@@ -816,5 +816,7 @@ TEST(ModelFilesSource, FileNamesThatFitAnHref) {
     }
     EXPECT_FALSE(model_file_name_fits_an_href(two_byte));
     EXPECT_FALSE(model_file_name_fits_an_href("a\\b.xml"));
+    EXPECT_FALSE(model_file_name_fits_an_href("a\nb.xml"));
+    EXPECT_FALSE(model_file_name_fits_an_href("a\rb.xml"));
     EXPECT_FALSE(model_file_name_fits_an_href(""));
 }

@@ -171,8 +171,8 @@ std::unique_ptr<InputSource> make_model_files_source(const InputBinding& binding
                                                      std::uintmax_t max_bytes = kMaxModelFileBytes);
 
 // True when `file_name`, the UTF-8 file name of a model file, can be the last segment of the href
-// a model-files source gives it: not empty, at most 255 bytes and without a backslash. Validation
-// refuses a model file whose name cannot, before it builds the source.
+// a model-files source gives it: not empty, at most 255 bytes and without a backslash or a line
+// break. Validation refuses a model file whose name cannot, before it builds the source.
 bool model_file_name_fits_an_href(std::string_view file_name);
 
 } // namespace praenora::detail

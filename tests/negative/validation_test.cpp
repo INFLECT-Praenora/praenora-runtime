@@ -1118,7 +1118,10 @@ TEST(Validation, ModelFileNameCannotBeAnHref) {
         long_name += "\xC3\xB6";
     }
     std::ofstream(dir.path() / praenora::test::utf8_path(long_name)).close();
-    const bool long_names = fs::is_regular_file(dir.path() / praenora::test::utf8_path(long_name));
+    // Not the throwing overload: where the name is too long, the query fails with ENAMETOOLONG.
+    std::error_code ec;
+    const bool long_names =
+        fs::is_regular_file(dir.path() / praenora::test::utf8_path(long_name), ec);
     const auto result = validate_text(
         dir.path(), models_config("      x: 'a\\b.xml'\n" +
                                   (long_names ? "      y: " + long_name + "\n" : std::string())));

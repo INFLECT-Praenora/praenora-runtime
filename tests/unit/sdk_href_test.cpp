@@ -172,18 +172,19 @@ TEST(SdkHref, MessageShortensLongHrefOnACharacter) {
 
 TEST(SdkHref, MessageShowsControlCharactersAsQuestionMarks) {
     // U+0000 to U+001F and U+007F are shown as '?', one byte each, so that U+0000 cannot end
-    // what() early and a line break cannot split a log record.
+    // what() early and a line break cannot split a log record. An `href` with a line break is of
+    // neither form.
     const struct {
         std::string href;
         praenora_status code;
         std::string shown;
     } cases[] = {
-        {std::string("data:,a\0b\nc\x1F", 12) + "d\x7F" + "e", PRAENORA_STATUS_DATA_INVALID,
+        {std::string("data:,a\0b\nc\x1F", 12) + "d\x7F" + "e", PRAENORA_STATUS_INVALID_ARGUMENT,
          "'data:,a?b?c?d?e'"},
         {std::string("a/b\0c", 5), PRAENORA_STATUS_INVALID_ARGUMENT, "'a/b?c'"},
         // The 64th byte is a line feed: shown as '?' within the first 64 bytes.
         {"data:," + std::string(57, 'x') + "\n" + std::string(50, 'y'),
-         PRAENORA_STATUS_DATA_INVALID, "'data:," + std::string(57, 'x') + "?...'"},
+         PRAENORA_STATUS_INVALID_ARGUMENT, "'data:," + std::string(57, 'x') + "?...'"},
     };
     ScratchDir scratch;
     for (const auto& item : cases) {

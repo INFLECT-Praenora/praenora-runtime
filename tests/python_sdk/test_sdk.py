@@ -994,12 +994,12 @@ class HrefTest(unittest.TestCase):
 
     def test_message_shows_control_characters_as_question_marks(self):
         # U+0000 to U+001F and U+007F are shown as "?", one byte each, as the C++ helper shows
-        # them.
+        # them. An href with a line break is of neither form.
         cases = [
-            ("data:,a\x00b\nc\x1fd\x7fe", sdk.Status.DATA_INVALID, "'data:,a?b?c?d?e'"),
+            ("data:,a\x00b\nc\x1fd\x7fe", sdk.Status.INVALID_ARGUMENT, "'data:,a?b?c?d?e'"),
             ("a/b\x00c", sdk.Status.INVALID_ARGUMENT, "'a/b?c'"),
             # The 64th byte is a line feed: shown as "?" within the first 64 bytes.
-            ("data:," + "x" * 57 + "\n" + "y" * 50, sdk.Status.DATA_INVALID,
+            ("data:," + "x" * 57 + "\n" + "y" * 50, sdk.Status.INVALID_ARGUMENT,
              "'data:," + "x" * 57 + "?...'"),
         ]
         for href, status, shown in cases:

@@ -451,10 +451,15 @@ TEST(Catalog, ModelHrefFormsRefused) {
         repeated("\xC3\xA4", 128),    // 128 "ä": one segment of 256 bytes
         "a/.",
         "a/..",
-        // Line breaks: a regular expression library whose `^` and `$` also match at a line's
-        // start and end would accept the line after the break.
+        // Line breaks, in either form: an `href` holds none. The first two would be accepted, by
+        // the line after the break, where `^` and `$` also match at a line's start and end (the
+        // MSVC library of Visual Studio 2022).
         "/abs\nm.xml",
         "x\ndata:,y",
+        "a\nb.xml",
+        "a\rb.xml",
+        "data:,a\nb",
+        "data:,a\r\nb",
         relative_href(4097),
     };
     for (const auto& item : kHrefCases) {

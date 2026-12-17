@@ -140,11 +140,12 @@ private:
 
     [[noreturn]] static void copy_failed(const std::filesystem::path& file,
                                          const std::string& reason) {
+        // The message is built before `location` is moved: the order in which a call's arguments
+        // are evaluated is unspecified (GCC evaluates them from the last).
         SourceLocation location;
         location.file = path_to_utf8(file);
-        throw Error(ErrorCode::IO_ERROR,
-                    "cannot write the model file copy '" + location.file + "': " + reason,
-                    std::move(location));
+        std::string message = "cannot write the model file copy '" + location.file + "': " + reason;
+        throw Error(ErrorCode::IO_ERROR, std::move(message), std::move(location));
     }
 
     // Checks the model set against the input's message type, as a json-document is checked.
@@ -191,7 +192,7 @@ std::unique_ptr<InputSource> make_model_files_source(const InputBinding& binding
 
 bool model_file_name_fits_an_href(std::string_view file_name) {
     return !file_name.empty() && file_name.size() <= 255 &&
-           file_name.find('\\') == std::string_view::npos;
+           file_name.find_first_of("\\\n\r") == std::string_view::npos;
 }
 
 } // namespace praenora::detail

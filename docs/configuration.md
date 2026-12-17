@@ -277,7 +277,7 @@ inputs:
   `<file name>` is the last component of the path as the configuration writes it (a symbolic link's
   own name, not its target's), so `models/sir.xml` of input `model_set` gives
   `inputs/model_set/sir/sir.xml`. A file name that cannot be a segment of an `href`, one that holds
-  `\` or is longer than 255 bytes of UTF-8, is `INPUT_BINDING_INVALID` at
+  `\` or a line break or is longer than 255 bytes of UTF-8, is `INPUT_BINDING_INVALID` at
   `/inputs/<input>/models/<id>`.
 - **Static.** The source never replays: a configuration whose inputs are all `json-document` or
   `model-files` must set `run.ticks`.
