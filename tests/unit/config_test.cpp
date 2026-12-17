@@ -18,6 +18,7 @@
 #include <chrono>
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -734,4 +735,159 @@ TEST(Config, AnInputWithoutADescriptorHasNone) {
     const WorkflowConfig config = load_text(scratch.path(), kMinimal, report);
     ASSERT_TRUE(report.ok()) << report.to_text();
     EXPECT_TRUE(config.inputs.at("source").descriptor.empty());
+}
+
+// ---- The model-files source: models by id, each a path ----
+
+namespace {
+
+// A configuration of test.models whose input "m" has `body` (YAML lines indented four spaces).
+std::string models_config(const std::string& body) {
+    return "kind: workflow-config\n"
+           "format_version: \"0.1.0\"\n"
+           "workflow: { name: test.models, version: \"0.1.0\" }\n"
+           "run: { ticks: 1 }\n"
+           "inputs:\n"
+           "  m:\n" +
+           body +
+           "steps:\n"
+           "  a: { module: { name: fx-models, version: \"0.1.0\" } }\n";
+}
+
+// The diagnostics of loading `yaml`, which must give no configuration.
+ValidationReport refused(const fs::path& dir, const std::string& yaml) {
+    const fs::path file = dir / "workflow.yaml";
+    write_text_file(file, yaml);
+    ValidationReport report;
+    EXPECT_FALSE(read_workflow_config(file, report).has_value()) << report.to_text();
+    return report;
+}
+
+} // namespace
+
+TEST(Config, ModelFilesReadsModels) {
+    ScratchDir scratch;
+    const fs::path absolute = scratch.path() / "elsewhere" / "seir.ant";
+    ValidationReport report;
+    const WorkflowConfig config = load_text(scratch.path(),
+                                            models_config("    source: model-files\n"
+                                                          "    models:\n"
+                                                          "      sir: models/sir.xml\n"
+                                                          "      seir: '" +
+                                                          path_to_utf8(absolute) + "'\n"),
+                                            report);
+    ASSERT_TRUE(report.ok()) << report.to_text();
+    const auto& binding = config.inputs.at("m");
+    EXPECT_EQ(binding.source, "model-files");
+    EXPECT_TRUE(binding.path.empty());
+    ASSERT_EQ(binding.models.size(), 2u);
+    // Relative to the configuration's directory, absolute as written.
+    EXPECT_EQ(binding.models.at("sir"), scratch.path() / "models" / "sir.xml");
+    EXPECT_EQ(binding.models.at("seir"), absolute);
+}
+
+TEST(Config, ModelFilesRefusesPath) {
+    ScratchDir scratch;
+    ValidationReport report;
+    load_text(scratch.path(),
+              models_config("    source: model-files\n"
+                            "    path: model.xml\n"
+                            "    models: { sir: sir.xml }\n"),
+              report);
+    ASSERT_EQ(report.diagnostics.size(), 1u) << report.to_text();
+    EXPECT_EQ(report.diagnostics[0].code, ErrorCode::CONFIG_INVALID);
+    EXPECT_EQ(report.diagnostics[0].location.pointer, "/inputs/m/path");
+    EXPECT_EQ(report.diagnostics[0].location.line, 8);
+}
+
+TEST(Config, ModelFilesRefusesColumns) {
+    ScratchDir scratch;
+    ValidationReport report;
+    load_text(scratch.path(),
+              models_config("    source: model-files\n"
+                            "    models: { sir: sir.xml }\n"
+                            "    columns: { value: val }\n"),
+              report);
+    ASSERT_EQ(report.diagnostics.size(), 1u) << report.to_text();
+    EXPECT_EQ(report.diagnostics[0].code, ErrorCode::CONFIG_INVALID);
+    EXPECT_EQ(report.diagnostics[0].location.pointer, "/inputs/m/columns");
+    EXPECT_NE(report.diagnostics[0].message.find(
+                  "columns can only be remapped for an observation-csv input, not for a "
+                  "model-files input"),
+              std::string::npos)
+        << report.diagnostics[0].message;
+}
+
+TEST(Config, ModelFilesRefusesADescriptor) {
+    ScratchDir scratch;
+    ValidationReport report;
+    load_text(scratch.path(),
+              models_config("    source: model-files\n"
+                            "    models: { sir: sir.xml }\n"
+                            "    descriptor: target.json\n"),
+              report);
+    ASSERT_EQ(report.diagnostics.size(), 1u) << report.to_text();
+    EXPECT_EQ(report.diagnostics[0].code, ErrorCode::CONFIG_INVALID);
+    EXPECT_EQ(report.diagnostics[0].location.pointer, "/inputs/m/descriptor");
+}
+
+TEST(Config, ModelsOnlyForModelFiles) {
+    ScratchDir scratch;
+    ValidationReport report;
+    const WorkflowConfig config = load_text(scratch.path(),
+                                            models_config("    source: json-document\n"
+                                                          "    path: models.json\n"
+                                                          "    models: { sir: sir.xml }\n"),
+                                            report);
+    ASSERT_EQ(report.diagnostics.size(), 1u) << report.to_text();
+    EXPECT_EQ(report.diagnostics[0].code, ErrorCode::CONFIG_INVALID);
+    EXPECT_EQ(report.diagnostics[0].location.pointer, "/inputs/m/models");
+    EXPECT_EQ(report.diagnostics[0].location.line, 9);
+    EXPECT_NE(report.diagnostics[0].message.find(
+                  "models can only be given for a model-files input, not for a json-document "
+                  "input"),
+              std::string::npos)
+        << report.diagnostics[0].message;
+    EXPECT_TRUE(config.inputs.at("m").models.empty());
+}
+
+TEST(Config, ModelIdsAreLowerCase) {
+    ScratchDir scratch;
+    // An id with an upper-case letter, one that starts with '_' and one longer than 255 bytes
+    // break the schema; 255 bytes is the longest id.
+    for (const std::string& id : {std::string("Sir"), std::string("_sir"), std::string(256, 'a')}) {
+        SCOPED_TRACE(id.substr(0, 8));
+        const ValidationReport report =
+            refused(scratch.path(), models_config("    source: model-files\n"
+                                                  "    models: { " +
+                                                  id + ": sir.xml }\n"));
+        ASSERT_FALSE(report.diagnostics.empty());
+        EXPECT_EQ(report.diagnostics[0].code, ErrorCode::SCHEMA_VIOLATION);
+        EXPECT_EQ(report.diagnostics[0].location.pointer, "/inputs/m/models") << report.to_text();
+    }
+    ValidationReport report;
+    const WorkflowConfig config =
+        load_text(scratch.path(),
+                  models_config("    source: model-files\n"
+                                "    models: { " +
+                                std::string(255, 'a') + ": sir.xml, 0-b_c: b.xml }\n"),
+                  report);
+    ASSERT_TRUE(report.ok()) << report.to_text();
+    EXPECT_EQ(config.inputs.at("m").models.size(), 2u);
+}
+
+TEST(Config, ModelFilesNeedsAModel) {
+    ScratchDir scratch;
+    // Each body with the pointer of its violation: no model, an empty path, no `models`.
+    const std::pair<const char*, const char*> cases[] = {
+        {"    source: model-files\n    models: {}\n", "/inputs/m/models"},
+        {"    source: model-files\n    models: { sir: '' }\n", "/inputs/m/models/sir"},
+        {"    source: model-files\n", "/inputs/m"}};
+    for (const auto& [body, pointer] : cases) {
+        SCOPED_TRACE(body);
+        const ValidationReport report = refused(scratch.path(), models_config(body));
+        ASSERT_FALSE(report.diagnostics.empty());
+        EXPECT_EQ(report.diagnostics[0].code, ErrorCode::SCHEMA_VIOLATION);
+        EXPECT_EQ(report.diagnostics[0].location.pointer, pointer) << report.to_text();
+    }
 }

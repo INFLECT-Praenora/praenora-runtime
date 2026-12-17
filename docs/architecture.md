@@ -60,7 +60,7 @@ flowchart LR
     discovery --> validation
     validation["validation sequence<br/>and run fingerprint"] --> loader
     loader["loader<br/>(dlopen / LoadLibraryExW)"] --> libraries["module libraries<br/>(ABI v0 function table)"]
-    data["target data<br/>(CSV, JSON)"] --> sources["input sources"]
+    data["input data<br/>(CSV, JSON, model files)"] --> sources["input sources"]
     sources --> engine["engine<br/>(tick scheduler)"]
     validation --> engine
     engine --> workers["instance workers<br/>(one thread per instance)"]
@@ -94,7 +94,7 @@ The runtime's internals live in `src/runtime/`, one directory per component, in 
 | `isolation/` | Process isolation: the channel to a module host and its frames, the runtime's side of a module host (which stands behind a loaded module's code), the child processes, the store of shared compiled models, the sandbox profiles with a module host's private temporary directory, and the module host's own server, compiled into `praenora-module-host` only. |
 | `graph/` | Validating a workflow definition's graph and computing its schedule. |
 | `engine/` | Running ticks: routing messages, building envelopes, checking results, failure handling. |
-| `io/` | Input sources (observation CSV replay, JSON documents), output files, the message trace, the run record. |
+| `io/` | Input sources (observation CSV replay, JSON documents, model files and their copies in the work root), output files, the message trace, the run record. |
 | `observability/` | Logging, metrics, status snapshots, health, the status-file writer, and the path anchors that name a run's directories by placeholders in the error records of the run record, the status file and the control API's status answers; and in `otlp/` the OTLP export: its settings, JSON encoders, HTTP client (the runtime's only source that includes cpp-httplib's header), exporter thread and log sink. |
 | `api/` | The public `Runtime` and `Workflow`, the validation sequence, graph export and the contract checks. |
 | `platform/` | Operating-system calls: environment variables, the user's home directory, the runtime's own location, shared libraries, child processes (`posix_spawn`). |
@@ -104,7 +104,7 @@ Outside the runtime:
 | Directory | Contents |
 |---|---|
 | `include/praenora/runtime/` | The public C++ API. |
-| `include/praenora/sdk/` | The module SDK: `abi.h`, `status.h`, `simulation.h` (the simulation service), `model_conversion.h` (the model conversion service), `sim_core.h` (the simulation core service), `python.h` (the Python service), `module.hpp`, `python_module.hpp` (the native side of Python modules), `testing.hpp`. |
+| `include/praenora/sdk/` | The module SDK: `abi.h`, `status.h`, `simulation.h` (the simulation service), `model_conversion.h` (the model conversion service), `sim_core.h` (the simulation core service), `python.h` (the Python service), `module.hpp`, `href.hpp` (reading what the `href` of a model names), `python_module.hpp` (the native side of Python modules), `testing.hpp`. |
 | `src/sdk/` | The `Praenora::ModuleSDK` target and the generated `version.h`. |
 | `python/praenora/sdk/` | The pure-Python package `praenora.sdk`: `Module`, the adapter, the Python core's hooks, the main module of child processes and the test kit. |
 | `src/providers/` | Service providers built with the runtime: `roadrunner/`, only with `PRAENORA_WITH_ROADRUNNER`; `antimony/`, only with `PRAENORA_WITH_ANTIMONY`; `python/`, only with `PRAENORA_WITH_PYTHON_ENVIRONMENT`: the Python core (`core/`), the loader and service glue that the providers that run Python link (`common/`) and the provider `python` (`provider/`); `sim-core/`, the provider `sim-core`, implemented in Python, also only with `PRAENORA_WITH_PYTHON_ENVIRONMENT`; `common/`, what providers share (header-only, never installed), among it the checks of a simulation core request that every provider of that service uses (`sim_core_request.hpp`). |
@@ -175,7 +175,9 @@ flowchart TB
    collected in one report before anything runs.
 2. **Start.** First the work directory of each step is made, in `work/` of the output directory or
    in a temporary directory without one
-   ([specs/protocol.md](specs/protocol.md#create-document)). Then the providers of the services of
+   ([specs/protocol.md](specs/protocol.md#create-document)), and the copies of the files of the
+   `model-files` inputs are written beside them, in `inputs/` of that directory
+   ([configuration.md](configuration.md#model-files)). Then the providers of the services of
    the steps that run in the runtime's process are loaded and started, each once per process. Then
    the steps start one at a time, in schedule order: the step's module library is loaded and
    checked (function table, `describe()` identity) unless an earlier step loaded it, or, for a step

@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace praenora::detail {
@@ -51,8 +52,8 @@ public:
     // a million such rows gives one line. Empty by default.
     virtual const std::vector<Diagnostic>& notes() const;
 
-    // The counts of the source's data, or nullopt for a source that has no rows (a
-    // json-document). Validation puts them into execution.inputs of the run record.
+    // The counts of the source's data, or nullopt for a source that has no rows (a json-document
+    // or a model-files source). Validation puts them into execution.inputs of the run record.
     virtual const std::optional<SourceCounts>& counts() const;
 
     // The descriptor of the source's data, or nullopt for a source without one. Part of the run
@@ -71,8 +72,16 @@ public:
     // source has nothing pending, so it is always exhausted.
     virtual bool exhausted_after(double window_end) const = 0;
 
-    // The SHA-256 of the source's file (64 lowercase hex digits), part of the run fingerprint.
+    // The SHA-256 of the source's file, or for a model-files source of the canonical JSON of the
+    // model set it delivers (64 lowercase hex digits), part of the run fingerprint.
     virtual const std::string& digest() const = 0;
+
+    // Writes the files that the source's messages name, below `work_root`, when the run starts
+    // (Engine::make_work_directories()). A model-files source writes the copy of each model,
+    // inputs/<input>/<id>/<file name>, from the bytes it read when it was built, making the
+    // directories; it throws praenora::Error(IO_ERROR), located at the copy, for one it cannot
+    // write. Other sources write nothing (the default).
+    virtual void write_files(const std::filesystem::path& work_root) const;
 };
 
 // Builds the source of `binding`, reading and checking its whole file now. `port_type` is the
@@ -104,13 +113,18 @@ public:
 //   descriptor does not list are not read.
 // json-document: a JSON or YAML document (document/yaml_loader.hpp) that must satisfy
 // `port_type`; batch() returns it every tick.
+// model-files: the files of binding.models, each read whole; `port_type` must be
+// pmp.model-set@0.1.0. batch() returns {"models": [{"id", "href", "sha256"}, ...]} every tick, in
+// byte order of the ids, where href is "inputs/<input>/<id>/<file name>" (the file name of the
+// path as configured: a symbolic link's own name) and sha256 the digest of the bytes the path
+// opens to; digest() is the SHA-256 of the canonical JSON of that model set.
 //
 // Throws praenora::Error:
 // - TARGET_DATA_UNAVAILABLE, located at the file, for a file that cannot be read (one that does
 //   not exist or is a directory too);
 // - TARGET_DATA_INVALID, located at the file and line, for malformed CSV, a missing required
 //   column (line 1) and rows that break the rules, and located at the file for an observation
-//   CSV beyond the size limit;
+//   CSV or a model file beyond its size limit;
 // - TARGET_DATA_UNAVAILABLE, located at /data/href of the descriptor, for a CSV that only the
 //   descriptor names (no binding.path) and that does not exist, is not a file or has a status
 //   that cannot be read;
@@ -126,8 +140,10 @@ public:
 //   duplicate key, its nesting or its size), or is no JSON at all (YAML, for example) or asks
 //   for what the runtime does not do (load_target_descriptor());
 // - INPUT_BINDING_INVALID for an unknown source kind, two columns read from one header, an
-//   observation batch that `port_type` does not accept, and a json-document that violates
-//   `port_type` (located at the problem in the document).
+//   observation batch that `port_type` does not accept, a json-document that violates
+//   `port_type` (located at the problem in the document), a model-files input whose `port_type`
+//   is not pmp.model-set@0.1.0, and a model set that violates it (a file name that cannot be
+//   part of an href).
 std::unique_ptr<InputSource> make_input_source(const InputBinding& binding,
                                                const MessageTypeDef& port_type,
                                                const TimeBase& time);
@@ -136,15 +152,28 @@ std::unique_ptr<InputSource> make_input_source(const InputBinding& binding,
 // output.
 inline constexpr std::uintmax_t kMaxObservationCsvBytes = std::uintmax_t{256} << 20;
 
-// The two kinds of source; make_input_source() picks one by binding.source. An observation CSV
-// larger than `max_bytes` (kMaxObservationCsvBytes; tests lower it) is refused, by its size before
-// it is read, and again if it grew before it was read: TARGET_DATA_INVALID located at the file.
+// The largest model file a model-files source reads, in bytes: 64 MiB, the limit of a model's
+// text in the simulation service.
+inline constexpr std::uintmax_t kMaxModelFileBytes = std::uintmax_t{64} << 20;
+
+// The three kinds of source; make_input_source() picks one by binding.source. An observation CSV
+// larger than `max_bytes` (kMaxObservationCsvBytes; tests lower it), and a model file larger than
+// `max_bytes` (kMaxModelFileBytes; tests lower it), are refused, by their size before they are
+// read, and again if they grew before they were read: TARGET_DATA_INVALID located at the file.
 std::unique_ptr<InputSource>
 make_observation_csv_source(const InputBinding& binding, const MessageTypeDef& port_type,
                             const TimeBase& time,
                             std::uintmax_t max_bytes = kMaxObservationCsvBytes);
 std::unique_ptr<InputSource> make_json_document_source(const InputBinding& binding,
                                                        const MessageTypeDef& port_type);
+std::unique_ptr<InputSource> make_model_files_source(const InputBinding& binding,
+                                                     const MessageTypeDef& port_type,
+                                                     std::uintmax_t max_bytes = kMaxModelFileBytes);
+
+// True when `file_name`, the UTF-8 file name of a model file, can be the last segment of the href
+// a model-files source gives it: not empty, at most 255 bytes and without a backslash. Validation
+// refuses a model file whose name cannot, before it builds the source.
+bool model_file_name_fits_an_href(std::string_view file_name);
 
 } // namespace praenora::detail
 

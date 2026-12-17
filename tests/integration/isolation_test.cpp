@@ -6,9 +6,10 @@
 // whose module host is killed and whose library runs again at once; a finalize or destroy of the
 // teardown that never returns, killed the same way and its step's last error; a stop during a
 // call and during a load, which end the run as stopped; a Ctrl+C that reaches the runtime only;
-// `validate --load` in a module host, with the codes and locations of the runtime's process; and
-// the run record's isolation, the override, and the status's crashed state. Each test that starts
-// module hosts checks that none is left.
+// `validate --load` in a module host, with the codes and locations of the runtime's process; the
+// copies of a model-files input, which a step in a module host reads, under the restricted profile
+// too; and the run record's isolation, the override, and the status's crashed state. Each test
+// that starts module hosts checks that none is left.
 #include <praenora/runtime/error.hpp>
 #include <praenora/runtime/options.hpp>
 #include <praenora/runtime/runtime.hpp>
@@ -1365,6 +1366,102 @@ TEST(IsolationRun, ARestrictedStepGivesTheResultsOfTheRuntimesProcess) {
         step("a", "simulating-module", "{ kernel: true }"), "outputs: { trace_messages: true }\n");
     expect_the_results_of_the_runtimes_process(dir.path(), config, provider_options_logging_to,
                                                {"test-simulation"}, true, "restricted");
+}
+
+namespace {
+
+// The model files of the model-files runs, in models/ of the configuration's directory: sir.xml,
+// and a second whose name has a space and a non-ASCII character; both hold UTF-8 text.
+const char* const kModelTwo = "m\xC3\xB6"
+                              "del 2.ant";
+const char* const kSirText = "<sbml level=\"3\">sir</sbml>\n";
+const char* const kTwoText = "model two\n  k = 1 # \xC3\xA9t\xC3\xA9\nend\n";
+
+// Writes the model files and `<dir>/workflow.yaml`, a configuration of test.models with `run`
+// whose input models is a model-files input of both files, read by step a (fx-models), and returns
+// the configuration's path.
+std::string write_models_config(const fs::path& dir, const std::string& run) {
+    write_text_file(dir / "models" / "sir.xml", kSirText);
+    write_text_file(dir / "models" / fs::u8path(kModelTwo), kTwoText);
+    const fs::path file = dir / "workflow.yaml";
+    write_text_file(file, "kind: workflow-config\n"
+                          "format_version: \"0.1.0\"\n"
+                          "workflow: { name: test.models, version: \"0.1.0\" }\n" +
+                              run +
+                              "inputs:\n"
+                              "  models: { source: model-files, models: { sir: models/sir.xml, "
+                              "two: \"models/" +
+                              kModelTwo + "\" } }\nsteps:\n" + step("a", "fx-models"));
+    return utf8(file);
+}
+
+// Runs `run` (a configuration's run section) of write_models_config() in `dir`, with every step in
+// the runtime's process or, with `module_hosts`, in module hosts, and checks what fx-models read
+// through the hrefs: the text of each model file at every tick. Returns the output file of the
+// candidates.
+std::string expect_the_model_files_read(const fs::path& dir, const std::string& run,
+                                        bool module_hosts) {
+    const std::string config = write_models_config(dir, run);
+    const fs::path log = dir / "run.log";
+    const fs::path out = dir / "out";
+    {
+        const Runtime runtime(options_logging_to(log));
+        WorkflowOptions options;
+        options.output_dir = utf8(out);
+        const praenora::RunSummary summary = runtime.open(config, options)->run();
+        EXPECT_EQ(summary.final_state, WorkflowState::completed)
+            << (summary.error ? summary.error->message : std::string());
+    }
+    EXPECT_EQ(started_module_hosts(log).size(), module_hosts ? 1u : 0u);
+    expect_module_hosts_gone(log);
+    const std::string candidates = read_text(out / "outputs" / "candidates.jsonl");
+    std::istringstream lines(candidates);
+    int ticks = 0;
+    for (std::string line; std::getline(lines, line); ++ticks) {
+        const json data = json::parse(line).at("data");
+        EXPECT_EQ(data.at("candidates").at(0).at("x-text"), kSirText) << line;
+        EXPECT_EQ(data.at("candidates").at(1).at("x-text"), kTwoText) << line;
+        EXPECT_EQ(data.at("candidates").at(1).at("model").at("href"),
+                  std::string("inputs/models/two/") + kModelTwo)
+            << line;
+    }
+    EXPECT_EQ(ticks, 2);
+    EXPECT_EQ(read_text(out / "work" / "inputs" / "models" / "sir" / "sir.xml"), kSirText);
+    return candidates;
+}
+
+} // namespace
+
+// A step in a module host reads the copies of a model-files input that the runtime's process
+// wrote into the work root, and gives the outputs of the runtime's process.
+TEST(IsolationRun, ModelFilesInAModuleHost) {
+    ScratchDir dir;
+    const std::string in_process =
+        expect_the_model_files_read(dir.path() / "in-process", "run: { ticks: 2 }\n", false);
+    const std::string process = expect_the_model_files_read(
+        dir.path() / "process", "run: { ticks: 2, isolation: { mode: process } }\n", true);
+    EXPECT_EQ(process, in_process);
+}
+
+// Under the restricted sandbox profile too: the step may read the copies, which are outside its
+// own work directory. Skipped in a process that runs in a sandbox already.
+TEST(IsolationRun, ModelFilesUnderTheRestrictedProfile) {
+    if (const char* why = praenora::test::restricted_profile_skip()) {
+        GTEST_SKIP() << why;
+    }
+    ScratchDir dir;
+    const std::string in_process =
+        expect_the_model_files_read(dir.path() / "in-process", "run: { ticks: 2 }\n", false);
+    const std::string restricted = expect_the_model_files_read(
+        dir.path() / "restricted",
+        "run: { ticks: 2, isolation: { mode: process, sandbox: restricted } }\n", true);
+    EXPECT_EQ(restricted, in_process);
+    EXPECT_EQ(json::parse(read_text(dir.path() / "restricted" / "out" / "run-record.json"))
+                  .at("execution")
+                  .at("isolation")
+                  .at("a")
+                  .at("sandbox"),
+              "restricted");
 }
 
 namespace {

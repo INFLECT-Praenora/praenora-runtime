@@ -27,8 +27,26 @@
               "minLength": 1
             },
             "href": {
+              "description": "A path relative to directories.work_root, or a data: URI (docs/specs/protocol.md, Documents and schemas).",
               "type": "string",
-              "minLength": 1
+              "minLength": 1,
+              "if": {
+                "pattern": "^data:"
+              },
+              "then": {
+                "pattern": "^data:[^,]{0,256},"
+              },
+              "else": {
+                "if": {
+                  "maxLength": 4096
+                },
+                "then": {
+                  "pattern": "^(?!\\.{1,2}(?:/|$))[^/\\\\:\\u0000]{1,255}(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000]{1,255})*$"
+                },
+                "else": {
+                  "maxLength": 4096
+                }
+              }
             },
             "sha256": {
               "type": "string",

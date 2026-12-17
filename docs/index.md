@@ -18,20 +18,21 @@
   Perfetto), stopping, watching and running over HTTP (`run --listen`, `serve`,
   `status --server`), logging and the OTLP export, troubleshooting.
 - [configuration.md](configuration.md): the workflow configuration reference: every section and
-  key, input sources, durations, paths, isolation (module hosts, shared compiled models, the
-  restricted sandbox profile), overrides, environment variables (the `OTEL_*` variables of the
-  OTLP export too), validation.
+  key, input sources (model files among them), durations, paths, isolation (module hosts, shared
+  compiled models, the restricted sandbox profile), overrides, environment variables (the `OTEL_*`
+  variables of the OTLP export too), validation.
 - [developer-guide.md](developer-guide.md): dependencies (cpp-httplib among them), presets, the
   dependency and Python environment bundles, building, installing and archiving, the providers,
   the Python environment and providers implemented in Python, debugging modules (in module hosts
   too), keeping libraries loaded, message tracing, the timing profile, logging, sanitizer builds,
   adding a module locally, conventions and the ADR process.
 - [module-developer-guide.md](module-developer-guide.md): writing a module: the SDK, ABI rules, the
-  C++ adapter, the manifest, `praenora_add_module()`, the services a module requires, the test kit,
-  modules in Python (the class, a complete example, `praenora_add_python_module()`, the sources'
-  digest, runtime services from Python, child processes, the Python test kit), test vectors, the
-  contract checks, a module in a module host and under the restricted sandbox profile,
-  determinism and portability, versioning.
+  C++ adapter, the files a module reads and writes (the `href` of a model and `read_href`), the
+  manifest, `praenora_add_module()`, the services a module requires, the test kit, modules in
+  Python (the class, a complete example, `praenora_add_python_module()`, the sources' digest,
+  runtime services from Python, child processes, the Python test kit), test vectors, the contract
+  checks, a module in a module host and under the restricted sandbox profile, determinism and
+  portability, versioning.
 - [testing.md](testing.md): running the tests and their labels, the rules of the tests that open
   local listeners, module hosts and nested sandboxes, the tests of the providers and of the Python
   environment, sanitizer builds, golden files, triage by label and error code, the module
@@ -55,8 +56,9 @@
 - [specs/module-abi.md](specs/module-abi.md): the module ABI v0.
 - [specs/protocol.md](specs/protocol.md): the Praenora Module Protocol (PMP) 0.1: documents,
   envelope, module-ABI documents (with the directories a module gets in its create document,
-  [ADR-0050](adr/ADR-0050-module-directories.md)), catalog, execution semantics, CloudEvents
-  mapping.
+  [ADR-0050](adr/ADR-0050-module-directories.md)), the forms of a model `href` and its digest
+  ([ADR-0052](adr/ADR-0052-model-hrefs-and-model-files.md)), catalog, execution semantics,
+  CloudEvents mapping.
 - [specs/manifest.md](specs/manifest.md): the Praenora Module Manifest (PMM) 0.2, with the
   services a module requires.
 - [specs/runtime-services.md](specs/runtime-services.md): runtime services and service providers:

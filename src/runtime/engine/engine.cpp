@@ -597,6 +597,22 @@ void Engine::make_work_directories() {
                         std::move(location));
         }
     }
+    // Then the copies of the model-files inputs, in inputs/ of the work root (no step id is
+    // "inputs"), written from the bytes validation read and digested. What an earlier run left
+    // there goes first; a symbolic link named inputs is removed, not followed.
+    const fs::path inputs = work_root_ / "inputs";
+    std::error_code ec;
+    fs::remove_all(inputs, ec);
+    if (ec) {
+        SourceLocation location;
+        location.file = path_to_utf8(inputs);
+        throw Error(ErrorCode::IO_ERROR,
+                    "cannot remove directory '" + path_to_utf8(inputs) + "': " + ec.message(),
+                    std::move(location));
+    }
+    for (const auto& entry : workflow_.sources) { // std::map: in the order of the inputs
+        entry.second->write_files(work_root_);
+    }
 }
 
 void Engine::remove_temporary_work_root() noexcept {

@@ -1,5 +1,6 @@
 // Input sources: observation-csv replay (tick windows, ordering, the observation row rules,
-// column remapping, exhaustion, digest) and json-document (a static payload of the port's type).
+// column remapping, exhaustion, digest), json-document (a static payload of the port's type) and
+// model-files (a static model set of files read once, with the hrefs and digests of the runtime).
 #include "io/input_source.hpp"
 
 #include "catalog/catalog.hpp"
@@ -7,6 +8,7 @@
 #include "core/paths.hpp"
 #include "core/semver.hpp"
 #include "core/sha256.hpp"
+#include "document/json_util.hpp"
 #include "document/yaml_loader.hpp"
 
 #include "module_fixtures.hpp"
@@ -20,6 +22,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -581,4 +584,237 @@ TEST(SourceNotes, ARefusedRowStaysAnErrorWhateverElseTheFileHolds) {
     } catch (const Error& e) {
         EXPECT_EQ(e.code(), ErrorCode::TARGET_DATA_INVALID);
     }
+}
+
+// ---- model-files: the files of a model set, read once ----
+
+namespace {
+
+using praenora::detail::canonical_json;
+using praenora::detail::make_model_files_source;
+using praenora::detail::sha256_hex;
+
+const MessageTypeDef& model_set() { return message_type("pmp.model-set"); }
+
+// A model-files binding of input "m" over `models` (id -> path).
+InputBinding models_binding(std::map<std::string, fs::path> models) {
+    InputBinding binding;
+    binding.input = "m";
+    binding.source = "model-files";
+    binding.models = std::move(models);
+    return binding;
+}
+
+// The source of `models`, built through make_input_source() as validation builds it.
+std::unique_ptr<InputSource> models_source(std::map<std::string, fs::path> models) {
+    return make_input_source(models_binding(std::move(models)), model_set(), days());
+}
+
+} // namespace
+
+TEST(ModelFilesSource, DeliversTheModelSetEveryTick) {
+    ScratchDir dir;
+    write_text_file(dir.path() / "b.xml", "<sbml/>");
+    write_text_file(dir.path() / "models" / "a.ant", "model a\nend\n");
+    const auto source =
+        models_source({{"b", dir.path() / "b.xml"}, {"a", dir.path() / "models" / "a.ant"}});
+    // In byte order of the ids, whatever the order of the configuration.
+    const json expected = {
+        {"models",
+         {{{"id", "a"}, {"href", "inputs/m/a/a.ant"}, {"sha256", sha256_hex("model a\nend\n")}},
+          {{"id", "b"}, {"href", "inputs/m/b/b.xml"}, {"sha256", sha256_hex("<sbml/>")}}}}};
+    EXPECT_EQ(source->batch(0, 0.0, 1.0), expected);
+    EXPECT_EQ(source->batch(5, 5.0, 6.0), expected);
+    EXPECT_FALSE(source->replay());
+    EXPECT_TRUE(source->exhausted_after(1e9));
+    EXPECT_FALSE(source->counts().has_value());
+    EXPECT_FALSE(source->descriptor().has_value());
+    EXPECT_TRUE(source->notes().empty());
+    // The model set satisfies its message type.
+    EXPECT_TRUE(model_set().compiled->validate(expected).empty());
+}
+
+TEST(ModelFilesSource, DigestIsOfTheDeliveredData) {
+    ScratchDir dir;
+    const auto make = [&](const fs::path& base, const std::string& name, const std::string& text) {
+        write_text_file(base / name, text);
+        return models_source({{"sir", base / name}});
+    };
+    const auto source = make(dir.path() / "one", "sir.xml", "<sbml/>");
+    EXPECT_EQ(source->digest(), sha256_hex(canonical_json(source->batch(0, 0.0, 1.0))));
+    EXPECT_EQ(source->digest().size(), 64u);
+    // Another directory holding the same file under the same name: the same digest.
+    EXPECT_EQ(make(dir.path() / "two", "sir.xml", "<sbml/>")->digest(), source->digest());
+    // One byte changed: another digest.
+    EXPECT_NE(make(dir.path() / "three", "sir.xml", "<sbmL/>")->digest(), source->digest());
+    // The same bytes under another name (the id unchanged): another digest, since the module
+    // sees the name in the href.
+    EXPECT_NE(make(dir.path() / "four", "sir.sbml", "<sbml/>")->digest(), source->digest());
+}
+
+TEST(ModelFilesSource, FileNameKeepsUtf8) {
+    ScratchDir dir;
+    const std::string name = "m\xC3\xB6"
+                             "del 1.xml";
+    const fs::path file = dir.path() / praenora::test::utf8_path(name);
+    write_text_file(file, "<sbml/>");
+    const json data = models_source({{"x", file}})->batch(0, 0.0, 1.0);
+    EXPECT_EQ(data.at("models").at(0).at("href"), "inputs/m/x/" + name);
+}
+
+TEST(ModelFilesSource, SameFileTwoIds) {
+    ScratchDir dir;
+    write_text_file(dir.path() / "sir.xml", "<sbml/>");
+    const json data =
+        models_source({{"first", dir.path() / "sir.xml"}, {"second", dir.path() / "sir.xml"}})
+            ->batch(0, 0.0, 1.0);
+    ASSERT_EQ(data.at("models").size(), 2u);
+    EXPECT_EQ(data["models"][0].at("href"), "inputs/m/first/sir.xml");
+    EXPECT_EQ(data["models"][1].at("href"), "inputs/m/second/sir.xml");
+    EXPECT_EQ(data["models"][0].at("sha256"), data["models"][1].at("sha256"));
+}
+
+TEST(ModelFilesSource, EmptyFile) {
+    ScratchDir dir;
+    write_text_file(dir.path() / "empty.xml", "");
+    const json data = models_source({{"e", dir.path() / "empty.xml"}})->batch(0, 0.0, 1.0);
+    EXPECT_EQ(data.at("models").at(0).at("sha256"),
+              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+}
+
+TEST(ModelFilesSource, SymlinkKeepsItsName) {
+#ifdef _WIN32
+    GTEST_SKIP() << "symbolic links need a privilege on Windows";
+#else
+    ScratchDir dir;
+    write_text_file(dir.path() / "target.xml", "<sbml/>");
+    fs::create_symlink(dir.path() / "target.xml", dir.path() / "link.xml");
+    const json data = models_source({{"x", dir.path() / "link.xml"}})->batch(0, 0.0, 1.0);
+    // The link's own name; the bytes of the file it names.
+    EXPECT_EQ(data.at("models").at(0).at("href"), "inputs/m/x/link.xml");
+    EXPECT_EQ(data.at("models").at(0).at("sha256"), sha256_hex("<sbml/>"));
+#endif
+}
+
+TEST(ModelFilesSource, FileBeyondLimit) {
+    // The limit is 64 MiB, the simulation service's limit of a model's text; the test lowers it
+    // through the source's internal parameter.
+    EXPECT_EQ(praenora::detail::kMaxModelFileBytes, std::uintmax_t{67108864});
+    ScratchDir dir;
+    write_text_file(dir.path() / "four.xml", "abcd");
+    write_text_file(dir.path() / "five.xml", "abcde");
+    EXPECT_NO_THROW((void)make_model_files_source(models_binding({{"a", dir.path() / "four.xml"}}),
+                                                  model_set(), 4)); // at the limit
+    try {
+        (void)make_model_files_source(
+            models_binding({{"a", dir.path() / "four.xml"}, {"b", dir.path() / "five.xml"}}),
+            model_set(), 4);
+        ADD_FAILURE() << "the file was read";
+    } catch (const Error& e) {
+        EXPECT_EQ(e.code(), ErrorCode::TARGET_DATA_INVALID) << e.what();
+        EXPECT_EQ(e.location().file, praenora::detail::path_to_utf8(dir.path() / "five.xml"));
+        const std::string message = e.what();
+        EXPECT_NE(message.find("input 'm'"), std::string::npos) << message;
+        EXPECT_NE(message.find("larger than 4 bytes (5 bytes)"), std::string::npos) << message;
+    }
+    // The real limit names its MiB.
+    const fs::path big = dir.path() / "big.xml";
+    write_text_file(big, "");
+    fs::resize_file(big, praenora::detail::kMaxModelFileBytes + 1);
+    try {
+        (void)models_source({{"big", big}});
+        ADD_FAILURE() << "the file was read";
+    } catch (const Error& e) {
+        EXPECT_EQ(e.code(), ErrorCode::TARGET_DATA_INVALID) << e.what();
+        EXPECT_NE(std::string(e.what()).find("larger than 64 MiB"), std::string::npos) << e.what();
+    }
+}
+
+TEST(ModelFilesSource, FileThatCannotBeReadIsTargetDataUnavailable) {
+    ScratchDir dir;
+    fs::create_directory(dir.path() / "dir");
+    for (const fs::path& path : {dir.path() / "none.xml", dir.path() / "dir"}) {
+        SCOPED_TRACE(praenora::detail::path_to_utf8(path));
+        try {
+            (void)models_source({{"x", path}});
+            ADD_FAILURE() << "the source was built";
+        } catch (const Error& e) {
+            EXPECT_EQ(e.code(), ErrorCode::TARGET_DATA_UNAVAILABLE) << e.what();
+            EXPECT_EQ(e.location().file, praenora::detail::path_to_utf8(path));
+            EXPECT_NE(std::string(e.what()).find("input 'm': cannot read the model file"),
+                      std::string::npos)
+                << e.what();
+        }
+    }
+}
+
+TEST(ModelFilesSource, WrongMessageType) {
+    ScratchDir dir;
+    write_text_file(dir.path() / "sir.xml", "<sbml/>");
+    // test.blob accepts any object, but a model-files input carries model sets only.
+    for (const char* type : {"test.blob", "pmp.candidate-set"}) {
+        SCOPED_TRACE(type);
+        try {
+            (void)make_input_source(models_binding({{"sir", dir.path() / "sir.xml"}}),
+                                    message_type(type), days());
+            ADD_FAILURE() << "a model-files source was bound to " << type;
+        } catch (const Error& e) {
+            EXPECT_EQ(e.code(), ErrorCode::INPUT_BINDING_INVALID) << e.what();
+            EXPECT_NE(std::string(e.what()).find("a model-files input carries pmp.model-set@0.1.0, "
+                                                 "not " +
+                                                 std::string(type) + "@0.1.0"),
+                      std::string::npos)
+                << e.what();
+        }
+    }
+}
+
+TEST(ModelFilesSource, AnHrefTheMessageTypeRefusesIsInputBindingInvalid) {
+#ifdef _WIN32
+    GTEST_SKIP() << "a file name cannot hold a backslash on Windows";
+#else
+    // Validation refuses such a file name before it builds the source; the source's check of its
+    // data against the message type remains.
+    ScratchDir dir;
+    write_text_file(dir.path() / "a\\b.xml", "<sbml/>");
+    try {
+        (void)models_source({{"x", dir.path() / "a\\b.xml"}});
+        ADD_FAILURE() << "the model set was accepted";
+    } catch (const Error& e) {
+        EXPECT_EQ(e.code(), ErrorCode::INPUT_BINDING_INVALID) << e.what();
+        EXPECT_NE(std::string(e.what()).find("pmp.model-set@0.1.0"), std::string::npos) << e.what();
+    }
+#endif
+}
+
+TEST(InputSource, UnknownSourceListsTheSources) {
+    InputBinding binding;
+    binding.input = "m";
+    binding.source = "model-dir";
+    try {
+        (void)make_input_source(binding, model_set(), days());
+        ADD_FAILURE() << "an unknown source was built";
+    } catch (const Error& e) {
+        EXPECT_EQ(e.code(), ErrorCode::INPUT_BINDING_INVALID) << e.what();
+        EXPECT_NE(std::string(e.what()).find(
+                      "the sources are observation-csv, json-document and model-files"),
+                  std::string::npos)
+            << e.what();
+    }
+}
+
+TEST(ModelFilesSource, FileNamesThatFitAnHref) {
+    using praenora::detail::model_file_name_fits_an_href;
+    EXPECT_TRUE(model_file_name_fits_an_href("sir.xml"));
+    EXPECT_TRUE(model_file_name_fits_an_href("m\xC3\xB6"
+                                             "del 1.xml"));
+    EXPECT_TRUE(model_file_name_fits_an_href(std::string(255, 'a')));
+    EXPECT_FALSE(model_file_name_fits_an_href(std::string(256, 'a')));
+    std::string two_byte;
+    for (int i = 0; i < 128; ++i) {
+        two_byte += "\xC3\xB6"; // 128 characters, 256 bytes
+    }
+    EXPECT_FALSE(model_file_name_fits_an_href(two_byte));
+    EXPECT_FALSE(model_file_name_fits_an_href("a\\b.xml"));
+    EXPECT_FALSE(model_file_name_fits_an_href(""));
 }

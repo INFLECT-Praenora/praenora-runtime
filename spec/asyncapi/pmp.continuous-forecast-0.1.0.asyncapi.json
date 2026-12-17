@@ -86,7 +86,25 @@
                         },
                         "properties": {
                           "href": {
+                            "description": "A path relative to directories.work_root, or a data: URI (docs/specs/protocol.md, Documents and schemas).",
+                            "else": {
+                              "else": {
+                                "maxLength": 4096
+                              },
+                              "if": {
+                                "maxLength": 4096
+                              },
+                              "then": {
+                                "pattern": "^(?!\\.{1,2}(?:/|$))[^/\\\\:\\u0000]{1,255}(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000]{1,255})*$"
+                              }
+                            },
+                            "if": {
+                              "pattern": "^data:"
+                            },
                             "minLength": 1,
+                            "then": {
+                              "pattern": "^data:[^,]{0,256},"
+                            },
                             "type": "string"
                           },
                           "sha256": {
@@ -198,7 +216,25 @@
                     },
                     "properties": {
                       "href": {
+                        "description": "A path relative to directories.work_root, or a data: URI (docs/specs/protocol.md, Documents and schemas).",
+                        "else": {
+                          "else": {
+                            "maxLength": 4096
+                          },
+                          "if": {
+                            "maxLength": 4096
+                          },
+                          "then": {
+                            "pattern": "^(?!\\.{1,2}(?:/|$))[^/\\\\:\\u0000]{1,255}(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000]{1,255})*$"
+                          }
+                        },
+                        "if": {
+                          "pattern": "^data:"
+                        },
                         "minLength": 1,
+                        "then": {
+                          "pattern": "^data:[^,]{0,256},"
+                        },
                         "type": "string"
                       },
                       "id": {

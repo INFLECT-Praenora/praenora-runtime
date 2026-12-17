@@ -44,12 +44,45 @@ which replaces [ADR-0008](../adr/ADR-0008-json-schema-draft-07-embedded-schemas.
 - Documents are data: the runtime parses and validates them, and never evaluates any part of one.
   Message data reaches modules as it is: a model source, an expression or an `href` in it is for the
   receiving module to interpret, and the runtime neither evaluates it nor fetches what it names.
-- An `href` in message data that is a relative reference names a file relative to the run's work
-  root, the `directories.work_root` of the [create document](#create-document): `a/session.rr` is
-  the file `session.rr` that step `a` wrote in its work directory. A module that hands a file it
-  wrote to a later step SHOULD name it so, because an absolute path would make the outputs of two
-  otherwise identical runs into different output directories differ. The runtime neither checks
-  nor resolves an `href`.
+- The `href` of a model, `models[].href` of a `pmp.model-set` and `candidates[].model.href` of a
+  `pmp.candidate-set`, takes exactly one of two forms
+  ([ADR-0052](../adr/ADR-0052-model-hrefs-and-model-files.md)):
+  - **A relative path**, resolved against the run's work root, the `directories.work_root` of the
+    [create document](#create-document): one or more segments separated by `/`, none of them empty,
+    `.` or `..`, none containing `\` or U+0000, each at most 255 bytes of UTF-8, and no `:` in the
+    first, so that neither a URI scheme nor a Windows drive can be read into it; the whole `href` is
+    at most 4096 Unicode characters. It is a path in UTF-8, not a percent-encoded URI reference:
+    `a/model 1.xml` names the file `model 1.xml`, and `%20` is three characters. `a/session.rr` is
+    the file `session.rr` that step `a` wrote in its work directory. The receiver reads
+    `<work_root>/<href>`.
+  - **A `data:` URI** ([RFC 2397](https://www.rfc-editor.org/rfc/rfc2397)): `data:` in lower case,
+    an optional media type and parameters of at most 256 bytes, a `,`, and the data. When the last
+    parameter before the `,` is `;base64` (ASCII case-insensitive), the data is base64 (RFC 4648,
+    the standard alphabet, padding required, no whitespace). Otherwise a `%` and the two hexadecimal
+    digits after it stand for one byte, a `%` without them is an error, and every other character
+    stands for its UTF-8 bytes, so model text may appear as it is, spaces and all. The bytes the
+    `href` yields are the decoded data. The media type is for the receiver; the runtime and the
+    SDK's helpers ignore it.
+
+  Anything else is invalid. The schemas of the two message types admit only these forms, so a
+  `json-document` input that holds another `href` fails validation with `INPUT_BINDING_INVALID`,
+  and a step output that holds one fails with `OUTPUT_INVALID`; the validator matches a pattern
+  only up to a string's first U+0000, so the SDK's helpers, which check the whole `href`, refuse a
+  relative path that holds one. Whether the base64 or the percent escapes of a `data:` URI decode
+  is not in the schemas. The runtime never resolves, reads or fetches an `href`, and never checks
+  a `sha256`.
+- The `sha256` beside an `href` is the SHA-256, in lower-case hex, of the bytes the `href` yields
+  (for a `data:` URI, the decoded bytes); the writer computes it over the bytes it wrote. A module
+  that reads an `href` MUST compute the SHA-256 of the bytes it obtained and compare it with
+  `sha256` before it uses them; when they differ, the call fails with
+  `PRAENORA_STATUS_DATA_INVALID`. A module that only passes an `href` on, as a curating step that
+  keeps a candidate does, need not read it. A module that hands a model it made to a later step
+  writes it below its own work directory and names it `<step>/<file>`, or embeds it as a `data:`
+  URI (best for small models and test vectors); an absolute path is invalid, because it would make
+  the outputs of two otherwise identical runs into different output directories differ. The SDK's
+  helpers that read an `href` and check its `sha256` check the form only, then read
+  `<work_root>/<href>` as the operating system opens it, following symbolic links: they do not
+  refuse a path whose real location is outside the work root.
 - Integers that count or seed (ticks, seeds) lie in [0, 9007199254740991], so every JSON
   implementation reads them exactly.
 - `praenora validate --document <file>` validates any document: the kind comes from `kind`; a
@@ -170,7 +203,13 @@ resolved), and no other member
   called, and the module MAY write anything below it; it is where a module leaves files for a later
   step. In a run, a work directory that exists already is used as it is: the runtime does not
   empty it.
-- `work_root`: the directory that holds the work directory of every step.
+- `work_root`: the directory that holds the work directory of every step and, in a run whose
+  configuration has `model-files` inputs, `inputs/` (`inputs` is never a step id): the copies of
+  the files of those inputs, `inputs/<input>/<id>/<file name>`, which the `href`s of their model
+  sets name ([configuration.md](../configuration.md#model-files)). Every run removes `inputs/` of
+  the work root when it starts, after the work directories and before it loads any provider or
+  module, and then the runtime writes the copies, if there are any. An `inputs/` that cannot be
+  removed or a copy that cannot be written fails the start with `IO_ERROR`.
   - In a run with an output directory it is `work/` in that directory. The runtime makes it, with
     a work directory for each step of the configuration, when the run starts, before it loads any
     provider or module, and keeps it after the run; an overwrite removes it with the other files
@@ -326,8 +365,8 @@ Every port carries version 0.1.0 of its message type; ports are required unless 
 | [`pmp.observation-batch@0.1.0`](../../spec/catalog/messages/pmp.observation-batch/0.1.0.json) | stable | `window {start, end}`, `time_unit`, `observations[]` (rows below). |
 | [`pmp.prediction-set@0.1.0`](../../spec/catalog/messages/pmp.prediction-set/0.1.0.json) | stable | `issued_at` (a logical time), `time_unit`, `predictions[]` (rows below). |
 | [`example.state-estimate@0.1.0`](../../spec/catalog/messages/example.state-estimate/0.1.0.json) | stable | `time_unit`, `estimates[] {series_id, variable_id, time, value, basis}`, `basis` one of `observation`, `blend`, `prior`. |
-| [`pmp.model-set@0.1.0`](../../spec/catalog/messages/pmp.model-set/0.1.0.json) | draft | `models[] {id, href, sha256}`: model artifacts by reference. |
-| [`pmp.candidate-set@0.1.0`](../../spec/catalog/messages/pmp.candidate-set/0.1.0.json) | draft | `candidates[] {id, model {href, sha256}, parameters, status, origin}`. |
+| [`pmp.model-set@0.1.0`](../../spec/catalog/messages/pmp.model-set/0.1.0.json) | draft | `models[] {id, href, sha256}`: models by `href`, a path relative to the work root or a `data:` URI, and digest ([above](#documents-and-schemas)). |
+| [`pmp.candidate-set@0.1.0`](../../spec/catalog/messages/pmp.candidate-set/0.1.0.json) | draft | `candidates[] {id, model {href, sha256}, parameters, status, origin}`, `model` as an item of a model set without its `id`. |
 | [`pmp.replenishment-request@0.1.0`](../../spec/catalog/messages/pmp.replenishment-request/0.1.0.json) | draft | `requested` (an integer of at least 1), `reason`. |
 | [`pmp.assessment@0.1.0`](../../spec/catalog/messages/pmp.assessment/0.1.0.json) | draft | `scores[] {series_id, variable_id, metric, value}`. |
 
@@ -410,9 +449,12 @@ section ([ADR-0022](../adr/ADR-0022-target-data-intake.md)):
 |---|---|---|
 | `observation-csv` | yes | A `pmp.observation-batch` per tick: `window {start, end}`, the time base's unit as `time_unit`, and the rows of a long-form observation CSV whose `time` lies in the window (`start <= time < end`), stably sorted by time, series, variable, observation id and position in the file. An empty batch is still delivered. |
 | `json-document` | no | The same JSON or YAML document every tick, validated once against the input's message type. |
+| `model-files` | no | The same `pmp.model-set` every tick, built from the model files the configuration names: each model's `href` names the copy of its file that the runtime writes below the work root when the run starts, `inputs/<input>/<id>/<file name>`, and its `sha256` the file's digest ([configuration.md](../configuration.md#model-files)). |
 
-The file of every source is read and checked during validation; its SHA-256 is part of the run
-fingerprint.
+The files of every source are read and checked during validation. The SHA-256 of the file of an
+`observation-csv` or `json-document` input is part of the run fingerprint, and for a `model-files`
+input the SHA-256 of the model set it delivers, which covers each model's id, file name and digest
+([reproducibility.md](reproducibility.md#run-fingerprint)).
 
 ## CloudEvents mapping
 

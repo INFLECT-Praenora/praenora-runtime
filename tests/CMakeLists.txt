@@ -245,6 +245,7 @@ praenora_add_gtest(praenora_unit_tests LABEL unit WHITEBOX
         ../src/providers/antimony/source_checks.cpp
         ../src/providers/common/antimony_import_check.hpp
         unit/sdk_adapter_test.cpp
+        unit/sdk_href_test.cpp
         unit/sdk_testkit_test.cpp
         unit/sdk_windows_macros_test.cpp
         unit/python_module_adapter_test.cpp
@@ -304,6 +305,17 @@ praenora_embed_resources(TARGET praenora_unit_tests NAME praenora_test
     FILES
         schema-registry/sample.0.1.schema.json
         schema-registry/sample.0.2.schema.json)
+
+# The one executable compiled as C++20, which deprecates std::filesystem::u8path: the SDK's
+# href.hpp compiles there without warnings, so a module built as C++20 with warnings as errors can
+# include it, and its reads of a non-ASCII path work (unit/sdk_href_cxx20_test.cpp).
+praenora_add_gtest(praenora_sdk_cxx20_tests LABEL unit
+    SOURCES unit/sdk_href_cxx20_test.cpp
+    LINK Praenora::ModuleSDK)
+set_target_properties(praenora_sdk_cxx20_tests PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF)
 
 praenora_add_gtest(praenora_protocol_tests LABEL protocol WHITEBOX
     SOURCES

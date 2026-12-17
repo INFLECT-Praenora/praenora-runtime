@@ -43,17 +43,19 @@ struct TimeBase {
 // upper_limit, weight, group_id and batch_id. These are the names InputBinding::columns remaps.
 const std::vector<std::string>& observation_columns();
 
-// A workflow input bound to a data source ("observation-csv" or "json-document"). `columns` maps
-// observation column names to the CSV's header names (observation-csv only). `descriptor` is the
-// ode-uq-spec target descriptor of an observation-csv input (absolute; empty when there is none):
-// it gives the dialect, the column mapping and the variables, and names the CSV, so `path` may
-// then be empty (validation fills it in from the descriptor's data.href when it builds the
-// source), and `columns` is empty.
+// A workflow input bound to a data source ("observation-csv", "json-document" or "model-files").
+// `columns` maps observation column names to the CSV's header names (observation-csv only).
+// `descriptor` is the ode-uq-spec target descriptor of an observation-csv input (absolute; empty
+// when there is none): it gives the dialect, the column mapping and the variables, and names the
+// CSV, so `path` may then be empty (validation fills it in from the descriptor's data.href when it
+// builds the source), and `columns` is empty. `models` are the model files of a model-files input
+// by model id, which has no `path`.
 struct InputBinding {
     std::string input, source;
     std::filesystem::path path;       // absolute
     std::filesystem::path descriptor; // absolute, or empty
     std::map<std::string, std::string> columns;
+    std::map<std::string, std::filesystem::path> models; // model-files: id -> absolute path
 };
 
 // The names of the isolation modes in the configuration and the run record: "in-process" and
@@ -133,11 +135,12 @@ struct WorkflowConfig {
 //      problem);
 //   3. values the schema cannot check are checked (CONFIG_INVALID): durations, version numbers
 //      beyond 64 bits, empty paths, `columns` keys that are not observation columns (or appear on
-//      a json-document input), two observation columns that would read one header (a column
-//      that is not remapped reads the header of its own name; the refused remapping is left
-//      out), a `descriptor` on a json-document input or together with `columns`, and run.ticks,
-//      which is required when no input is an observation-csv replay (an override of ticks
-//      counts).
+//      a json-document or model-files input), two observation columns that would read one
+//      header (a column that is not remapped reads the header of its own name; the refused
+//      remapping is left out), a `descriptor` on an input other than an observation-csv one or
+//      together with `columns`, `models` on an input other than a model-files one, a `path` on a
+//      model-files input, and run.ticks, which is required when no input is an observation-csv
+//      replay (an override of ticks counts).
 // Diagnostics are located in the file (file, line, column, JSON pointer). Returns nullopt when
 // step 1 or 2 failed, since nothing else can be trusted then; otherwise the configuration, even
 // if step 3 reported errors.
@@ -145,8 +148,8 @@ struct WorkflowConfig {
 // Defaults: seed 0; time unit "1", start 0, period 1; timeouts invoke 300 s, lifecycle 60 s,
 // cancel_grace 5 s; isolation mode in-process, sharing no compiled models, sandbox profile none;
 // logging at level info in text format to standard error; status_interval 1 s. Relative paths
-// (input paths, modules.search_paths, outputs.directory, log_file, status_file) resolve against
-// the file's directory.
+// (input paths, descriptors and model files, modules.search_paths, outputs.directory, log_file,
+// status_file) resolve against the file's directory.
 //
 // `overrides` are the caller's settings (CLI flags or API options), which take precedence over
 // the file: seed and ticks (each at most 2^53 - 1, else INVALID_ARGUMENT; the ones applied are

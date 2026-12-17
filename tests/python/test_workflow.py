@@ -260,6 +260,36 @@ class ServiceWorkflowTest(WorkflowTestCase):
         self.assertEqual(reproducibility["steps"]["a"]["services"], ["test.echo@0"])
 
 
+class ModelFilesWorkflowTest(WorkflowTestCase):
+    def test_model_files_input(self):
+        # test.models with a model-files input: the runtime copies the file into the work root
+        # when the run starts, and fx-models reads the copy through the href of the model set.
+        directory = self.directory / "cönfig"
+        text = "<sbml>s\u00efr</sbml>\n"
+        (directory / "models").mkdir(parents=True)
+        (directory / "models" / "sir.xml").write_text(text, encoding="utf-8", newline="\n")
+        config = directory / "workflow.yaml"
+        config.write_text("kind: workflow-config\n"
+                          'format_version: "0.1.0"\n'
+                          'workflow: { name: test.models, version: "0.1.0" }\n'
+                          "run: { ticks: 2 }\n"
+                          "inputs:\n"
+                          "  models: { source: model-files, models: { sir: models/sir.xml } }\n"
+                          f"steps:\n{step('a', 'fx-models')}",
+                          encoding="utf-8", newline="\n")
+        out = self.directory / "out"
+        with pr.Workflow(config, output_dir=out, **FIXTURE_PATHS) as workflow:
+            summary = workflow.run()
+            self.assertEqual((summary["state"], summary["ticks_completed"]), ("completed", 2))
+            candidates = workflow.latest_outputs()["candidates"]["data"]["candidates"]
+        self.assertEqual([candidate["x-text"] for candidate in candidates], [text])
+        self.assertEqual(candidates[0]["model"],
+                         {"href": "inputs/models/sir/sir.xml",
+                          "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()})
+        copy = out / "work" / "inputs" / "models" / "sir" / "sir.xml"
+        self.assertEqual(copy.read_bytes(), text.encode("utf-8"))
+
+
 @unittest.skipIf(os.name == "nt", "steps cannot run in module hosts on Windows")
 class IsolationWorkflowTest(WorkflowTestCase):
     """Steps in module hosts (process isolation): the keyword isolation sets every step's mode."""

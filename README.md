@@ -137,6 +137,17 @@ providers fingerprinted as a native module's are, and the time of a service call
 another counts once. Verified on macOS arm64 locally; not yet verified on Linux, on Windows or by
 CI.
 
+Then models by `href` and model files as workflow inputs, proposed
+([ADR-0052](docs/adr/ADR-0052-model-hrefs-and-model-files.md),
+[docs/specs/protocol.md](docs/specs/protocol.md#documents-and-schemas)): the `href` of a model in a
+model set or a candidate set is a path relative to the run's work root or a `data:` URI, and a
+module that reads it checks its `sha256`, in one call to the SDK's `read_href` in C++ or Python.
+The input source `model-files` delivers a model set built from the files that a configuration
+names: the runtime reads and hashes them during validation and copies them into the work root when
+the run starts, and their ids, names and bytes enter the run fingerprint, their directory does not
+([docs/configuration.md](docs/configuration.md#model-files)). Verified on macOS arm64 locally; not
+yet verified on Linux, on Windows or by CI.
+
 ## Quick start
 
 You need CMake 3.24 or newer, Ninja (Visual Studio 2022 on Windows), a C++17 compiler and the
