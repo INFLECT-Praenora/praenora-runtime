@@ -397,14 +397,17 @@ inline std::string read_href_file(std::string_view href, const std::filesystem::
 inline std::string sha256_hex(std::string_view bytes) {
     std::array<std::uint32_t, 8> state = {0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
                                           0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U};
-    const std::size_t whole = bytes.size() / 64 * 64;
+    // rest is computed with % so that the compiler sees it is below 64: from bytes.size() -
+    // whole, GCC 13 at -O3 cannot, and reports tail[rest] below as a write past tail's end
+    // (-Wstringop-overflow).
+    const std::size_t rest = bytes.size() % 64;
+    const std::size_t whole = bytes.size() - rest;
     for (std::size_t i = 0; i < whole; i += 64) {
         detail::sha256_block(state, reinterpret_cast<const unsigned char*>(bytes.data()) + i);
     }
     // The rest, 0x80, zeros, and the length in bits as a big-endian 64-bit number: one block or
     // two.
     std::array<unsigned char, 128> tail{};
-    const std::size_t rest = bytes.size() - whole;
     for (std::size_t i = 0; i < rest; ++i) {
         tail[i] = static_cast<unsigned char>(bytes[whole + i]);
     }

@@ -581,10 +581,10 @@ private:
                 if (!check_file(file, member, "model file")) {
                     continue;
                 }
-                const std::string name = path_to_utf8(file.filename());
-                if (!model_file_name_fits_an_href(name)) {
+                const std::string file_name = path_to_utf8(file.filename());
+                if (!model_file_name_fits_an_href(file_name)) {
                     add(ErrorCode::INPUT_BINDING_INVALID, at(pointer + member),
-                        "input '" + input + "': the model file name '" + name +
+                        "input '" + input + "': the model file name '" + file_name +
                             "' cannot be part of an href, whose segments are 1 to 255 bytes "
                             "long and hold no backslash");
                     unavailable = true;
