@@ -75,3 +75,4 @@ Some ADRs have a split status, for example "Accepted (shape) / Proposed (details
 | [ADR-0048](ADR-0048-target-descriptor-intake.md) | Target descriptor intake | Proposed | 2026-11-25 |
 | [ADR-0049](ADR-0049-sim-core-service.md) | Simulation core service v0 and the provider sim-core | Proposed | 2026-12-14 |
 | [ADR-0050](ADR-0050-module-directories.md) | Directories of a module: a base for relative paths and a work directory per step | Proposed | 2026-12-16 |
+| [ADR-0051](ADR-0051-python-modules-call-runtime-services.md) | Python modules call runtime services through praenora.sdk | Proposed | 2026-12-16 |

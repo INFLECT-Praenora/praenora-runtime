@@ -1,10 +1,14 @@
 // White-box tests of the runtime's Python core (src/providers/python/core): the interpreter it
 // starts with the environment the build uses, the objects it creates and calls, the documents and
-// error documents it writes, what Python prints and logs, and child processes
-// (docs/specs/python-service.md). The tests link the core and call its C interface
-// (python_core.h). The core is started once per process, by the first test that needs it, with
-// the environment of the build and the build's copy of praenora.sdk beside the core; the fixture
-// classes are in tests/fixtures/python-core.
+// error documents it writes, what Python prints and logs, child processes, and the services
+// Python calls through the host, with fake tables (docs/specs/python-service.md). The tests link
+// the core and call its C interface (python_core.h). The core is started once per process, by the
+// first test that needs it, with the environment of the build and the build's copy of
+// praenora.sdk beside the core; the fixture classes are in tests/fixtures/python-core. Python.h
+// comes first, as Python requires; the tests of service calls ask it whether the calling thread
+// holds the interpreter's lock.
+#include "python_include.hpp"
+
 #include "python_core.h"
 
 #include "digest.hpp"
@@ -14,7 +18,9 @@
 #include "test_support.hpp"
 
 #include <praenora/sdk/abi.h>
+#include <praenora/sdk/model_conversion.h>
 #include <praenora/sdk/python.h>
+#include <praenora/sdk/sim_core.h>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -115,11 +121,15 @@ struct ProviderHost {
     static std::int32_t PRAENORA_CALL enabled_fn(void*, std::int32_t) { return 1; }
 };
 
-// A module's host API: its records, and a cancel flag that rises after `cancel_after` polls.
+// A module's host API: its records, a cancel flag that rises after `cancel_after` polls, and the
+// service tables that get_service returns (NULL for a name without one). It keeps what
+// get_service was asked ("name@major") and whether the interpreter's lock was held then.
 struct ModuleHost {
     RecordLog log;
     std::atomic<int> polls{0};
     int cancel_after = -1; // never
+    const void* sim_core = nullptr;
+    const void* model_conversion = nullptr;
     praenora_host_api api{};
 
     ModuleHost() {
@@ -143,9 +153,37 @@ struct ModuleHost {
         const int polls = ++self->polls;
         return self->cancel_after >= 0 && polls > self->cancel_after ? 1 : 0;
     }
-    static const void* PRAENORA_CALL service_fn(void*, const char*, std::size_t, std::uint32_t) {
+    static const void* PRAENORA_CALL service_fn(void* context, const char* name, std::size_t size,
+                                                std::uint32_t major) {
+        auto* self = static_cast<ModuleHost*>(context);
+        const std::string asked(name, size);
+        {
+            std::lock_guard<std::mutex> lock(self->lookups_mutex_);
+            self->lookups_.push_back(asked + "@" + std::to_string(major));
+            self->lookups_with_lock_ += PyGILState_Check() != 0 ? 1 : 0;
+        }
+        if (asked == PRAENORA_SIM_CORE_SERVICE) {
+            return self->sim_core;
+        }
+        if (asked == PRAENORA_MODEL_CONVERSION_SERVICE) {
+            return self->model_conversion;
+        }
         return nullptr;
     }
+
+    std::vector<std::string> lookups() const {
+        std::lock_guard<std::mutex> lock(lookups_mutex_);
+        return lookups_;
+    }
+    int lookups_with_lock() const {
+        std::lock_guard<std::mutex> lock(lookups_mutex_);
+        return lookups_with_lock_;
+    }
+
+private:
+    mutable std::mutex lookups_mutex_;
+    std::vector<std::string> lookups_;
+    int lookups_with_lock_ = 0;
 };
 
 // A sink that keeps what it is given and counts the writes.
@@ -869,6 +907,449 @@ TEST(PythonCore, CancelRequestedReachesPython) {
     EXPECT_EQ(json::parse(calm_result.result), json::parse(R"({"polls":10})"));
     EXPECT_EQ(calm.polls.load(), 10);
     EXPECT_EQ(host.polls.load(), 4);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Services: praenora.sim-core@0 and praenora.model-conversion@0 called from Python (the fixture
+// class core_fixtures.services:Services), through fake tables that a module host serves.
+
+namespace {
+
+praenora_status write_text(praenora_sink* sink, std::string_view text) {
+    return sink->write(sink->context, text.data(), text.size());
+}
+
+std::string text_of(praenora_bytes bytes) {
+    return bytes.size == 0 ? std::string() : std::string(bytes.data, bytes.size);
+}
+
+std::uintptr_t address_of(const praenora_host_api* host) {
+    return reinterpret_cast<std::uintptr_t>(host);
+}
+
+// The member `key` of `document`, or null when it is not an object or has no such member.
+json member(const json& document, const char* key) {
+    return document.is_object() && document.contains(key) ? document.at(key) : json();
+}
+
+// Whether the calling thread holds the interpreter's lock: a service function never runs with it.
+bool lock_held_in_service() {
+    const bool held = PyGILState_Check() != 0;
+    EXPECT_FALSE(held) << "a service function was called with the interpreter's lock held";
+    return held;
+}
+
+// A table of praenora.sim-core@0. describe() writes {"service", "lock_held"}. simulate() writes
+// {"results": {"request", "model", "host", "lock_held"}}, "host" the address of the host it was
+// given (0 for NULL), and logs "fake simulate ran" through that host. A request with "poll" first
+// polls the host's cancel flag, and fails with CANCELLED when it is raised. A request with
+// "reenter" first calls the method "echo" of the object `reenter` through the core, on the calling
+// thread and with the host simulate() was given, with the value of "reenter" as its arguments, and
+// adds {"status", "result", "error"} of that call as "reentered". Allocated once and never freed: a
+// service's table lasts as long as the process.
+struct FakeSimCore {
+    praenora_sim_core_v0 table{};
+    std::atomic<praenora_python_object*> reenter{nullptr};
+
+    FakeSimCore() {
+        table.header.abi_major = PRAENORA_SIM_CORE_SERVICE_MAJOR;
+        table.header.abi_minor = PRAENORA_SIM_CORE_SERVICE_MINOR;
+        table.header.struct_size = static_cast<std::uint32_t>(sizeof table);
+        table.header.reserved = 0;
+        table.context = this;
+        table.describe = &FakeSimCore::describe_fn;
+        table.simulate = &FakeSimCore::simulate_fn;
+    }
+
+    static praenora_status PRAENORA_CALL describe_fn(void*, praenora_sink* out_json) {
+        const json document = {{"service", PRAENORA_SIM_CORE_SERVICE},
+                               {"lock_held", lock_held_in_service()}};
+        return write_text(out_json, document.dump());
+    }
+
+    static praenora_status PRAENORA_CALL simulate_fn(void* context, const praenora_host_api* host,
+                                                     praenora_bytes request_json,
+                                                     praenora_bytes model,
+                                                     praenora_sink* result_json,
+                                                     praenora_sink* error_json) {
+        auto* self = static_cast<FakeSimCore*>(context);
+        const json request = json::parse(text_of(request_json), nullptr, false);
+        json results = {{"request", request},
+                        {"model", text_of(model)},
+                        {"host", address_of(host)},
+                        {"lock_held", lock_held_in_service()}};
+        if (host != nullptr) {
+            const std::string_view message = "fake simulate ran";
+            host->log(host->context, PRAENORA_LOG_INFO, message.data(), message.size());
+        }
+        if (request.contains("poll") && host != nullptr &&
+            host->cancel_requested(host->context) != 0) {
+            const json error = {{"code", PRAENORA_STATUS_CANCELLED},
+                                {"message", "cancelled before the simulation"},
+                                {"details", {{"service", PRAENORA_SIM_CORE_SERVICE}}}};
+            write_text(error_json, error.dump());
+            return PRAENORA_STATUS_CANCELLED;
+        }
+        if (request.contains("reenter")) {
+            Capture result;
+            Capture error;
+            const std::string args = request["reenter"].dump();
+            const praenora_status status = core().call(self->reenter.load(), host, bytes_of("echo"),
+                                                       bytes_of(args), &result.sink, &error.sink);
+            results["reentered"] = {{"status", status},
+                                    {"result", parse_or_null(result.bytes)},
+                                    {"error", parse_or_null(error.bytes)}};
+        }
+        return write_text(result_json, json{{"results", results}}.dump());
+    }
+};
+
+// A table of praenora.model-conversion@0. describe() writes {"service", "lock_held"}. convert()
+// writes the text "converted from <from> to <to>: <source>" and the report {"from", "to",
+// "module", "warnings", "host", "lock_held"}; options with "fail" fail with DATA_INVALID, an error
+// document with details.service and details.rule. Allocated once and never freed.
+struct FakeConversion {
+    praenora_model_conversion_v0 table{};
+
+    FakeConversion() {
+        table.header.abi_major = PRAENORA_MODEL_CONVERSION_SERVICE_MAJOR;
+        table.header.abi_minor = PRAENORA_MODEL_CONVERSION_SERVICE_MINOR;
+        table.header.struct_size = static_cast<std::uint32_t>(sizeof table);
+        table.header.reserved = 0;
+        table.context = this;
+        table.describe = &FakeConversion::describe_fn;
+        table.convert = &FakeConversion::convert_fn;
+    }
+
+    static praenora_status PRAENORA_CALL describe_fn(void*, praenora_sink* out_json) {
+        const json document = {{"service", PRAENORA_MODEL_CONVERSION_SERVICE},
+                               {"lock_held", lock_held_in_service()}};
+        return write_text(out_json, document.dump());
+    }
+
+    static praenora_status PRAENORA_CALL convert_fn(void*, const praenora_host_api* host,
+                                                    praenora_bytes options_json,
+                                                    praenora_bytes source, praenora_sink* out_text,
+                                                    praenora_sink* report_json,
+                                                    praenora_sink* error_json) {
+        const json options = json::parse(text_of(options_json), nullptr, false);
+        const bool lock_held = lock_held_in_service();
+        if (!options.is_object() || options.contains("fail")) {
+            const json error = {
+                {"code", PRAENORA_STATUS_DATA_INVALID},
+                {"message", "the source is empty"},
+                {"details", {{"service", PRAENORA_MODEL_CONVERSION_SERVICE}, {"rule", "empty"}}}};
+            write_text(error_json, error.dump());
+            return PRAENORA_STATUS_DATA_INVALID;
+        }
+        const std::string from = options.value("from", "");
+        const std::string to = options.value("to", "");
+        const praenora_status status =
+            write_text(out_text, "converted from " + from + " to " + to + ": " + text_of(source));
+        if (status != PRAENORA_STATUS_OK) {
+            return status;
+        }
+        const json report = {{"from", from},
+                             {"to", to},
+                             {"module", nullptr},
+                             {"warnings", json::array({"a fake warning"})},
+                             {"host", address_of(host)},
+                             {"lock_held", lock_held}};
+        return write_text(report_json, report.dump());
+    }
+};
+
+FakeSimCore& fake_sim_core() {
+    static auto* fake = new FakeSimCore();
+    return *fake;
+}
+
+FakeConversion& fake_conversion() {
+    static auto* fake = new FakeConversion();
+    return *fake;
+}
+
+// A module host that serves both fake tables.
+struct ServingHost : ModuleHost {
+    ServingHost() {
+        sim_core = &fake_sim_core().table;
+        model_conversion = &fake_conversion().table;
+    }
+};
+
+// The result of a call that must succeed, parsed.
+json called(const Object& object, std::string_view method, const json& args,
+            const praenora_host_api* host = nullptr) {
+    const CallResult result = call(object, method, args.dump(), host);
+    EXPECT_EQ(result.status, PRAENORA_STATUS_OK) << method << ": " << result.error_text;
+    return parse_or_null(result.result);
+}
+
+} // namespace
+
+// The native get_service reports each kind: no table (1), an unusable table with the reason (2), a
+// usable one (3); kind 0 is ServiceOnAnotherThread's. It asks the host of the call, and
+// Host.get_service maps the kinds: None, the wrapper, Error(UNSUPPORTED).
+TEST(PythonCore, ServiceLookupKinds) {
+    ASSERT_STARTED();
+    Object services("core_fixtures.services:Services");
+    ASSERT_CREATED(services);
+    const json sim_core = {{"name", PRAENORA_SIM_CORE_SERVICE}};
+    const json conversion = {{"name", PRAENORA_MODEL_CONVERSION_SERVICE}};
+
+    ModuleHost empty;
+    EXPECT_EQ(called(services, "lookup", sim_core, &empty.api),
+              json({{"kind", 1}, {"value", nullptr}}));
+    EXPECT_EQ(called(services, "wrapped", sim_core, &empty.api), json(nullptr));
+    EXPECT_EQ(empty.lookups(),
+              std::vector<std::string>({"praenora.sim-core@0", "praenora.sim-core@0"}));
+
+    ServingHost served;
+    EXPECT_EQ(called(services, "lookup", sim_core, &served.api),
+              json({{"kind", 3}, {"value", "PyCapsule"}}));
+    EXPECT_EQ(called(services, "lookup", conversion, &served.api),
+              json({{"kind", 3}, {"value", "PyCapsule"}}));
+    EXPECT_EQ(called(services, "wrapped", sim_core, &served.api), json("SimCore"));
+    EXPECT_EQ(called(services, "wrapped", conversion, &served.api), json("ModelConversion"));
+    // Only the host of each call was asked.
+    EXPECT_EQ(served.lookups().size(), 4u);
+    EXPECT_EQ(empty.lookups().size(), 2u);
+
+    // Unusable tables: kind 2 with the reason; Host.get_service raises UNSUPPORTED with it.
+    praenora_sim_core_v0 other_major = fake_sim_core().table;
+    other_major.header.abi_major = 1;
+    praenora_sim_core_v0 reserved = fake_sim_core().table;
+    reserved.header.reserved = 1;
+    praenora_sim_core_v0 too_short = fake_sim_core().table;
+    too_short.header.struct_size = static_cast<std::uint32_t>(PRAENORA_SIM_CORE_V0_BASE_SIZE - 1);
+    praenora_sim_core_v0 no_simulate = fake_sim_core().table;
+    no_simulate.simulate = nullptr;
+    praenora_model_conversion_v0 no_describe = fake_conversion().table;
+    no_describe.describe = nullptr;
+    const struct {
+        const void* sim_core;
+        const void* model_conversion;
+        std::string_view reason;
+    } unusable[] = {{&other_major, nullptr, "major 1"},
+                    {&reserved, nullptr, "reserved is 1"},
+                    {&too_short, nullptr, "struct_size"},
+                    {&no_simulate, nullptr, "simulate is NULL"},
+                    {nullptr, &no_describe, "describe is NULL"}};
+    for (const auto& table : unusable) {
+        ModuleHost host;
+        host.sim_core = table.sim_core;
+        host.model_conversion = table.model_conversion;
+        const json& name = table.sim_core != nullptr ? sim_core : conversion;
+        const json seen = called(services, "lookup", name, &host.api);
+        EXPECT_EQ(member(seen, "kind"), json(2)) << table.reason;
+        const json reason = member(seen, "value");
+        EXPECT_TRUE(reason.is_string() &&
+                    reason.get<std::string>().find(table.reason) != std::string::npos)
+            << seen.dump() << " does not give the reason " << table.reason;
+        const json raised = called(services, "wrapped", name, &host.api);
+        EXPECT_EQ(member(raised, "code"), json(PRAENORA_STATUS_UNSUPPORTED)) << raised.dump();
+        const json message = member(raised, "message");
+        EXPECT_TRUE(message.is_string() &&
+                    message.get<std::string>().find(table.reason) != std::string::npos)
+            << raised.dump();
+    }
+}
+
+// The native functions refuse a table of the other service, another object and arguments that are
+// not bytes (TypeError), and get_service a name or a major that it does not read (ValueError),
+// without asking the host.
+TEST(PythonCore, ServiceFunctionsCheckTheirArguments) {
+    ASSERT_STARTED();
+    Object services("core_fixtures.services:Services");
+    ASSERT_CREATED(services);
+    ServingHost host;
+    EXPECT_EQ(called(services, "misuse", json::object(), &host.api),
+              json({{"sim_core_describe_conversion", "TypeError"},
+                    {"sim_core_simulate_conversion", "TypeError"},
+                    {"model_conversion_describe_sim_core", "TypeError"},
+                    {"model_conversion_convert_sim_core", "TypeError"},
+                    {"sim_core_describe_object", "TypeError"},
+                    {"sim_core_simulate_str", "TypeError"},
+                    {"model_conversion_convert_none", "TypeError"},
+                    {"get_service_other_name", "ValueError"},
+                    {"get_service_other_major", "ValueError"},
+                    {"get_service_negative_major", "ValueError"}}));
+    EXPECT_EQ(host.lookups(),
+              std::vector<std::string>({"praenora.sim-core@0", "praenora.model-conversion@0"}));
+}
+
+// simulate() gets the host of the call that runs (not the host the service was got from, nor the
+// object's), reaches it for records and the cancel flag, and Python gets the result document.
+TEST(PythonCore, SimCoreCallUsesTheCallsHost) {
+    ASSERT_STARTED();
+    Object services("core_fixtures.services:Services");
+    ASSERT_CREATED(services);
+    ServingHost first;
+    const json request = {{"model", {{"kind", "sbml"}, {"id", "m"}}}, {"duration", 1}};
+    const std::string model = "<sbml/> \xC3\xA9";
+    const json result =
+        called(services, "simulate", {{"request", request}, {"model", model}}, &first.api);
+    EXPECT_EQ(result, json({{"results",
+                             {{"request", request},
+                              {"model", model},
+                              {"host", address_of(&first.api)},
+                              {"lock_held", false}}}}));
+    EXPECT_EQ(first.log.containing("fake simulate ran").size(), 1u);
+    EXPECT_EQ(first.log.containing("after simulate").size(), 1u);
+
+    // A service kept from one call and used in another passes the other call's host.
+    EXPECT_EQ(called(services, "keep", {{"name", PRAENORA_SIM_CORE_SERVICE}}, &first.api),
+              json(true));
+    ServingHost second;
+    const json kept = {{"kept", true}, {"request", request}};
+    EXPECT_EQ(called(services, "simulate", kept, &second.api)["results"]["host"],
+              json(address_of(&second.api)));
+    EXPECT_TRUE(second.lookups().empty());
+    EXPECT_EQ(second.log.containing("fake simulate ran").size(), 1u);
+    EXPECT_EQ(first.log.containing("fake simulate ran").size(), 1u);
+    // A call without a module host, of an object created without one: NULL.
+    EXPECT_EQ(called(services, "simulate", kept)["results"]["host"], json(0));
+
+    // The cancel flag polled is the call's host's; CANCELLED raises sdk.Cancelled, which ends the
+    // call with the service's error.
+    ServingHost cancelling;
+    cancelling.cancel_after = 0;
+    const json polling = {{"kept", true}, {"request", {{"poll", true}}}};
+    const CallResult cancelled = call(services, "simulate", polling.dump(), &cancelling.api);
+    EXPECT_EQ(cancelled.status, PRAENORA_STATUS_CANCELLED) << cancelled.error_text;
+    EXPECT_EQ(member(cancelled.error, "message"), json("cancelled before the simulation"));
+    EXPECT_EQ(member(cancelled.error, "details"), json({{"service", PRAENORA_SIM_CORE_SERVICE}}));
+    EXPECT_EQ(cancelling.polls.load(), 1);
+
+    EXPECT_EQ(called(services, "describe", {{"kept", true}, {"name", PRAENORA_SIM_CORE_SERVICE}},
+                     &first.api),
+              json({{"service", PRAENORA_SIM_CORE_SERVICE}, {"lock_held", false}}));
+}
+
+// The interpreter's lock is released around get_service and around every table function.
+TEST(PythonCore, ServiceCallReleasesTheLock) {
+    ASSERT_STARTED();
+    Object services("core_fixtures.services:Services");
+    ASSERT_CREATED(services);
+    ServingHost host;
+    json simulated = called(services, "simulate", {{"request", json::object()}}, &host.api);
+    EXPECT_EQ(simulated["results"]["lock_held"], json(false));
+    for (const char* name : {PRAENORA_SIM_CORE_SERVICE, PRAENORA_MODEL_CONVERSION_SERVICE}) {
+        EXPECT_EQ(called(services, "describe", {{"name", name}}, &host.api)["lock_held"],
+                  json(false))
+            << name;
+    }
+    json converted =
+        called(services, "convert",
+               {{"options", {{"from", "antimony"}, {"to", "sbml"}}}, {"source", "x"}}, &host.api);
+    EXPECT_EQ(converted["report"]["lock_held"], json(false));
+    EXPECT_EQ(host.lookups().size(), 4u);
+    EXPECT_EQ(host.lookups_with_lock(), 0);
+}
+
+// A table function that calls the core again on the same thread (a Python provider's glue does)
+// runs its call, and the outer call goes on with its own host.
+TEST(PythonCore, ServiceCallReentersTheCore) {
+    ASSERT_STARTED();
+    Object echo("core_fixtures.echo:Echo");
+    ASSERT_CREATED(echo);
+    Object services("core_fixtures.services:Services");
+    ASSERT_CREATED(services);
+    ServingHost host;
+    fake_sim_core().reenter = echo.get();
+    json result =
+        called(services, "simulate", {{"request", {{"reenter", {{"value", 42}}}}}}, &host.api);
+    fake_sim_core().reenter = nullptr;
+    EXPECT_EQ(
+        result["results"]["reentered"],
+        json({{"status", PRAENORA_STATUS_OK}, {"result", {{"value", 42}}}, {"error", nullptr}}));
+    EXPECT_EQ(result["results"]["host"], json(address_of(&host.api)));
+    EXPECT_EQ(host.log.containing("after simulate").size(), 1u);
+    // The object calls on after it.
+    EXPECT_EQ(
+        called(services, "simulate", {{"request", json::object()}}, &host.api)["results"]["host"],
+        json(address_of(&host.api)));
+}
+
+// get_service in the constructor, during create_object, asks the module host given to it; the
+// service kept then serves later calls. Without a module host no call has a host to ask: the
+// constructor's get_service raises INVALID_STATE.
+TEST(PythonCore, ServiceFromConstructor) {
+    ASSERT_STARTED();
+    ServingHost own;
+    const std::string get = R"({"get":["praenora.sim-core","praenora.model-conversion"]})";
+    Object services("core_fixtures.services:Services", get, &own.api);
+    ASSERT_CREATED(services);
+    EXPECT_EQ(own.lookups(),
+              std::vector<std::string>({"praenora.sim-core@0", "praenora.model-conversion@0"}));
+    const json kept = {{"kept", true}, {"request", json::object()}};
+    // A call without a host of its own: the object's.
+    EXPECT_EQ(called(services, "simulate", kept)["results"]["host"], json(address_of(&own.api)));
+    ServingHost other;
+    EXPECT_EQ(called(services, "simulate", kept, &other.api)["results"]["host"],
+              json(address_of(&other.api)));
+    EXPECT_EQ(own.lookups().size(), 2u);
+
+    Object hostless("core_fixtures.services:Services", get);
+    EXPECT_EQ(hostless.status(), PRAENORA_STATUS_INVALID_STATE) << hostless.error_text();
+}
+
+// On a thread that Python code starts, no call runs: get_service reports kind 0 and
+// Host.get_service raises INVALID_STATE, without asking a host; a service kept from a call and used
+// there passes a NULL host.
+TEST(PythonCore, ServiceOnAnotherThread) {
+    ASSERT_STARTED();
+    ServingHost own;
+    Object services("core_fixtures.services:Services", R"({"get":["praenora.sim-core"]})",
+                    &own.api);
+    ASSERT_CREATED(services);
+    json seen = called(services, "on_thread", {{"request", {{"thread", true}}}}, &own.api);
+    EXPECT_FALSE(seen.contains("thread_error")) << seen.dump();
+    EXPECT_EQ(seen["kind"], json(0));
+    EXPECT_EQ(member(seen["wrapped"], "code"), json(PRAENORA_STATUS_INVALID_STATE)) << seen.dump();
+    EXPECT_EQ(seen["simulate"]["results"]["host"], json(0));
+    EXPECT_EQ(seen["simulate"]["results"]["request"], json({{"thread", true}}));
+    EXPECT_EQ(own.lookups().size(), 1u);
+}
+
+// convert() returns the text and the report; a failure raises sdk.Error with the service's code,
+// message and details, which end the call when the module lets it go.
+TEST(PythonCore, ModelConversionConvert) {
+    ASSERT_STARTED();
+    Object services("core_fixtures.services:Services");
+    ASSERT_CREATED(services);
+    ServingHost host;
+    const std::string source = "S1 -> S2; k * S1 \xC3\xA9";
+    const json converted = called(
+        services, "convert",
+        {{"options", {{"from", "antimony"}, {"to", "sbml"}}}, {"source", source}}, &host.api);
+    EXPECT_EQ(converted, json({{"text", "converted from antimony to sbml: " + source},
+                               {"report",
+                                {{"from", "antimony"},
+                                 {"to", "sbml"},
+                                 {"module", nullptr},
+                                 {"warnings", json::array({"a fake warning"})},
+                                 {"host", address_of(&host.api)},
+                                 {"lock_held", false}}}}));
+
+    const json failing = {{"options", {{"fail", true}}}, {"source", "x"}};
+    const json details = {{"service", PRAENORA_MODEL_CONVERSION_SERVICE}, {"rule", "empty"}};
+    EXPECT_EQ(called(services, "convert", failing, &host.api),
+              json({{"error", "Error"},
+                    {"code", PRAENORA_STATUS_DATA_INVALID},
+                    {"message", "the source is empty"},
+                    {"details", details}}));
+    json raising = failing;
+    raising["raise"] = true;
+    const CallResult raised = call(services, "convert", raising.dump(), &host.api);
+    EXPECT_EQ(raised.status, PRAENORA_STATUS_DATA_INVALID) << raised.error_text;
+    EXPECT_EQ(raised.error, json({{"code", PRAENORA_STATUS_DATA_INVALID},
+                                  {"message", "the source is empty"},
+                                  {"details", details}}));
+
+    EXPECT_EQ(
+        called(services, "describe", {{"name", PRAENORA_MODEL_CONVERSION_SERVICE}}, &host.api),
+        json({{"service", PRAENORA_MODEL_CONVERSION_SERVICE}, {"lock_held", false}}));
 }
 
 // ---------------------------------------------------------------------------------------------

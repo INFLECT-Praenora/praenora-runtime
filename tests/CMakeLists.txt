@@ -728,7 +728,8 @@ endif()
 # LD_LIBRARY_PATH set to that library's directory (LIBRARY_PATH above). Otherwise a libpython of the
 # same name on the caller's LD_LIBRARY_PATH, such as the one of actions/setup-python, is loaded
 # instead, and starts the environment's standard library without the modules that the
-# environment's own libpython has built in (_struct, for one).
+# environment's own libpython has built in (_struct, for one). It links libpython itself too: the
+# tests of service calls ask PyGILState_Check() whether the interpreter's lock is held.
 if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
     get_filename_component(_praenora_python_library_directory
         "${PraenoraRuntimePyenv_PYTHON_LIBRARY}" DIRECTORY)
@@ -740,7 +741,7 @@ if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
             ../src/providers/python/core/digest.hpp
             ../src/providers/python/core/digest.cpp
             ../src/runtime/core/sha256.cpp
-        LINK praenora_python_core praenora_provider_interface)
+        LINK praenora_python_core praenora_provider_interface praenora_libpython)
     target_include_directories(praenora_python_core_tests PRIVATE
         "${PROJECT_SOURCE_DIR}/src/providers/python/core"
         "${PROJECT_SOURCE_DIR}/src/runtime")
@@ -845,10 +846,11 @@ endif()
 # environment the build uses, through the shared library: praenora_python_module_tests (label
 # integration; integration/python_module_test.cpp: runs in the runtime's process and in module
 # hosts, the restricted profile's cases skipping in a sandbox, child processes, and the praenora
-# tool run as a child process; and the fixture provider test-python-echo serving fx-service, and,
-# with the roadrunner provider, a roadrunner step beside a Python one; and, when the examples are
-# built, integration/python_example_test.cpp: the example workflow with the Python predictor,
-# which gives the C++ predictor's outputs) and
+# tool run as a child process; and the fixture provider test-python-echo serving fx-service; and
+# fx-py-service calling praenora.sim-core@0 and praenora.model-conversion@0, served by the fixture
+# providers test-sim-core and test-conversion; and, with the roadrunner provider, a roadrunner step
+# beside a Python one; and, when the examples are built, integration/python_example_test.cpp: the
+# example workflow with the Python predictor, which gives the C++ predictor's outputs) and
 # praenora_python_module_check_tests (label contract; contract/python_module_check_test.cpp: the
 # contract checks of Python modules, which run the modules in the test's own process). Both embed
 # Python, so they exist only with the environment; the first runs the praenora tool too, so it
@@ -911,10 +913,11 @@ endif()
 # SimCoreProvider.*, its engine object, values, refusals and engine rule) and
 # praenora_python_sim_core_run_tests (label integration; integration/sim_core_provider_run_test.cpp:
 # runs of sim-core-module that the build tree's provider sim-core serves, in the runtime's process
-# and in a module host, and the fingerprint's engine object). The provider's start imports the
-# library, seconds in the embedded interpreter, which reads no cached bytecode, and every test runs
-# in a process of its own: each test gets a timeout of its own. Both exist only with the
-# environment.
+# and in a module host, and the fingerprint's engine object; and runs of the Python fixture module
+# fx-py-service that it serves, which need the provider python too, and the fixture provider
+# test-echo, whose copy hides the provider antimony). The provider's start imports the library,
+# seconds in the embedded interpreter, which reads no cached bytecode, and every test runs in a
+# process of its own: each test gets a timeout of its own. Both exist only with the environment.
 if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
     set(_praenora_sim_core_manifest
         "$<GENEX_EVAL:$<TARGET_PROPERTY:praenora_provider_sim_core,PRAENORA_PROVIDER_MANIFEST>>")
@@ -944,9 +947,11 @@ if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
         EMBEDS_PYTHON TIMEOUT 600
         SOURCES integration/sim_core_provider_run_test.cpp)
     target_compile_definitions(praenora_python_sim_core_run_tests PRIVATE
-        ${_praenora_sim_core_definitions})
+        ${_praenora_sim_core_definitions}
+        "PRAENORA_TEST_PYTHON_MODULES_DIR=\"${PRAENORA_TEST_PYTHON_MODULES_DIR}\"")
     add_dependencies(praenora_python_sim_core_run_tests
-        praenora_provider_sim_core praenora_test_modules)
+        praenora_provider_sim_core praenora_provider_python praenora_test_modules fx_py_service
+        test_echo)
     if(TARGET praenora_module_host)
         add_dependencies(praenora_python_sim_core_run_tests praenora_module_host)
     endif()

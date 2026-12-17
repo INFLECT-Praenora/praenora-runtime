@@ -4,6 +4,8 @@
 - Date: 2026-12-14
 - Supersedes: none
 - Superseded by: none
+- Amended by: [ADR-0051](ADR-0051-python-modules-call-runtime-services.md) (Python modules get
+  the service through `praenora.sdk`)
 
 ## Context
 
@@ -294,8 +296,10 @@ Facts about the library that shape the decision:
   the environment has their database, with a choice of engine, without linking an engine or
   Python, through the same provider mechanism, search paths and fingerprint as the other services.
   The fixture provider lets the service, its checks and modules that use it run in every build.
-- Python modules do not get the service: `praenora.sdk` has no `get_service`. They may import the
-  environment's packages, the library among them.
+- Python modules get the service through `praenora.sdk`, `Host.get_service("praenora.sim-core", 0)`
+  ([ADR-0051](ADR-0051-python-modules-call-runtime-services.md)), with the timing and fingerprint
+  of a native module's calls. They may still import the environment's packages, the library among
+  them, but what they run so is not the service's: not timed as its calls, and without its checks.
 - A process that starts the provider pays the library's import once, in the runtime's process or
   in each module host that loads it.
 - A process runs one simulation at a time and uses one engine for SBML models; another engine, or a
@@ -312,8 +316,8 @@ Facts about the library that shape the decision:
   models), `reproduces_card` is `null` and `sbml_engines` comes from the library's table of
   runners. A later library within the shapes the adapter detects needs no change of the provider;
   one beyond them needs the adapter read again.
-- Open: composites from `sim-core`; the service for Python modules; Linux and Windows, where the
-  Python environment is not yet verified ([platforms.md](../platforms.md#verification-status)).
+- Open: composites from `sim-core`; Linux and Windows, where the Python environment is not yet
+  verified ([platforms.md](../platforms.md#verification-status)).
 
 ## References
 

@@ -198,6 +198,11 @@ from a copy of the metrics, so it never waits for a module call.
   the module, until the call returned to the instance (or was abandoned); in a module host, those it
   measured until the call returned there. The call's lookups through `get_service` are not in it:
   their time stays in `module_ns`, and each service's `lookups` and `lookup_ns` below count them.
+  A forwarded call's time leaves out the forwarded calls and the `get_service` lookups made inside
+  it on the same thread (a Python module's `praenora.python.call` that calls
+  `praenora.sim-core.simulate`), so that their time counts once: each service's `total_ns` holds its
+  own time, the calls are counted as they are, and the timing profile's spans keep their whole
+  durations, nested.
   The invocation's duration above (from posting the call to the instance's thread until the module
   returned) is not one of the parts. A lifecycle call's parts have the same meaning and add up to
   its `duration_ns`, the wait and the time after it until the call is back (which holds the call's
@@ -207,7 +212,8 @@ from a copy of the metrics, so it never waits for a module call.
   library in the runtime's process (near 0 when another step loaded it already), or to start the
   step's module host until it has loaded its providers and the module. `services` maps the service
   keys (`<name>@<major>`, sorted) to `{calls, total_ns, lookups, lookup_ns}`: the calls through the
-  service's forwarding table and their time, and the lookups of the service through the host API's
+  service's forwarding table and their own time (less the calls and lookups made inside them on the
+  same thread, as for `services_ns` above), and the lookups of the service through the host API's
   `get_service` and their time, over the whole run, calls and lookups made between the calls into
   the module (from its own threads, or by a call that never returned) included, which are in no
   call's `services_ns` (they join the step's totals at the end of each tick and at the teardown). It

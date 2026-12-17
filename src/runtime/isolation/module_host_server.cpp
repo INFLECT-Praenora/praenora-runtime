@@ -193,7 +193,9 @@ const void* PRAENORA_CALL host_get_service(void*, const char* name, std::size_t 
         // The lookup goes unreported.
     }
     // Timed with its report to the runtime, which the module waits for.
-    state.timing->add_lookup(service, major, start, Clock::now(), table != nullptr,
+    const Clock::time_point end = Clock::now();
+    leave_out_of_open_call(start, end);
+    state.timing->add_lookup(service, major, start, end, table != nullptr,
                              CurrentCall::current() != state.timing.get());
     return table;
 }

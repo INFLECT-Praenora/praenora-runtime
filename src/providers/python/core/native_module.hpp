@@ -1,6 +1,7 @@
-// praenora.sdk._native, the module the core creates for praenora.sdk (log, log_enabled and
-// cancel_requested), and where they act: the host of the call that runs on the calling thread, or
-// a provider host outside calls.
+// praenora.sdk._native, the module the core creates for praenora.sdk (log, log_enabled,
+// cancel_requested, and get_service with the functions of the tables of praenora.sim-core@0 and
+// praenora.model-conversion@0), and where they act: the host of the call that runs on the calling
+// thread, or a provider host outside calls (records only: no call, no services).
 #ifndef PRAENORA_PROVIDERS_PYTHON_CORE_NATIVE_MODULE_HPP
 #define PRAENORA_PROVIDERS_PYTHON_CORE_NATIVE_MODULE_HPP
 

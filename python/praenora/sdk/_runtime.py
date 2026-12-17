@@ -1,10 +1,11 @@
 """The hooks between praenora.sdk and the Python core of the runtime.
 
-The core calls install() once with the native module it created (log, log_enabled and
-cancel_requested, which act for the call that runs on the calling thread), then capture_output()
-and configure_children(), and brackets each call with enter_call() and exit_call(). It reads and
-writes documents with load_document() and dump_document(). Outside the core nothing is installed
-and every function here still works, so modules and tests run without the runtime.
+The core calls install() once with the native module it created (log, log_enabled,
+cancel_requested and get_service, which act for the call that runs on the calling thread, and the
+functions of the service tables), then capture_output() and configure_children(), and brackets
+each call with enter_call() and exit_call(). It reads and writes documents with load_document()
+and dump_document(). Outside the core nothing is installed and every function here still works,
+so modules and tests run without the runtime.
 """
 
 import codecs
@@ -56,7 +57,8 @@ def current_host():
 
 
 class _NullBackend:
-    """The backend outside the runtime: records are dropped and nothing cancels."""
+    """The backend outside the runtime: records are dropped, nothing cancels and there are no
+    services."""
 
     def log(self, level, message):
         pass
@@ -66,6 +68,9 @@ class _NullBackend:
 
     def cancel_requested(self):
         return False
+
+    def get_service(self, name, major):
+        return None
 
 
 class _NativeBackend:
@@ -82,6 +87,11 @@ class _NativeBackend:
 
     def cancel_requested(self):
         return self._native.cancel_requested()
+
+    def get_service(self, name, major):
+        from . import _services  # _services imports this module
+
+        return _services.get_service(self._native, name, major)
 
 
 def backend():
@@ -108,6 +118,17 @@ def dump_document(value):
     """A JSON-able value as a compact JSON document, non-ASCII text kept as it is. NaN and the
     infinities raise ValueError, a value JSON cannot hold TypeError."""
     return json.dumps(value, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
+
+
+def exception_text(error):
+    """The exception as the runtime names it: "<Type>: <message>", the type's module before it
+    but for builtins."""
+    cls = type(error)
+    name = cls.__qualname__
+    if cls.__module__ not in ("builtins", "__main__"):
+        name = cls.__module__ + "." + name
+    message = str(error)
+    return "%s: %s" % (name, message) if message else name
 
 
 # Output and logging -------------------------------------------------------------------------

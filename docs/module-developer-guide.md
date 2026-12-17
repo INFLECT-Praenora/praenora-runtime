@@ -1047,9 +1047,10 @@ next, as in a Python program: a context variable, numpy's error state (`numpy.se
 `decimal`'s context or a `threading.local` value set in `__init__` or `initialize` holds in each
 `invoke`. `host` acts for the call that runs on the calling thread. On a thread that the module
 starts (`threading`, `concurrent.futures.ThreadPoolExecutor`), `host.log()` records go to the
-provider's log rather than the step's, `host.cancel_requested()` is always false, and the thread
-has context variables of its own: log and poll on the thread of the call, and have workers report
-back to it. The test kit's `FakeHost` answers alike on every thread, so a test cannot show this.
+provider's log rather than the step's, `host.cancel_requested()` is always false,
+`host.get_service()` raises `sdk.Error` `INVALID_STATE`, and the thread has context variables of
+its own: log, poll and get services on the thread of the call, and have workers report back to
+it. The test kit's `FakeHost` answers alike on every thread, so a test cannot show this.
 
 ### A complete Python module
 
@@ -1228,8 +1229,10 @@ mean what they mean there. The others:
   configured template that is not JSON. Without `SELF_TEST` the table has no `self_test`, and the
   contract checks skip it.
 - The manifest requires `praenora.python@0.0`, first in `requires.services`;
-  `REQUIRES_SERVICES` and `OPTIONAL_SERVICES` add others but must not name `praenora.python`. A
-  module's Python code reaches no other runtime service in this version.
+  `REQUIRES_SERVICES` and `OPTIONAL_SERVICES` add others but must not name `praenora.python`. Of
+  those, the module's Python code can call only `praenora.sim-core@0` and
+  `praenora.model-conversion@0`, through `Host.get_service`
+  ([Runtime services from Python](#runtime-services-from-python)).
 
 The layout, in the output directory (`<current binary dir>/<name>` by default):
 
@@ -1264,6 +1267,125 @@ process. Two modules that ship a top-level package of the same name cannot run i
 package of the environment: give each module's package a name of its own, or run the steps in
 module hosts. The runtime checks the location of that one package; `praenora_add_python_module()`
 keeps every other name off the import path, since the sources hold nothing beside the package.
+
+### Runtime services from Python
+
+A Python module calls two runtime services through its host: the simulation core service
+`praenora.sim-core@0` ([Using the simulation core service](#using-the-simulation-core-service)) and
+the model conversion service `praenora.model-conversion@0`
+([Using the model conversion service](#using-the-model-conversion-service)), with documents as dicts
+and models as text. No other service is reachable from Python
+([specs/python-service.md](specs/python-service.md#the-python-package-praenorasdk)). Declare each
+service as a native module does ([Requiring services](#requiring-services)), with
+`REQUIRES_SERVICES` or `OPTIONAL_SERVICES`:
+
+```cmake
+praenora_add_python_module(simulating_module
+    NAME simulating-module VERSION 0.1.0 CAPABILITIES example.estimate@0.1.0
+    CLASS simulating.module:Simulating PYTHON_SOURCES simulating
+    REQUIRES_SERVICES praenora.sim-core@0.0
+    OPTIONAL_SERVICES praenora.model-conversion@0.0)
+```
+
+Get each service once, in `__init__`, and keep it on `self`:
+
+```python
+from praenora import sdk
+
+REQUEST = {"model": {"kind": "sbml"}, "duration": 600, "interval": 60,
+           "observables": ["S1"], "bounds": {"S1": [0, None]}}
+
+class Simulating(sdk.Module):
+    def __init__(self, context):
+        super().__init__(context)
+        self.model = context.document["parameters"]["model"]     # the SBML text
+        self.sim_core = context.host.get_service("praenora.sim-core", 0)
+        self.conversion = context.host.get_service("praenora.model-conversion", 0)  # or None
+
+    def invoke(self, document):
+        result = self.sim_core.simulate(REQUEST, self.model)     # a dict in, a dict out
+        if not result["verification"]["passed"]:
+            raise sdk.Error(sdk.Status.DATA_INVALID, "the simulation did not pass its checks",
+                            {"verification": result["verification"]})
+        series = result["results"]
+        state = {"time_unit": "s", "estimates": [      # the port state of example.estimate@0.1.0
+            {"series_id": "S1", "variable_id": "S1", "time": series["time"][-1],
+             "value": series["S1"][-1], "basis": "prior"}]}
+        return {"outputs": {"state": {"data": state}}}
+```
+
+- **`get_service(name, major)`** returns a `sdk.SimCore` for `("praenora.sim-core", 0)` and a
+  `sdk.ModelConversion` for `("praenora.model-conversion", 0)`. It returns `None` when the host has
+  no table for the service: an optional service that did not resolve for the run, a service the
+  manifest does not declare, or one withdrawn from the instance; check an optional service for
+  `None` before you use it. Another name or major raises `sdk.Error` `UNSUPPORTED`, as does a table
+  that cannot be used (its reason in the message); a `name` that is not a `str`, or a `major` that
+  is not an `int` (a `bool` included), raises `TypeError`, a negative `major` `ValueError`.
+- **The calls.** `SimCore.describe()` and `ModelConversion.describe()` return the service's
+  description. `simulate(request, model=None)` takes the request as a dict and the model's text as
+  a `str` (written as UTF-8) or a bytes-like object (passed as it is), or `None` for the kinds
+  `composite` and `curated`, and returns the result document. `convert(options, source)` takes the
+  options as a dict (`{"from": "antimony", "to": "sbml"}`) and the source as a `str` or a
+  bytes-like object, and returns `(text, report)`: the translated text, a `str`, and the report, a
+  dict. The documents mean what they mean for a native module.
+- **Errors.** A call the service fails raises `sdk.Error` with the service's code, message and
+  details (`details.service` names the service), or `sdk.Cancelled` when the run cancelled the call.
+  Let it propagate unless you handle a refusal you expect: the step then fails with the service's
+  code, message and details as its module's error, as when a native module returns them. Before
+  the call, a request or options that JSON cannot hold (NaN, a numpy integer, a set), or a `str`
+  with a lone surrogate, raises `sdk.Error` `INVALID_ARGUMENT`, and a model or source of another
+  type `TypeError`.
+- **Threads.** Each call acts for the call that runs on its thread: the provider's records become
+  the step's, and its polls of the cancel flag are that call's. Get the service on the thread of a
+  call, as `__init__` above does; on a thread that the module starts, `get_service` raises
+  `sdk.Error` `INVALID_STATE`. A service got earlier may be called there, but the call then
+  has no host: its records do not reach the step and nothing cancels it. A provider may run one
+  simulation at a time (`sim-core` does), so calls from several threads wait for each other. A
+  service object never pickles (`TypeError`), so it does not reach a child process; hand it to no
+  other module's code.
+- **Time and reproducibility.** The calls are timed as the service's, in the status and the timing
+  profile, and the run record names the service with its provider and engine, as for a native
+  module; the time of a call inside the module's call counts once
+  ([specs/runtime-services.md](specs/runtime-services.md#timing)). The provider `sim-core` runs in
+  the interpreter of the module's process, on the module's thread; run the step in a module host,
+  as [Using the simulation core service](#using-the-simulation-core-service) advises.
+- **Testing.** The test kit's `FakeHost(services=...)` serves fakes of the services, by the keys
+  `"praenora.sim-core@0"` and `"praenora.model-conversion@0"` (another key raises `ValueError`):
+  objects with the methods the module calls. `get_service` returns `None` for a key the dict lacks,
+  as for a service that did not resolve. Each call reaches the fake as the runtime makes it: the
+  request or options written as JSON and read back, and the model or source as the bytes the
+  provider gets (`b""` for a model of `None`); the fake's results go through JSON too, and an
+  exception it raises, an `sdk.Error` among them, reaches the module as it is.
+
+```python
+import unittest
+from praenora.sdk import testing
+
+class FakeSimCore:
+    def __init__(self):
+        self.calls = []
+
+    def simulate(self, request, model):          # model: the bytes the provider gets
+        self.calls.append((request, model))
+        return {"engine": "fake", "results": {"time": [0.0, 600.0], "S1": [1.0, 0.5]},
+                "settings": {}, "verification": {"passed": True}}
+
+class SimulatingTest(unittest.TestCase):
+    def test_simulates(self):
+        sim_core = FakeSimCore()
+        host = testing.FakeHost(services={"praenora.sim-core@0": sim_core})
+        driver = testing.ModuleDriver(Simulating, {"model": "<sbml/>"}, host=host)
+        driver.create()
+        driver.initialize()
+        result = driver.invoke({})
+        estimate = result["outputs"]["state"]["data"]["estimates"][0]
+        self.assertEqual((estimate["time"], estimate["value"]), (600.0, 0.5))
+        self.assertEqual(sim_core.calls[0][1], b"<sbml/>")
+```
+
+The repository's fixture `fx-py-service`
+([`fx_py_service.py`](../tests/fixtures/modules/python/fx-py-service/fx_py_service.py)) calls both
+services in runs.
 
 ### Determinism and seeds
 
@@ -1389,8 +1511,10 @@ passes, as does the `bool` of `values.size > 0`.) Convert the others first (`flo
 `driver.diagnostics()` returns the diagnostics document and `driver.self_test()` runs the class's
 self test as the runtime runs it, on the class alone. `FakeHost(cancel_after=N)` reports
 cancellation after `N` polls, and records every log record in `logs`; pass it as `host=` to the
-driver to inspect or to cancel. The driver makes every call on the test's thread; the runtime makes
-an instance's calls on one thread too ([The class](#the-class)).
+driver to inspect or to cancel. `FakeHost(services={...})` serves fakes of the runtime services
+([Runtime services from Python](#runtime-services-from-python)). The driver makes every call on
+the test's thread; the runtime makes an instance's calls on one thread too
+([The class](#the-class)).
 
 ### C and C++ modules that use Python
 

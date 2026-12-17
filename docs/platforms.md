@@ -114,6 +114,20 @@ and `RunRegistry.ForcedIsolationRefusesAnotherOne` twice either way. The tests t
 disabled in the sanitizer trees, are those of the paragraph above. Not yet verified: Linux and
 Windows (CI), and with them how a private temporary directory is made on Windows.
 
+Python modules that call runtime services
+([ADR-0051](adr/ADR-0051-python-modules-call-runtime-services.md)) are verified on macOS arm64
+with AppleClang 17, the trees with the Python environment against the pinned environment 0.1.0,
+every tree configured, built without warnings and fully tested from a shell outside any sandbox with
+`PRAENORA_TESTS_REQUIRE_LISTENERS=1`, the tests of the restricted sandbox profile among them:
+`dev` and `dev-release`, 1670 tests each; `dev-asan`, 1667, without a sanitizer report;
+`dev-tsan`, 1667, without a sanitizer report; `dev-python`, 1822; `dev-python-engines`, 1962;
+`dev-python-tsan`, 1819, without a sanitizer report; and `dev-python-engines` built again with
+`PRAENORA_WARNINGS_AS_ERRORS=ON`, 1962. None failed. The tests that skip, and those disabled in
+the sanitizer trees, are those of the paragraphs above. Not yet verified: Linux and Windows (CI),
+`dev-python-release`, `dev-python-asan` and `ci-macos-arm64-release` with this change, and a
+Python module that converts through the `antimony` provider (its tests convert through the test
+provider `test-conversion`).
+
 ## Common to every platform
 
 - **Compilers.** C++17 without extensions and C99. Configuration stops below GCC 9, Clang 10,

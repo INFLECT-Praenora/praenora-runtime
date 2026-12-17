@@ -91,13 +91,30 @@ and `praenora.sdk` are separate packages of it.
 |---|---|
 | `Module` | The base class of a Python module. `Module(context)` keeps `context`; `initialize(document)` and `finalize()` do nothing; `invoke(document)` raises `Error(Status.UNSUPPORTED, ...)` until overridden; `diagnostics()` returns `{}`. A class method `self_test(host)` may be defined, returning a document `{"passed": bool, "checks": [...]}`. |
 | `CreateContext(host, document)` | What a constructor gets: `.host` (a `Host`) and `.document` (the create document, a dict, whose `directories` member holds the step's `base`, `work` and `work_root` directories, [protocol.md](protocol.md#create-document)). |
-| `Host(backend)` | `log(level, message)`, `log_enabled(level) -> bool` and `cancel_requested() -> bool`. `backend` supplies the three. |
+| `Host(backend)` | `log(level, message)`, `log_enabled(level) -> bool`, `cancel_requested() -> bool` and `get_service(name, major)`, which returns a `SimCore` for (`"praenora.sim-core"`, 0), a `ModelConversion` for (`"praenora.model-conversion"`, 0), or `None` when the host has no table for the service (one the module does not declare, an optional one without a provider, one withdrawn from the instance). Any other pair raises `Error(Status.UNSUPPORTED)` naming the two, without a lookup; a `name` that is not a `str` raises `TypeError`, a `major` that is not an `int` (a `bool` is refused) `TypeError` and a negative one `ValueError`. A table that cannot be used raises `Error(Status.UNSUPPORTED)` with the reason, and a thread where no call runs, or a call with no module host (an object created without one, called without one), `Error(Status.INVALID_STATE)`. `backend` supplies the four. |
+| `SimCore` | The service `praenora.sim-core@0` ([sim-core-service.md](sim-core-service.md)): `describe() -> dict` and `simulate(request, model=None) -> dict`. `request` is a JSON-able dict, written as compact JSON; `model` is a `str` (written as UTF-8), a bytes-like object (passed as it is) or `None` (empty, for the kinds `composite` and `curated`). |
+| `ModelConversion` | The service `praenora.model-conversion@0` ([model-conversion-service.md](model-conversion-service.md)): `describe() -> dict` and `convert(options, source) -> (text, report)`. `options` is a JSON-able dict, `source` a `str` or a bytes-like object; `text` is the translated text, a `str`, and `report` a dict. |
 | `LogLevel` | `IntEnum`: `TRACE` 0, `DEBUG` 1, `INFO` 2, `WARN` 3, `ERROR` 4, `CRITICAL` 5 (the `PRAENORA_LOG_*` values of `abi.h`). |
 | `Status` | `IntEnum` of the 13 codes of `status.h`, `OK` 0 to `DATA_INVALID` 12, with the names of `PRAENORA_STATUS_*` without the prefix. |
 | `Error(code, message, details=None)` | An exception with `.code` (a `Status`, or an integer for a module-defined code from 10000), `.message` and `.details`. |
 | `Cancelled(message="cancelled")` | An `Error` with the code `Status.CANCELLED`; raise it when `host.cancel_requested()` is true. |
 
 Documents are dicts, lists, strings, numbers, booleans and `None`: what JSON holds.
+
+A service function that fails raises `Cancelled` for `CANCELLED` and otherwise `Error`, whose
+`code` is the status the function returned. Its `message` and `details` are those of the
+service's error document when it is a JSON object that has them (`details` only when it is an
+object); otherwise the message names the function (`praenora.sim-core.simulate`) and the status,
+and `details` is `None`. A module that lets the error propagate fails its call with the service's
+code, message and details, whose `service` member names the service, as a native module that
+returns them. Before the service is called, a request or options that JSON cannot hold, and a
+lone surrogate in a `str` anywhere in the request, the options, the model or the source, raise
+`Error(Status.INVALID_ARGUMENT)`; a model that is not a `str`, a bytes-like object or `None`, or
+a source that is not a `str` or a bytes-like object (`None` included), raises `TypeError`. A
+result that is not JSON, or text that is not UTF-8, raises `Error(Status.INTERNAL)`. A service's
+table lasts as long as the process, so a `SimCore` or `ModelConversion` stays valid: a module
+gets it once, in its constructor, keeps it, and hands it to no other module's code. Neither
+pickles (`TypeError`): a table means nothing in another process.
 
 The runtime creates a module's object through the class: `Module._praenora_adapter(args)`, a class
 method that module code never calls or overrides, with `args` `{"create": <create document>}`,
@@ -145,10 +162,20 @@ set), and one above 16 MiB with `Error(Status.RESOURCE_EXHAUSTED)`; a tuple come
 list. A document the kit would send that JSON cannot hold (a parameter or an input of a test)
 raises the JSON writer's `TypeError` or `ValueError`.
 
-- `FakeHost(cancel_after=None)` implements the host's three methods and records each log record in
-  `logs`, a list of `(level, message)`. After `cancel_after` polls of `cancel_requested()` it
-  reports cancellation (never, when `None`). It answers alike on every thread, where the runtime's
-  host acts only for the call that runs on the calling thread
+- `FakeHost(cancel_after=None, services=None)` implements the host's four methods and records each
+  log record in `logs`, a list of `(level, message)`. After `cancel_after` polls of
+  `cancel_requested()` it reports cancellation (never, when `None`). `services` maps the keys
+  `"praenora.sim-core@0"` and `"praenora.model-conversion@0"` (another key raises `ValueError`)
+  to fake services, objects with the methods of `SimCore` or `ModelConversion`; `get_service`
+  returns a `SimCore` or `ModelConversion` that calls the fake for a key that `services` holds,
+  and `None` for one it lacks, as for a service without a provider. Each call reaches the fake as
+  the runtime makes it: the request or options written as JSON and read back (a tuple arrives as a
+  list), so one that JSON cannot hold fails with `Error(Status.INVALID_ARGUMENT)` before the fake
+  is called, and the model or source as the bytes the provider gets (`b""` for a model of
+  `None`). The fake's results are written as JSON and read back too (`Error(Status.INTERNAL)` when
+  JSON cannot hold them), `convert` returning `(text, report)` with `text` a `str` or UTF-8 bytes;
+  an exception the fake raises reaches the module as it is. `FakeHost` answers alike on every
+  thread, where the runtime's host acts only for the call that runs on the calling thread
   ([Threading, records and cancellation](#threading-records-and-cancellation)).
 - `ModuleDriver(cls, parameters=None, step="s", seed=1, host=None, capability=None, module=None,
   time=None, directories=None)` builds the documents as the runtime does. The create document's
@@ -314,6 +341,18 @@ the message and in `details.method`. `release_object(object)` drops the object;
   `praenora.sdk.Cancelled`. A call that never polls runs to its end; in a module host, a call that
   outlives its deadline is ended by killing the module host
   ([process-isolation.md](process-isolation.md)).
+- Service calls act for the call that runs on the thread too. `Host.get_service` asks the
+  `get_service` of that call's host, and `SimCore.simulate` and `ModelConversion.convert` pass the
+  service that host, whichever call the service was got in, so the provider's records and its
+  polls of the cancel flag are the call's. On a thread where no call runs (one that module code
+  started), and during a call that has no module host (the object was created with a NULL `host`
+  and is called without one), `get_service` raises `Error(Status.INVALID_STATE)`, and a service
+  got earlier passes a NULL host (no records, no cancellation). The core calls the host's
+  `get_service` and every function of a table with the interpreter's lock released, as it calls
+  the host's callbacks: a provider implemented in Python takes the lock on the same thread to run
+  its code, and other Python threads run during a simulation. That provider's call, made through
+  the core on the module's thread, nests in the module's call, and the module's call goes on with
+  its own host once it returns.
 
 ### Errors
 
@@ -350,7 +389,9 @@ nothing else; their one top-level entry is the top-level package of the class (`
 on the import path of every module of the process ([create_object](#create_object), step 3). The
 manifest requires `praenora.python@0.0`, first in `requires.services`, so a step
 of a Python module that no provider serves is refused by validation (`SERVICE_UNAVAILABLE` at
-`/requires/services/0`). The
+`/requires/services/0`). The services the module declares besides follow it; of those, its Python
+code can call only `praenora.sim-core@0` and `praenora.model-conversion@0`, through
+`Host.get_service` ([The Python package `praenora.sdk`](#the-python-package-praenorasdk)). The
 [module developer guide](../module-developer-guide.md#modules-in-python) describes the class, the
 function and the layout.
 
@@ -480,9 +521,25 @@ Before it serves calls, the core:
 1. puts `sdk_dir` first on `sys.path`, before the environment's own entries, so that the
    environment cannot hide `praenora.sdk` (`praenora` stays a namespace package), and checks that
    `praenora.sdk` was imported from it (`PRAENORA_STATUS_DATA_INVALID` otherwise);
-2. creates the module `praenora.sdk._native` (`log(level, message)`, `log_enabled(level)` and
-   `cancel_requested()`, which act for the call that runs on the calling thread), puts it in
-   `sys.modules` and gives it to `praenora.sdk._runtime.install()`;
+2. creates the module `praenora.sdk._native`, puts it in `sys.modules` and gives it to
+   `praenora.sdk._runtime.install()`. Its functions act for the call that runs on the calling
+   thread: `log(level, message)`, `log_enabled(level)` and `cancel_requested()`;
+   `get_service(name, major) -> (kind, value)`, which asks the call's host for the table of
+   `praenora.sim-core@0` or `praenora.model-conversion@0` (another name or major raises
+   `ValueError`) and reports `(0, None)` when no call runs on the thread or the call has no module
+   host, so that there is no host to ask, `(1, None)` when the host has no `get_service` or it
+   returns NULL, `(2, reason)` when the table cannot be used (its `header.abi_major` is not the
+   service's major, its `header.reserved` is not 0, its `header.struct_size` is below the v0.0
+   table's size or one of its functions is NULL) and
+   `(3, table)` otherwise, `table` a capsule of the table; and the functions of the tables,
+   `sim_core_describe(table) -> (status, out)`,
+   `sim_core_simulate(table, request, model) -> (status, result, error)`,
+   `model_conversion_describe(table) -> (status, out)` and
+   `model_conversion_convert(table, options, source) -> (status, text, report, error)`, whose
+   arguments and results other than the table and the status are `bytes`, and which raise
+   `TypeError` for a table of the other service or another object. The `praenora.sdk` classes
+   `Host`, `SimCore` and `ModelConversion` check the arguments, write and read the documents and
+   raise the errors ([The Python package](#the-python-package-praenorasdk));
 3. calls `praenora.sdk._runtime.capture_output()` ([Output and logging](#output-and-logging)) and
    `configure_children()` ([Child processes](#child-processes)), which fails the start when it
    finds no `praenora.sdk._child_main`: the children would print to standard output.

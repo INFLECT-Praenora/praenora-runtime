@@ -505,6 +505,339 @@ class CoreHooksTest(unittest.TestCase):
         self.assertIn("praenora.sdk._child_main", str(raised.exception))
 
 
+SIM_CORE = "praenora.sim-core"
+MODEL_CONVERSION = "praenora.model-conversion"
+
+
+class FakeServiceNative(FakeNative):
+    """Stands for the core's native module with its service functions: records each call and
+    returns what the test set in lookup and results."""
+
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+        self.lookup = (3, "capsule")
+        self.results = {
+            "sim_core_describe": (0, b'{"service":"praenora.sim-core"}'),
+            "sim_core_simulate": (0, b'{"results":{}}', b""),
+            "model_conversion_describe": (0, b'{"service":"praenora.model-conversion"}'),
+            "model_conversion_convert": (0, b"text", b'{"warnings":[]}', b""),
+        }
+
+    def get_service(self, name, major):
+        self.calls.append(("get_service", name, major))
+        return self.lookup
+
+    def _call(self, function, *arguments):
+        self.calls.append((function,) + arguments)
+        return self.results[function]
+
+    def sim_core_describe(self, capsule):
+        return self._call("sim_core_describe", capsule)
+
+    def sim_core_simulate(self, capsule, request, model):
+        return self._call("sim_core_simulate", capsule, request, model)
+
+    def model_conversion_describe(self, capsule):
+        return self._call("model_conversion_describe", capsule)
+
+    def model_conversion_convert(self, capsule, options, source):
+        return self._call("model_conversion_convert", capsule, options, source)
+
+
+class ServicesTest(unittest.TestCase):
+    """Host.get_service, SimCore and ModelConversion inside the core, with a fake native
+    module."""
+
+    def setUp(self):
+        self.native = FakeServiceNative()
+        self.saved = _runtime._native
+        _runtime._native = self.native
+        self.host = sdk.Host(_runtime.backend())
+
+    def tearDown(self):
+        _runtime._native = self.saved
+
+    def assert_error(self, code, call, *arguments):
+        with self.assertRaises(sdk.Error) as caught:
+            call(*arguments)
+        self.assertEqual(caught.exception.code, code)
+        return caught.exception
+
+    def sim_core(self):
+        return self.host.get_service(SIM_CORE, 0)
+
+    def model_conversion(self):
+        return self.host.get_service(MODEL_CONVERSION, 0)
+
+    def test_exported(self):
+        self.assertIn("SimCore", sdk.__all__)
+        self.assertIn("ModelConversion", sdk.__all__)
+
+    def test_unsupported_pairs(self):
+        for name, major in (("praenora.python", 0), ("praenora.simulation", 0), (SIM_CORE, 1),
+                            ("x", 0)):
+            error = self.assert_error(sdk.Status.UNSUPPORTED, self.host.get_service, name, major)
+            self.assertIn("%s@%d" % (name, major), error.message)
+            self.assertIn("praenora.sim-core@0", error.message)
+            self.assertIn("praenora.model-conversion@0", error.message)
+        self.assertEqual(self.native.calls, [])
+
+    def test_argument_types(self):
+        with self.assertRaises(TypeError):
+            self.host.get_service(SIM_CORE.encode(), 0)
+        for major in (True, 0.0, "0", None):
+            with self.assertRaises(TypeError):
+                self.host.get_service(SIM_CORE, major)
+        with self.assertRaises(ValueError):
+            self.host.get_service(SIM_CORE, -1)
+        self.assertEqual(self.native.calls, [])
+
+    def test_kinds(self):
+        self.native.lookup = (0, None)
+        error = self.assert_error(sdk.Status.INVALID_STATE, self.sim_core)
+        self.assertIn(SIM_CORE, error.message)
+        self.assertIn("no call with a module host runs on this thread", error.message)
+        self.native.lookup = (1, None)
+        self.assertIsNone(self.sim_core())
+        self.native.lookup = (2, "the table's abi_major is 1")
+        error = self.assert_error(sdk.Status.UNSUPPORTED, self.model_conversion)
+        self.assertIn("the table's abi_major is 1", error.message)
+        self.native.lookup = (3, "capsule")
+        self.assertIsInstance(self.sim_core(), sdk.SimCore)
+        self.assertIsInstance(self.model_conversion(), sdk.ModelConversion)
+        self.assertEqual(self.native.calls, [("get_service", SIM_CORE, 0)] * 2
+                         + [("get_service", MODEL_CONVERSION, 0), ("get_service", SIM_CORE, 0),
+                            ("get_service", MODEL_CONVERSION, 0)])
+
+    def test_simulate_encoding(self):
+        sim_core = self.sim_core()
+        request = {"model": {"kind": "sbml"}}
+        for model, sent in (("\u00e9", "\u00e9".encode()), (b"\xff", b"\xff"), (None, b""),
+                            (bytearray(b"ab"), b"ab"), (memoryview(b"cd"), b"cd")):
+            self.assertEqual(sim_core.simulate(request, model), {"results": {}})
+            call = self.native.calls[-1]
+            self.assertEqual(call, ("sim_core_simulate", "capsule",
+                                    b'{"model":{"kind":"sbml"}}', sent))
+            self.assertIs(type(call[3]), bytes)
+        self.assertEqual(sim_core.simulate({"t": "caf\u00e9"})["results"], {})
+        self.assertEqual(self.native.calls[-1][2:], ('{"t":"caf\u00e9"}'.encode(), b""))
+        self.assertEqual(sim_core.describe(), {"service": SIM_CORE})
+        self.assertEqual(self.native.calls[-1], ("sim_core_describe", "capsule"))
+
+    def test_errors(self):
+        sim_core = self.sim_core()
+        document = b'{"code":12,"message":"m","details":{"service":"praenora.sim-core"}}'
+        self.native.results["sim_core_simulate"] = (12, b"", document)
+        error = self.assert_error(sdk.Status.DATA_INVALID, sim_core.simulate, {})
+        self.assertIs(type(error), sdk.Error)
+        self.assertEqual((error.message, error.details), ("m", {"service": SIM_CORE}))
+        # The returned status is the code, whatever the document says.
+        self.native.results["sim_core_simulate"] = (5, b"", document)
+        self.assertEqual(self.assert_error(sdk.Status.UNSUPPORTED, sim_core.simulate, {}).message,
+                         "m")
+        self.native.results["sim_core_simulate"] = (
+            7, b"", b'{"code":7,"message":"stopped","details":{"service":"praenora.sim-core"}}')
+        with self.assertRaises(sdk.Cancelled) as caught:
+            sim_core.simulate({})
+        self.assertEqual((caught.exception.code, caught.exception.message),
+                         (sdk.Status.CANCELLED, "stopped"))
+        self.assertEqual(caught.exception.details, {"service": SIM_CORE})
+        # Details that are not an object are dropped.
+        self.native.results["sim_core_simulate"] = (
+            12, b"", b'{"code":12,"message":"m","details":[1]}')
+        self.assertIsNone(self.assert_error(12, sim_core.simulate, {}).details)
+        for unreadable in (b"not json", b"", b"\xff", b"[1]", b'{"details":{"a":1}}'):
+            self.native.results["sim_core_simulate"] = (9, b"", unreadable)
+            error = self.assert_error(sdk.Status.IO_ERROR, sim_core.simulate, {})
+            self.assertIn("praenora.sim-core.simulate", error.message)
+            self.assertIn("9", error.message)
+            if unreadable != b'{"details":{"a":1}}':
+                self.assertIsNone(error.details)
+        # describe has no error document.
+        self.native.results["sim_core_describe"] = (10, b"")
+        error = self.assert_error(sdk.Status.INTERNAL, sim_core.describe)
+        self.assertIn("praenora.sim-core.describe", error.message)
+        conversion = self.model_conversion()
+        self.native.results["model_conversion_convert"] = (
+            12, b"", b"", b'{"code":12,"message":"bad source","details":{"line":3}}')
+        error = self.assert_error(sdk.Status.DATA_INVALID, conversion.convert, {}, "x")
+        self.assertEqual((error.message, error.details), ("bad source", {"line": 3}))
+        self.native.results["model_conversion_describe"] = (6, b"")
+        error = self.assert_error(sdk.Status.RESOURCE_EXHAUSTED, conversion.describe)
+        self.assertIn("praenora.model-conversion.describe", error.message)
+
+    def test_bad_arguments(self):
+        sim_core = self.sim_core()
+        for request in ({"x": float("nan")}, {"x": {1, 2}}, {"x": "\ud800"}, {"x": Opaque()}):
+            self.assert_error(sdk.Status.INVALID_ARGUMENT, sim_core.simulate, request)
+        error = self.assert_error(sdk.Status.INVALID_ARGUMENT, sim_core.simulate, {}, "\ud800")
+        self.assertIn("model", error.message)
+        for model in (5, {"kind": "sbml"}):
+            with self.assertRaises(TypeError):
+                sim_core.simulate({}, model)
+        conversion = self.model_conversion()
+        self.assert_error(sdk.Status.INVALID_ARGUMENT, conversion.convert, {"x": float("inf")},
+                          "")
+        error = self.assert_error(sdk.Status.INVALID_ARGUMENT, conversion.convert, {}, "\udfff")
+        self.assertIn("source", error.message)
+        with self.assertRaises(TypeError):
+            conversion.convert({}, None)
+        self.assertEqual([call[0] for call in self.native.calls], ["get_service"] * 2)
+
+    def test_bad_results(self):
+        sim_core = self.sim_core()
+        self.native.results["sim_core_simulate"] = (0, b"{", b"")
+        error = self.assert_error(sdk.Status.INTERNAL, sim_core.simulate, {})
+        self.assertIn("praenora.sim-core.simulate", error.message)
+        self.native.results["sim_core_describe"] = (0, b"\xff")
+        self.assert_error(sdk.Status.INTERNAL, sim_core.describe)
+        self.native.results["sim_core_simulate"] = (0, b'{"x":NaN}', b"")
+        self.assert_error(sdk.Status.INTERNAL, sim_core.simulate, {})
+        conversion = self.model_conversion()
+        self.native.results["model_conversion_convert"] = (0, b"\xff", b"{}", b"")
+        error = self.assert_error(sdk.Status.INTERNAL, conversion.convert, {}, "")
+        self.assertIn("praenora.model-conversion.convert", error.message)
+        self.native.results["model_conversion_convert"] = (0, b"text", b"[", b"")
+        self.assert_error(sdk.Status.INTERNAL, conversion.convert, {}, "")
+
+    def test_convert(self):
+        conversion = self.model_conversion()
+        options = {"from": "sbml", "to": "antimony"}
+        self.assertEqual(conversion.convert(options, "<sbml/>"), ("text", {"warnings": []}))
+        self.assertEqual(self.native.calls[-1],
+                         ("model_conversion_convert", "capsule",
+                          b'{"from":"sbml","to":"antimony"}', b"<sbml/>"))
+        self.native.results["model_conversion_convert"] = (
+            0, "caf\u00e9".encode(), b'{"warnings":["w"]}', b"")
+        self.assertEqual(conversion.convert(options, b"\xff"),
+                         ("caf\u00e9", {"warnings": ["w"]}))
+        self.assertEqual(self.native.calls[-1][3], b"\xff")
+        self.assertEqual(conversion.describe(), {"service": MODEL_CONVERSION})
+
+    def test_not_picklable(self):
+        for service in (self.sim_core(), self.model_conversion()):
+            with self.assertRaises(TypeError):
+                pickle.dumps(service)
+
+
+class NullBackendServicesTest(unittest.TestCase):
+    def test_null_backend_has_none(self):
+        self.assertIsNone(_runtime.native())
+        host = sdk.Host(_runtime.backend())
+        self.assertIsNone(host.get_service(SIM_CORE, 0))
+        self.assertIsNone(host.get_service(MODEL_CONVERSION, 0))
+        with self.assertRaises(sdk.Error) as caught:
+            host.get_service("praenora.simulation", 0)
+        self.assertEqual(caught.exception.code, sdk.Status.UNSUPPORTED)
+
+
+class FakeSimCore:
+    """A fake of praenora.sim-core@0 for the test kit: keeps what it is given."""
+
+    def __init__(self):
+        self.calls = []
+        self.error = None
+
+    def describe(self):
+        return {"service": SIM_CORE, "model_kinds": ("sbml",)}
+
+    def simulate(self, request, model=None):
+        self.calls.append((request, model))
+        if self.error is not None:
+            raise self.error
+        return {"results": {"t": (0.0, 1.0)}}
+
+
+class FakeModelConversion:
+    def describe(self):
+        return {"service": MODEL_CONVERSION}
+
+    def convert(self, options, source):
+        return "converted " + source.decode(), {"warnings": (), "options": options}
+
+
+class UsesSimCore(sdk.Module):
+    """A module of the tests that gets the service once and calls it in invoke."""
+
+    def __init__(self, context):
+        super().__init__(context)
+        self.sim_core = context.host.get_service(SIM_CORE, 0)
+        self.conversion = context.host.get_service(MODEL_CONVERSION, 0)
+
+    def invoke(self, document):
+        result = self.sim_core.simulate({"duration": document["inputs"]["d"]["data"]}, "model")
+        return {"outputs": {"y": {"data": result["results"]}},
+                "conversion": self.conversion is None}
+
+
+class FakeHostServicesTest(unittest.TestCase):
+    def test_fake_services(self):
+        fake = FakeSimCore()
+        host = testing.FakeHost(services={"praenora.sim-core@0": fake})
+        sim_core = sdk.Host(host).get_service(SIM_CORE, 0)
+        self.assertIsInstance(sim_core, sdk.SimCore)
+        result = sim_core.simulate({"times": (1, 2)}, "\u00e9")
+        self.assertEqual(result, {"results": {"t": [0.0, 1.0]}})
+        self.assertEqual(fake.calls, [({"times": [1, 2]}, "\u00e9".encode())])
+        sim_core.simulate({})
+        self.assertEqual(fake.calls[-1], ({}, b""))
+        self.assertEqual(sim_core.describe(), {"service": SIM_CORE, "model_kinds": ["sbml"]})
+        # The fake's errors pass through as they are.
+        for error in (sdk.Error(sdk.Status.DATA_INVALID, "bad", {"service": SIM_CORE}),
+                      sdk.Cancelled()):
+            fake.error = error
+            with self.assertRaises(sdk.Error) as caught:
+                sim_core.simulate({})
+            self.assertIs(caught.exception, error)
+        fake.error = None
+        # A request that JSON cannot hold fails as in a run, before the fake is called.
+        calls = len(fake.calls)
+        with self.assertRaises(sdk.Error) as caught:
+            sim_core.simulate({"x": {1, 2}})
+        self.assertEqual(caught.exception.code, sdk.Status.INVALID_ARGUMENT)
+        self.assertEqual(len(fake.calls), calls)
+        # A key the host lacks: None, as for a service without a provider.
+        self.assertIsNone(sdk.Host(host).get_service(MODEL_CONVERSION, 0))
+        with self.assertRaises(TypeError):
+            pickle.dumps(sim_core)
+
+    def test_fake_conversion_and_results(self):
+        host = testing.FakeHost(services={"praenora.model-conversion@0": FakeModelConversion()})
+        conversion = sdk.Host(host).get_service(MODEL_CONVERSION, 0)
+        self.assertIsInstance(conversion, sdk.ModelConversion)
+        self.assertEqual(conversion.convert({"to": ("antimony",)}, "x"),
+                         ("converted x", {"warnings": [], "options": {"to": ["antimony"]}}))
+        self.assertEqual(conversion.describe(), {"service": MODEL_CONVERSION})
+        self.assertIsNone(sdk.Host(host).get_service(SIM_CORE, 0))
+
+        class BadResult(FakeSimCore):
+            def simulate(self, request, model=None):
+                return {"x": float("nan")}
+
+        sim_core = sdk.Host(testing.FakeHost(services={"praenora.sim-core@0": BadResult()}))
+        with self.assertRaises(sdk.Error) as caught:
+            sim_core.get_service(SIM_CORE, 0).simulate({})
+        self.assertEqual(caught.exception.code, sdk.Status.INTERNAL)
+
+    def test_keys_are_the_two_services(self):
+        self.assertIsNone(sdk.Host(testing.FakeHost()).get_service(SIM_CORE, 0))
+        for key in ("praenora.simulation@0", "praenora.sim-core@1", "praenora.sim-core"):
+            with self.assertRaises(ValueError):
+                testing.FakeHost(services={key: FakeSimCore()})
+
+    def test_driver_hands_the_services_to_the_module(self):
+        fake = FakeSimCore()
+        host = testing.FakeHost(services={"praenora.sim-core@0": fake})
+        driver = testing.ModuleDriver(UsesSimCore, host=host)
+        driver.create()
+        driver.initialize()
+        result = driver.invoke({"d": 2.0})
+        self.assertEqual(result["outputs"]["y"]["data"], {"t": [0.0, 1.0]})
+        self.assertTrue(result["conversion"])
+        self.assertEqual(fake.calls, [({"duration": 2.0}, b"model")])
+
+
 class ErrorTest(unittest.TestCase):
     def test_error_carries_code_and_details(self):
         error = sdk.Error(sdk.Status.DATA_INVALID, "bad data", {"path": "x"})

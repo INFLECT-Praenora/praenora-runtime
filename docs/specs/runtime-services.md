@@ -382,13 +382,18 @@ are refused without calling the provider (below). Nothing in the contract of the
   counted (`describe` from a thread of the module's own, or a handle whose step's instance is
   gone). So a handle that one step's instance made and another step's call uses on its thread is
   charged to the step that called it.
+- **Nested calls.** A forwarded call's time leaves out the forwarded calls and the `get_service`
+  lookups made inside it on the same thread (a Python module's `praenora.python.call` that calls
+  `praenora.sim-core.simulate`): each service's `total_ns` holds its own time, the calls are counted
+  as they are, and the timing profile's spans keep their whole durations, nested.
 - **Lookups.** Each `get_service` of an instance is timed and counted per service key, whether a
   table is returned or not, and whatever the service: the timed services' keys always, and at most
   64 other keys per step, each of a name of at most 256 bytes, the first ones that come; a lookup of
   a longer name, or of a new key beyond them, is not counted. The step's module host's timing
   reports share these caps with its lookups
   ([process-isolation.md](process-isolation.md#timing-reports)). A lookup's time is in no call's
-  `services_ns`: during a call, it stays in the module's own time (`module_ns`).
+  `services_ns`: during a call, it stays in the module's own time (`module_ns`), also when it is
+  made inside a forwarded call, whose time leaves it out (above).
 - **Cost.** Two readings of the steady clock and a few atomic additions per call; with a timing
   profile, the call's event is also kept under a short lock. No lock is held while a provider's
   function runs.

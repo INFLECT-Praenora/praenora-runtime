@@ -127,6 +127,16 @@ paths of its parameters, and a work directory of its own, below `work/` in the o
 the restricted sandbox profile. Verified on macOS arm64 locally; not yet verified on Linux, on
 Windows or by CI.
 
+Then Python modules that call runtime services, proposed
+([ADR-0051](docs/adr/ADR-0051-python-modules-call-runtime-services.md),
+[docs/specs/python-service.md](docs/specs/python-service.md#the-python-package-praenorasdk)): a
+Python module gets the simulation core service `praenora.sim-core@0` or the model conversion
+service `praenora.model-conversion@0` from its host, `context.host.get_service(name, 0)`, and calls
+it with dicts and text, in the runtime's process or in a module host; its calls are timed and its
+providers fingerprinted as a native module's are, and the time of a service call made inside
+another counts once. Verified on macOS arm64 locally; not yet verified on Linux, on Windows or by
+CI.
+
 ## Quick start
 
 You need CMake 3.24 or newer, Ninja (Visual Studio 2022 on Windows), a C++17 compiler and the

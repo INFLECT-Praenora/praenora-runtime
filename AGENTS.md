@@ -52,6 +52,9 @@ linked:
 - The directories of a module: a base for the relative paths of its parameters and a work
   directory of its own for each step, Proposed
   ([protocol.md](docs/specs/protocol.md#create-document)).
+- Python modules that call the runtime services `praenora.sim-core@0` and
+  `praenora.model-conversion@0` through `praenora.sdk`, Proposed
+  ([python-service.md](docs/specs/python-service.md#the-python-package-praenorasdk)).
 
 What is verified where: [docs/platforms.md](docs/platforms.md#verification-status) and
 [docs/releasing.md](docs/releasing.md#what-the-runs-verified). What is still open:

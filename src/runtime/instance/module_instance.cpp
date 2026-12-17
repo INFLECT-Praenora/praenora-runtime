@@ -306,7 +306,9 @@ const void* PRAENORA_CALL host_get_service(void* context, const char* name, std:
             table = forwarding;
         }
         log_lookup(*host, service, major, table != nullptr);
-        host->timing->add_lookup(service, major, start, Clock::now(), table != nullptr,
+        const Clock::time_point end = Clock::now();
+        leave_out_of_open_call(start, end);
+        host->timing->add_lookup(service, major, start, end, table != nullptr,
                                  CurrentCall::current() != host->timing.get());
         return table;
     } catch (...) {

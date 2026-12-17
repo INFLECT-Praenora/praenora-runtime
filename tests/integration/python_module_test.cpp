@@ -9,10 +9,14 @@
 // restricted sandbox profile in module hosts; and child processes of a spawn pool. And the fixture
 // provider test-python-echo, whose table of test.echo@0 is implemented by a Python class, serving
 // the fixture module fx-service: in a run, in a module host, with its sources edited after the
-// build, and beside the provider python in one interpreter; and, when the roadrunner provider is
-// built too, a roadrunner step beside a Python step that simulates with the environment's
-// roadrunner package, in one process. Some tests run the praenora tool as a child process
-// (PRAENORA_TEST_TOOL). Built with PRAENORA_WITH_PYTHON_ENVIRONMENT only.
+// build, and beside the provider python in one interpreter; the fixture module fx-py-service,
+// which calls praenora.sim-core@0 and praenora.model-conversion@0 through Host.get_service,
+// served by the fixture providers test-sim-core and test-conversion, in the runtime's process and
+// in a module host: the providers' results, a service that did not resolve, a service's failure, a
+// cancelled service call and the time of the nested service calls; and, when the roadrunner
+// provider is built too, a roadrunner step beside a Python step that simulates with the
+// environment's roadrunner package, in one process. Some tests run the praenora tool as a child
+// process (PRAENORA_TEST_TOOL). Built with PRAENORA_WITH_PYTHON_ENVIRONMENT only.
 #include <praenora/runtime/error.hpp>
 #include <praenora/runtime/options.hpp>
 #include <praenora/runtime/runtime.hpp>
@@ -20,6 +24,7 @@
 #include <praenora/runtime/workflow.hpp>
 
 #include "module_fixtures.hpp"
+#include "provider_fixtures.hpp"
 #include "sandbox_support.hpp"
 #include "temp_dir.hpp"
 #include "test_support.hpp"
@@ -1115,6 +1120,288 @@ TEST(PythonModuleRun, ClassNotAModuleFailsCreate) {
     EXPECT_TRUE(contains(message, "AttributeError")) << message;
     EXPECT_TRUE(contains(message, "_praenora_adapter")) << message;
     EXPECT_TRUE(details.at("cause").at("details").at("traceback").is_array());
+}
+
+namespace {
+
+// options_logging_to(), with the fixture providers test-sim-core and test-conversion as the
+// provider paths. They come before the build tree's installation directory, which holds the
+// provider sim-core (and antimony, in a build with it), so they serve both services of
+// fx-py-service in every build.
+RuntimeOptions service_options_logging_to(const fs::path& log_file) {
+    RuntimeOptions options = options_logging_to(log_file);
+    for (const char* name : {"test-sim-core", "test-conversion"}) {
+        options.provider_paths.push_back(utf8(praenora::test::fixture_provider_dir(name)));
+    }
+    return options;
+}
+
+// The services of a step of fx-py-service: praenora.python@0 and the two it declares optional,
+// served by the fixture providers (service_options_logging_to()).
+json service_keys() {
+    return json::array({"praenora.model-conversion@0", "praenora.python@0", "praenora.sim-core@0"});
+}
+
+// Checks the result of test-sim-core for fx-py-service's default request: the composite
+// test.decay, y(t) = 10 exp(-0.1 t) at t = 0, 1, ..., 10, with the engine test-exact.
+void expect_decay_result(const json& data) {
+    ASSERT_TRUE(data.is_object()) << data.dump();
+    const json& results = data.at("results");
+    ASSERT_EQ(results.at("time").size(), 11u) << data.dump();
+    ASSERT_EQ(results.at("y").size(), 11u) << data.dump();
+    for (int i = 0; i <= 10; ++i) {
+        const double expected = 10.0 * std::exp(-0.1 * i);
+        EXPECT_EQ(results.at("time").at(i).get<double>(), static_cast<double>(i)) << data.dump();
+        EXPECT_NEAR(results.at("y").at(i).get<double>(), expected, 1e-12 * expected) << data.dump();
+    }
+    EXPECT_EQ(data.at("engine"), "test-exact") << data.dump();
+    EXPECT_EQ(data.at("settings").at("model_kind"), "composite") << data.dump();
+    EXPECT_EQ(data.at("verification").at("passed"), true) << data.dump();
+}
+
+// A step `id` of fx-py-service with `parameters` (a JSON object).
+std::string service_step(const std::string& id, const json& parameters) {
+    return step(id, "fx-py-service", parameters.dump());
+}
+
+// The duration of a complete event of the timing profile in nanoseconds: its `dur`, microseconds
+// with three fractional digits, from whole nanoseconds.
+std::int64_t duration_ns(const json& event) {
+    return static_cast<std::int64_t>(std::llround(event.at("dur").get<double>() * 1000.0));
+}
+
+} // namespace
+
+// fx-py-service simulates through test-sim-core, in the runtime's process and in a module host:
+// each tick outputs the provider's result for the composite test.decay, the run record names the
+// service and its provider, the step's services list it, and both modes give the same outputs and
+// fingerprint.
+TEST(PythonServiceRun, SimulatesThroughSimCore) {
+    ScratchDir dir;
+    const std::string config = write_config(dir.path(), "test.single", "run: { ticks: 2 }\n",
+                                            service_step("a", {{"action", "simulate"}}));
+    std::map<IsolationMode, fs::path> outs;
+    for (const IsolationMode mode : modes()) {
+        SCOPED_TRACE(name_of(mode));
+        const Runtime runtime(
+            service_options_logging_to(dir.path() / (std::string(name_of(mode)) + ".log")));
+        outs[mode] = dir.path() / name_of(mode);
+        ASSERT_TRUE(run_to_completion(runtime, config, outs[mode], mode));
+        const std::vector<json> data = results(outs[mode]);
+        ASSERT_EQ(data.size(), 2u);
+        for (const json& tick : data) {
+            expect_decay_result(tick);
+        }
+        const json record = run_record(outs[mode]);
+        const json& reproducibility = record.at("reproducibility");
+        EXPECT_EQ(reproducibility.at("steps").at("a").at("services"), service_keys());
+        const json& service = reproducibility.at("services").at("praenora.sim-core@0");
+        EXPECT_EQ(service.at("provider").at("name"), "test-sim-core");
+        EXPECT_EQ(service.at("engine"),
+                  json({{"name", "test-sim-core-engine"}, {"version", "1.0.0"}}));
+    }
+#ifndef _WIN32
+    const fs::path& in_process = outs.at(IsolationMode::in_process);
+    const fs::path& process = outs.at(IsolationMode::process);
+    EXPECT_EQ(read_text(in_process / "outputs" / "result.jsonl"),
+              read_text(process / "outputs" / "result.jsonl"));
+    EXPECT_EQ(run_record(in_process).at("fingerprint"), run_record(process).at("fingerprint"));
+#endif
+}
+
+// fx-py-service converts a test-decay-text source to test-decay through test-conversion, in the
+// runtime's process and in a module host: the translated text, canonical JSON with every number a
+// double, and the report.
+TEST(PythonServiceRun, ConvertsThroughModelConversion) {
+    ScratchDir dir;
+    const json parameters = {{"action", "convert"},
+                             {"options", {{"from", "test-decay-text"}, {"to", "test-decay"}}},
+                             {"source", "# a comment\nstate x 8\nparameter k_x 0.5\n"}};
+    const std::string config = write_config(dir.path(), "test.single", "run: { ticks: 1 }\n",
+                                            service_step("a", parameters));
+    const json expected = {
+        {"text", json({{"parameters", {{"k_x", 0.5}}}, {"states", {{"x", 8.0}}}}).dump()},
+        {"report",
+         {{"from", "test-decay-text"},
+          {"to", "test-decay"},
+          {"module", "main"},
+          {"warnings", json::array()}}}};
+    for (const IsolationMode mode : modes()) {
+        SCOPED_TRACE(name_of(mode));
+        const Runtime runtime(
+            service_options_logging_to(dir.path() / (std::string(name_of(mode)) + ".log")));
+        const fs::path out = dir.path() / name_of(mode);
+        ASSERT_TRUE(run_to_completion(runtime, config, out, mode));
+        EXPECT_EQ(results(out), (std::vector<json>{expected}));
+        const json record = run_record(out);
+        const json& reproducibility = record.at("reproducibility");
+        EXPECT_EQ(reproducibility.at("steps").at("a").at("services"), service_keys());
+        EXPECT_EQ(reproducibility.at("services")
+                      .at("praenora.model-conversion@0")
+                      .at("provider")
+                      .at("name"),
+                  "test-conversion");
+    }
+}
+
+// An optional service that no provider serves to the run: get_service returns None, and
+// fx-py-service outputs {"missing": true}, for each service, in the runtime's process and in a
+// module host. The build tree's installation directory holds the provider sim-core (and antimony,
+// in a build with it), so a provider path first holds a copy of test-echo under each of those
+// names, which shadows the installation's provider of that name and offers test.echo@0 only.
+TEST(PythonServiceRun, MissingOptionalServiceIsNone) {
+    ScratchDir dir;
+    const fs::path shadows = dir.path() / "providers";
+    for (const std::string name : {"sim-core", "antimony"}) {
+        praenora::test::copy_fixture_provider("test-echo", shadows / name, [&](json& manifest) {
+            manifest["provider"]["name"] = name;
+        });
+    }
+    for (const std::string action : {"simulate", "convert"}) {
+        SCOPED_TRACE(action);
+        const fs::path config_dir = dir.path() / action;
+        const std::string config = write_config(config_dir, "test.single", "run: { ticks: 1 }\n",
+                                                service_step("a", {{"action", action}}));
+        for (const IsolationMode mode : modes()) {
+            SCOPED_TRACE(name_of(mode));
+            RuntimeOptions options =
+                options_logging_to(config_dir / (std::string(name_of(mode)) + ".log"));
+            options.provider_paths = {utf8(shadows)};
+            const Runtime runtime(options);
+            const fs::path out = config_dir / name_of(mode);
+            ASSERT_TRUE(run_to_completion(runtime, config, out, mode));
+            EXPECT_EQ(results(out), (std::vector<json>{json{{"missing", true}}}));
+            const json record = run_record(out);
+            const json& reproducibility = record.at("reproducibility");
+            EXPECT_EQ(reproducibility.at("steps").at("a").at("services"),
+                      json({"praenora.python@0"}));
+        }
+    }
+}
+
+// A request that test-sim-core refuses (an engine it does not have): the sdk.Error that simulate
+// raises propagates, and the step fails (STEP_FAILED) with the service's code, message and
+// details as the module's error, in the runtime's process and in a module host.
+TEST(PythonServiceRun, ServiceErrorFailsTheStep) {
+    ScratchDir dir;
+    const json request = {{"model", {{"kind", "composite"}, {"id", "test.decay"}}},
+                          {"duration", 10},
+                          {"interval", 1},
+                          {"engine", "no-such-engine"}};
+    const std::string config =
+        write_config(dir.path(), "test.single", "run: { ticks: 1 }\n",
+                     service_step("a", {{"action", "simulate"}, {"request", request}}));
+    for (const IsolationMode mode : modes()) {
+        SCOPED_TRACE(name_of(mode));
+        const Runtime runtime(
+            service_options_logging_to(dir.path() / (std::string(name_of(mode)) + ".log")));
+        const Error error = failure_of(runtime, config, mode);
+        EXPECT_EQ(error.code(), ErrorCode::STEP_FAILED) << error.what();
+        const json details = json::parse(error.details_json());
+        EXPECT_EQ(details.at("phase"), "invoke") << details.dump();
+        const json& cause = details.at("cause");
+        EXPECT_EQ(cause.at("code"), 5) << cause; // PRAENORA_STATUS_UNSUPPORTED
+        EXPECT_EQ(cause.at("message"),
+                  "praenora.sim-core: test-sim-core has no engine no-such-engine")
+            << cause;
+        EXPECT_EQ(cause.at("details").at("service"), "praenora.sim-core") << cause;
+        EXPECT_EQ(cause.at("details").at("reason"), "engine-not-installed") << cause;
+        EXPECT_EQ(cause.at("details").at("pointer"), "/engine") << cause;
+    }
+}
+
+// The invoke deadline passes while fx-py-service waits; it then calls simulate, in which
+// test-sim-core sees the cancellation through the host of the call and returns CANCELLED: the
+// sdk.Cancelled raised propagates, the call returns within the grace, so the step timed out
+// (STEP_TIMEOUT), and the module's error is the service's, CANCELLED, naming the service, in the
+// runtime's process and in a module host.
+TEST(PythonServiceRun, CancelledDuringTheServiceCall) {
+    ScratchDir dir;
+    const std::string config =
+        write_config(dir.path(), "test.single",
+                     "run:\n  ticks: 1\n  timeouts: { invoke: 300ms, cancel_grace: 10s }\n",
+                     service_step("a", {{"action", "wait-then-simulate"}}));
+    for (const IsolationMode mode : modes()) {
+        SCOPED_TRACE(name_of(mode));
+        const Runtime runtime(
+            service_options_logging_to(dir.path() / (std::string(name_of(mode)) + ".log")));
+        const auto start = Clock::now();
+        const Error error = failure_of(runtime, config, mode);
+        EXPECT_LT(Clock::now() - start, std::chrono::seconds(10));
+        EXPECT_EQ(error.code(), ErrorCode::STEP_TIMEOUT) << error.what();
+        const json cause = cause_of(error);
+        EXPECT_EQ(cause.at("code"), 7) << cause; // PRAENORA_STATUS_CANCELLED
+        EXPECT_EQ(cause.at("message"), "praenora.sim-core: the call was cancelled") << cause;
+        EXPECT_EQ(cause.at("details").at("service"), "praenora.sim-core") << cause;
+    }
+}
+
+// The time of a Python step that calls praenora.sim-core@0, with a timing profile, in the
+// runtime's process and in a module host: the service is listed with one call per tick, its time
+// and the lookup that the class made in __init__ (during create, inside praenora.python's
+// create_object); the profile holds a praenora.sim-core.simulate span per tick. The sim-core calls
+// are made inside praenora.python.call, on the same thread, so their time counts once: the python
+// and sim-core totals together are not above the step's calls (the `call` part of each invoke and
+// the lifecycle calls), and, with the lookup's time, not above the whole spans of the python calls
+// in the profile, which is what they add up to when the nested calls and the lookup are left out
+// of the python calls' time (and above it when they are not).
+TEST(PythonServiceRun, SimCoreCallsAreTimed) {
+    const std::string python_key = "praenora.python@0";
+    const std::string sim_core_key = "praenora.sim-core@0";
+    const std::uint64_t ticks = 2;
+    ScratchDir dir;
+    const std::string config = write_config(dir.path(), "test.single", "run: { ticks: 2 }\n",
+                                            service_step("a", {{"action", "simulate"}}));
+    for (const IsolationMode mode : modes()) {
+        SCOPED_TRACE(name_of(mode));
+        const Runtime runtime(
+            service_options_logging_to(dir.path() / (std::string(name_of(mode)) + ".log")));
+        const fs::path out = dir.path() / name_of(mode);
+        WorkflowOptions overrides;
+        overrides.output_dir = utf8(out);
+        overrides.isolation = mode;
+        overrides.trace_timings = true;
+        const auto workflow = runtime.open(config, overrides);
+        ASSERT_EQ(workflow->run().final_state, WorkflowState::completed);
+
+        const praenora::StatusSnapshot status = workflow->status();
+        ASSERT_EQ(status.steps.size(), 1u);
+        const praenora::StepTimings& timings = status.steps[0].timings;
+        ASSERT_EQ(timings.services.count(python_key), 1u);
+        ASSERT_EQ(timings.services.count(sim_core_key), 1u);
+        const praenora::ServiceTimings& python = timings.services.at(python_key);
+        const praenora::ServiceTimings& sim_core = timings.services.at(sim_core_key);
+        EXPECT_EQ(sim_core.calls, ticks);
+        EXPECT_GT(sim_core.total_ns, 0);
+        EXPECT_EQ(sim_core.lookups, 1u);
+        EXPECT_GT(python.total_ns, 0);
+        EXPECT_GT(timings.invocations.services_ns, 0);
+
+        const json profile = json::parse(read_text(out / "trace" / "timings.json"));
+        std::uint64_t simulate_spans = 0;
+        std::int64_t calls_ns = 0, python_spans_ns = 0;
+        for (const json& event : profile) {
+            const std::string name = event.at("name").get<std::string>();
+            const json args = event.value("args", json::object());
+            if (name == "praenora.sim-core.simulate") {
+                EXPECT_EQ(event.at("cat"), "service");
+                EXPECT_EQ(args.at("service"), sim_core_key);
+                ++simulate_spans;
+            } else if (name.rfind("praenora.python.", 0) == 0) {
+                EXPECT_EQ(args.at("service"), python_key);
+                python_spans_ns += duration_ns(event);
+            } else if (name == "call" && event.at("cat") == "step") {
+                calls_ns += duration_ns(event); // the call part of an invoke of step a
+            } else if ((name == "create" || name == "initialize" || name == "finalize" ||
+                        name == "destroy") &&
+                       args.value("step", "") == "a") {
+                calls_ns += duration_ns(event);
+            }
+        }
+        EXPECT_EQ(simulate_spans, ticks);
+        EXPECT_LE(python.total_ns + sim_core.total_ns, calls_ns);
+        EXPECT_LE(python.total_ns + sim_core.total_ns + sim_core.lookup_ns, python_spans_ns);
+    }
 }
 
 #ifndef _WIN32

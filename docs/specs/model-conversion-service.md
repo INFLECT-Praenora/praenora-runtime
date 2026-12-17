@@ -59,6 +59,17 @@ calling the provider's with the same arguments and returning its result, timed f
 status and timing profile. It too lives until the process ends. A table whose header is not the one
 the runtime was built with, and the tables of the contract checks, are the provider's own.
 
+A Python module declares the service in the same way (`REQUIRES_SERVICES` or `OPTIONAL_SERVICES`
+of `praenora_add_python_module()`) and gets it from its host, usually once, in `__init__`:
+`context.host.get_service("praenora.model-conversion", 0)` returns a
+`praenora.sdk.ModelConversion`, or `None` when the host has no table. The Python core checks the
+table as above (`Error(Status.UNSUPPORTED)` for one that cannot be used) and calls the same table.
+`describe()` returns the description as a dict; `convert(options, source)` takes the options as a
+dict and the source as a `str` or a bytes-like object, and returns `(text, report)`, the text a
+`str` and the report a dict, or raises `praenora.sdk.Error` with the returned status and the error
+document's message and details (`praenora.sdk.Cancelled` for `PRAENORA_STATUS_CANCELLED`)
+([python-service.md](python-service.md#the-python-package-praenorasdk)).
+
 ## The table
 
 The header is authoritative; this is its declaration, without comments:

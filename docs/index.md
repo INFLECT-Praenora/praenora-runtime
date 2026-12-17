@@ -29,8 +29,9 @@
 - [module-developer-guide.md](module-developer-guide.md): writing a module: the SDK, ABI rules, the
   C++ adapter, the manifest, `praenora_add_module()`, the services a module requires, the test kit,
   modules in Python (the class, a complete example, `praenora_add_python_module()`, the sources'
-  digest, child processes, the Python test kit), test vectors, the contract checks, a module in a
-  module host and under the restricted sandbox profile, determinism and portability, versioning.
+  digest, runtime services from Python, child processes, the Python test kit), test vectors, the
+  contract checks, a module in a module host and under the restricted sandbox profile,
+  determinism and portability, versioning.
 - [testing.md](testing.md): running the tests and their labels, the rules of the tests that open
   local listeners, module hosts and nested sandboxes, the tests of the providers and of the Python
   environment, sanitizer builds, golden files, triage by label and error code, the module
@@ -74,7 +75,9 @@
   ([ADR-0049](adr/ADR-0049-sim-core-service.md)).
 - [specs/python-service.md](specs/python-service.md): the Python service `praenora.python@0` and
   Python modules: the directory digest of Python sources, the package `praenora.sdk` and its test
-  kit, the service's table, Python modules, the Python core and its interpreter, output and child
+  kit (with the runtime services `praenora.sim-core@0` and `praenora.model-conversion@0` that a
+  Python module calls, [ADR-0051](adr/ADR-0051-python-modules-call-runtime-services.md)), the
+  service's table, Python modules, the Python core and its interpreter, output and child
   processes, the provider `python`, the providers that run Python and those implemented in Python,
   and the process's environment.
 - [specs/workflow-definitions.md](specs/workflow-definitions.md): workflow definitions and
