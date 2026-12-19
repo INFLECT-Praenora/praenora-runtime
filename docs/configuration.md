@@ -261,8 +261,11 @@ inputs:
 - **Models.** `models` maps a model id to a file, with at least one entry. An id matches
   `^[a-z0-9][a-z0-9_-]*$` and is at most 255 bytes long: lower case, so that two ids cannot name
   one directory on a file system that ignores case, since ids become directory names. A path is
-  relative to the configuration file's directory, or absolute as written. Two ids may name one
-  file. `path`, `columns` and `descriptor` are not allowed with this source (`CONFIG_INVALID`).
+  relative to the configuration file's directory, or absolute as written. A URL is not fetched:
+  it is read as such a relative path, so `https://example.org/sir.xml` is a file that does not
+  exist (`TARGET_DATA_UNAVAILABLE`); remote model sources are open
+  ([open-questions.md](open-questions.md), OQ-34). Two ids may name one file. `path`, `columns`
+  and `descriptor` are not allowed with this source (`CONFIG_INVALID`).
 - **Reading.** Each file is read once, whole, when the source is built (by validation, so by
   `praenora validate`, by every run and when a `Workflow` is opened), and kept in memory. A file
   that does not exist, is not a regular file or whose status cannot be read is

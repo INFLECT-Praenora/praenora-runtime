@@ -262,8 +262,9 @@ inputs:
   [ADR-0029](ADR-0029-run-record-says-where-manifests-were-found.md),
   [ADR-0048](ADR-0048-target-descriptor-intake.md), [ADR-0050](ADR-0050-module-directories.md))
   holds for every other path, the directories of the model files included.
-- Open: remote `href`s, a field for the model's format or media type (an `x-` field serves for
-  trying one out), a helper for C modules, and a pin of expected digests in the configuration.
+- Open: remote `href`s (OQ-34), a field for the model's format or media type (an `x-` field
+  serves for trying one out), a helper for C modules, and a pin of expected digests in the
+  configuration.
 
 ## References
 

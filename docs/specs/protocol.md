@@ -64,13 +64,14 @@ which replaces [ADR-0008](../adr/ADR-0008-json-schema-draft-07-embedded-schemas.
     escaped (`%0A`, `%0D`). The bytes the `href` yields are the decoded data. The media type is for
     the receiver; the runtime and the SDK's helpers ignore it.
 
-  Anything else is invalid. The schemas of the two message types admit only these forms, so a
-  `json-document` input that holds another `href` fails validation with `INPUT_BINDING_INVALID`,
-  and a step output that holds one fails with `OUTPUT_INVALID`; the validator matches a pattern
-  only up to a string's first U+0000, so the SDK's helpers, which check the whole `href`, refuse a
-  relative path that holds one, and a line break after one. Whether the base64 or the percent
-  escapes of a `data:` URI decode is not in the schemas. The runtime never resolves, reads or
-  fetches an `href`, and never checks a `sha256`.
+  Anything else is invalid, remote `href`s (`https:`, `s3:`, `doi:`) among them, which are open
+  ([open-questions.md](../open-questions.md), OQ-34). The schemas of the two message types admit
+  only these forms, so a `json-document` input that holds another `href` fails validation with
+  `INPUT_BINDING_INVALID`, and a step output that holds one fails with `OUTPUT_INVALID`; the
+  validator matches a pattern only up to a string's first U+0000, so the SDK's helpers, which
+  check the whole `href`, refuse a relative path that holds one, and a line break after one.
+  Whether the base64 or the percent escapes of a `data:` URI decode is not in the schemas. The
+  runtime never resolves, reads or fetches an `href`, and never checks a `sha256`.
 - The `sha256` beside an `href` is the SHA-256, in lower-case hex, of the bytes the `href` yields
   (for a `data:` URI, the decoded bytes); the writer computes it over the bytes it wrote. A module
   that reads an `href` MUST compute the SHA-256 of the bytes it obtained and compare it with

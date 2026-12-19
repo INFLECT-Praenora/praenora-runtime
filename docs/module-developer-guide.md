@@ -481,12 +481,14 @@ The `href` of a model, in a `pmp.model-set` or a `pmp.candidate-set`, takes one 
 in UTF-8 and not percent-encoded (`a/model 1.xml` names the file `model 1.xml`), or a `data:` URI
 that holds the model itself, in base64 (`data:;base64,PHNibWwvPg==`) or as text with percent
 escapes (`data:,model%20m`). A `data:` URI suits small models and test vectors, a file the others.
-The runtime refuses an `href` of another form where it validates message data. Beside the `href`
-is its `sha256`, the SHA-256 in lower-case hex of the bytes the `href` yields (for a `data:` URI,
-the decoded bytes). The writer computes it over the bytes it wrote; a module that reads the `href`
-computes it over the bytes it obtained and compares the two before it uses them, and fails the call
-with `PRAENORA_STATUS_DATA_INVALID` when they differ. A module that only passes an `href` on, as a
-curating step that keeps a candidate does, need not read it.
+The runtime refuses an `href` of another form where it validates message data. An `href` never
+names a remote resource: neither the runtime nor the SDK's helpers fetch one, and a module that
+needs a published model is given it as a file ([open-questions.md](open-questions.md), OQ-34).
+Beside the `href` is its `sha256`, the SHA-256 in lower-case hex of the bytes the `href` yields
+(for a `data:` URI, the decoded bytes). The writer computes it over the bytes it wrote; a module
+that reads the `href` computes it over the bytes it obtained and compares the two before it uses
+them, and fails the call with `PRAENORA_STATUS_DATA_INVALID` when they differ. A module that only
+passes an `href` on, as a curating step that keeps a candidate does, need not read it.
 
 The run fingerprint covers a parameter as a value, not the file it names: a run that reads a file
 named by its parameters has the same fingerprint when the file's content changes. Data whose every
