@@ -21,11 +21,12 @@ release archives carry what an installation holds.
 
 Proposed; it follows ADR-0041's process for the pin.
 
-- **The build asks for the bundle as a CMake package**: `find_package(PraenoraRuntimePyenv 0.1
+- **The build asks for the bundle as a CMake package**: `find_package(PraenoraRuntimePyenv 0.3
   CONFIG REQUIRED)`, found through `CMAKE_PREFIX_PATH` or `PraenoraRuntimePyenv_DIR`, only with
-  `PRAENORA_WITH_PYTHON_ENVIRONMENT=ON`. The build never downloads it and never uses
-  `find_package(Python3)` for it; an imported target `praenora_libpython` is made from the package's
-  variables. A build without the bundle, or with one that the package refuses, stops at
+  `PRAENORA_WITH_PYTHON_ENVIRONMENT=ON`. The requested version follows the pinned release's minor
+  version, since the package accepts only the same minor version while its major version is 0.
+  The build never downloads it and never uses `find_package(Python3)` for it; an imported target
+  `praenora_libpython` is made from the package's variables. A build without the bundle, or with one that the package refuses, stops at
   configuration, and the package says why.
 - **The environment's identity comes from its manifest** at configuration: package name, version,
   lock SHA-256 and interpreter version. The engine object of the provider `python`, and so the run
@@ -38,8 +39,8 @@ Proposed; it follows ADR-0041's process for the pin.
   checks the download against the pin and prints `PRAENORA_RUNTIME_PYENV=<bundle>`; CI presets that
   name the bundle through that environment variable, with `PRAENORA_WITH_PYTHON_ENVIRONMENT` on and
   the bundle's CMake package in `PraenoraRuntimePyenv_DIR`; and a workflow step that fetches it in
-  each build job. The pin names praenora-runtime-pyenv's release v0.1.0, published on 2026-11-25
-  and built from its commit `1120cc4`; CI's use of it is not yet verified. The pin changes only
+  each build job. The pin names praenora-runtime-pyenv's release v0.3.1, published on 2026-12-19
+  and built from its commit `82ec360`. The pin changes only
   after the maintainer confirms the change, with every archive name and SHA-256 of the release, as
   the dependency bundles' pin does
   ([releasing](../releasing.md#raising-the-python-environment-pin)).

@@ -182,7 +182,7 @@
       "displayName": "CI: macOS arm64, Release, with the bundles in PRAENORA_RUNTIME_DEPS and PRAENORA_RUNTIME_PYENV",
       "inherits": ["macos-arm64-release", "ci"],
       "cacheVariables": {
-        "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0"
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "15.0"
       }
     },
     {

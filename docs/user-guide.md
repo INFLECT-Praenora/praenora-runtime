@@ -122,7 +122,7 @@ Each archive needs:
 
 | Archive | Needs |
 |---|---|
-| `macos-arm64` | macOS 14 or newer on Apple silicon: the deployment target of the `ci-macos-arm64-release` preset. |
+| `macos-arm64` | macOS 15 or newer on Apple silicon: the deployment target of the `ci-macos-arm64-release` preset, which the Python environment it holds needs. |
 | `linux-x86_64` | A glibc and a libstdc++ at least as new as those of Ubuntu 24.04, on which it is built (not yet verified). |
 | `windows-x86_64` | Windows 10 or newer and the Microsoft Visual C++ runtime of Visual Studio 2022 (the Visual C++ Redistributable for Visual Studio 2015–2022, x64), whose DLLs the runtime loads; the `debug` archive needs the debug runtime, which comes with Visual Studio, not with the Redistributable (not yet verified). |
 
