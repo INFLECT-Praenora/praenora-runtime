@@ -299,9 +299,10 @@ praenora-runtime-pyenv, or corrected within one. Then, in one pull request:
    gh release view v<pyenv version> --repo INFLECT-Praenora/praenora-runtime-pyenv --json assets
    ```
 
-   or the release's `.sha256` files, one beside each archive. A `.sha256` file that ends in a
-   carriage return and a line feed is refused by `shasum -a 256 -c` on macOS; the pin holds the
-   value itself, so read it from the file rather than checking with it.
+   or the release's `.sha256` files, one beside each archive. Those of the Windows archives of
+   releases before 0.3.1 end in a carriage return and a line feed, which `shasum -a 256 -c` on
+   macOS refuses; the pin holds the value itself, so read it from the file rather than checking
+   with it.
 2. **Update the pin file**: `PRAENORA_RUNTIME_PYENV_VERSION`, and for every key the archive's name
    and SHA-256, all together; both Windows keys name the Windows archive while the environment is
    built in Release only. The names carry the bundles' platforms, CPython versions and compilers.

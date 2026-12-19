@@ -21,7 +21,7 @@ engines. It also ships an HTTP service, `runtime_service`, that serves the same 
 The Python environment that praenora-runtime-pyenv builds
 ([ADR-0044](ADR-0044-python-modules-and-providers-through-an-embedded-environment.md),
 [ADR-0045](ADR-0045-python-environment-pinned-in-ci-and-installation.md)) holds the library. The
-release that `cmake/PraenoraRuntimePyenvPin.cmake` pins, 0.3.0, holds inflect-sim-core `9a05cf5`
+release that `cmake/PraenoraRuntimePyenvPin.cmake` pins, 0.3.1, holds inflect-sim-core `9a05cf5`
 (distribution `simulation-core` 0.0.0), in which every run is a process-bigraph Composite run. It
 has the newer shape that the commit `3a5ef6c` brought, which differs from the older shape of
 `9a10a27`, held by the environment 0.1.0: it tells which kinds of model each engine runs and
@@ -152,7 +152,7 @@ Facts about the library that shape the decision:
   and the pinned library's own composites read model files that the environment does not hold.
   The service keeps the kind, which the fixture provider offers; `sim-core` may offer it once the
   library resolves composites without the working directory.
-- **The pin stays.** The environment stays at the release that its pin names, 0.3.0, until a
+- **The pin stays.** The environment stays at the release that its pin names, 0.3.1, until a
   release with a later library is accepted under
   [releasing.md](../releasing.md#raising-the-python-environment-pin). Where feature detection
   covers a later library's shapes, it is used without a change to the provider's code; tests of
