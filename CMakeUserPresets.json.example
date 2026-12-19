@@ -56,7 +56,7 @@
       "hidden": true,
       "cacheVariables": {
         "CMAKE_PREFIX_PATH": "/path/to/dependency/prefix;/path/to/praenora-runtime-pyenv/bundle",
-        "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "15.0",
         "PRAENORA_WITH_PYTHON_ENVIRONMENT": "ON"
       }
     },

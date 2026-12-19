@@ -225,7 +225,7 @@ environment bundle's from `PRAENORA_RUNTIME_PYENV` (below), and set these cache 
 | `PRAENORA_WITH_ROADRUNNER`, `PRAENORA_WITH_ANTIMONY`, `PRAENORA_WITH_PYTHON_ENVIRONMENT`, `PRAENORA_BUILD_PYTHON`, `PRAENORA_WARNINGS_AS_ERRORS`, `PRAENORA_FETCH_DEPENDENCIES` | `ON` |
 | `CMAKE_DISABLE_FIND_PACKAGE_yaml-cpp`, `CMAKE_DISABLE_FIND_PACKAGE_spdlog`, `CMAKE_DISABLE_FIND_PACKAGE_googletest`, `CMAKE_DISABLE_FIND_PACKAGE_httplib` | `ON` |
 | `CMAKE_REQUIRE_FIND_PACKAGE_jsoncons` | `ON`: jsoncons must come from the bundle; a bundle without it stops the configuration instead of a download. |
-| `CMAKE_OSX_DEPLOYMENT_TARGET` | `ci-macos-arm64-release` only: `14.0`, the macOS bundles'. |
+| `CMAKE_OSX_DEPLOYMENT_TARGET` | `ci-macos-arm64-release` only: `15.0`, the macOS Python environment bundle's (the dependency bundle's is 14.0). |
 | `CMAKE_TRY_COMPILE_CONFIGURATION` | `ci-windows-x64-*` only: `Release` or `Debug`, the configuration of the bundle. The antimony provider's probe links the bundle's libraries when the build is configured, and the Visual Studio generator builds such a program in Debug unless this says otherwise, with another MSVC runtime library than a Release bundle's. |
 
 A tree of these presets builds both providers, the providers `python` and `sim-core` with the
@@ -296,16 +296,16 @@ cmake -DPLATFORM=macos-arm64-release -DDESTINATION="$HOME/praenora-runtime-pyenv
 ```
 
 It prints one line to standard output, which names the bundle's directory, an absolute path (here,
-for 0.1.0), and appends it to the file that `GITHUB_ENV` names, when it names one:
+for 0.3.0), and appends it to the file that `GITHUB_ENV` names, when it names one:
 
 ```text
-PRAENORA_RUNTIME_PYENV=<DESTINATION>/praenora-runtime-pyenv-0.1.0-macos-arm64-cp312-appleclang21-release
+PRAENORA_RUNTIME_PYENV=<DESTINATION>/praenora-runtime-pyenv-0.3.0-macos-arm64-cp312-appleclang21-release
 ```
 
 The test `ci.fetch_runtime_pyenv` ([testing.md](testing.md#labels)) runs the script on local
 archives; a download from the release through the pin is not yet verified by CI. The environment's
 CMake package refuses a build for another platform, a macOS deployment target older than the
-bundle's (14.0 for 0.1.0) or an older MSVC toolset.
+bundle's (15.0 for 0.3.0) or an older MSVC toolset.
 
 **Running one locally.** With a dependency bundle for your platform and compiler
 ([The bundle's compiler](#using-a-dependency-bundle)) and a Python environment bundle, on macOS:
@@ -352,14 +352,17 @@ GoogleTest and cpp-httplib ([releasing.md](releasing.md#what-the-runs-verified))
 presets turn on `PRAENORA_WITH_PYTHON_ENVIRONMENT`, building the provider `python` against a
 released Python environment bundle, `ci-macos-arm64-release` was configured with that variable
 unset, where it stops with the message above, and configured, built and tested with installed
-packages as above, but with the preset's deployment target, 14.0, from a clean tree, offline,
-against the released macOS bundle 0.1.0 that `cmake/praenora_fetch_runtime_pyenv.cmake` downloaded
-through the pin, named by `PRAENORA_RUNTIME_PYENV`: all its 1484 tests passed, none skipped, from a
-shell outside any sandbox (with the test preset's `PRAENORA_TESTS_REQUIRE_LISTENERS=1`), with
-Homebrew's yaml-cpp, spdlog and GoogleTest, a locally installed cpp-httplib and a locally built and
-installed dependency bundle in place of fetched ones; with that deployment target, the build printed
-98 linker notes that Homebrew's libraries were built for a newer macOS
-([platforms.md](platforms.md#the-ci-presets)). CI has not yet run them with the environment.
+packages as above, with the preset's deployment target, 15.0, from a clean tree, offline, on
+macOS 15, against the released macOS dependency bundle 0.2.0 and the released macOS Python
+environment bundle 0.3.0, which `cmake/praenora_fetch_runtime_deps.cmake` and
+`cmake/praenora_fetch_runtime_pyenv.cmake` downloaded through their pins, with Homebrew's yaml-cpp,
+spdlog and GoogleTest and a locally installed cpp-httplib in place of fetched ones: the build
+printed no warnings and no linker notes about Homebrew's libraries, and from a shell outside any
+sandbox (with the test preset's `PRAENORA_TESTS_REQUIRE_LISTENERS=1`) all its 2023 tests passed, 2
+of them skipped (`TargetDescriptorSchema.IsTheOneThatOdeUqSpecPublishes` and
+`SimCore/SimCoreService.CompositeWhenOffered/SimCore`); with deployment target 14.0 the
+configuration stops at the Python environment's CMake package
+([platforms.md](platforms.md#the-ci-presets)). CI has not yet run them with the environment 0.3.0.
 
 **Their test presets.** The CI test presets set the environment variable
 `PRAENORA_TESTS_REQUIRE_LISTENERS=1`: a test that opens a local listener then fails where the
@@ -743,7 +746,7 @@ Keep it in presets of its own, as for the providers: in `CMakeUserPresets.json`,
   "hidden": true,
   "cacheVariables": {
     "CMAKE_PREFIX_PATH": "/path/to/dependency/prefix;/path/to/praenora-runtime-pyenv/bundle",
-    "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
+    "CMAKE_OSX_DEPLOYMENT_TARGET": "15.0",
     "PRAENORA_WITH_PYTHON_ENVIRONMENT": "ON"
   }
 },
@@ -757,8 +760,8 @@ Keep it in presets of its own, as for the providers: in `CMakeUserPresets.json`,
 with `dev-python-release`, `dev-python-asan` and `dev-python-tsan` likewise, from
 `macos-arm64-release`, `-asan` and `-tsan`, and build and test presets of the same names. The
 `CMAKE_PREFIX_PATH` of `dev-python-local` replaces the one of `dev-local`, so it lists the other
-dependency prefixes too, and the macOS deployment target must be at least the bundle's (14.0 for
-0.1.0): the bundle's CMake package refuses an older one, another platform and an older MSVC
+dependency prefixes too, and the macOS deployment target must be at least the bundle's (15.0 for
+0.3.0): the bundle's CMake package refuses an older one, another platform and an older MSVC
 toolset. For the Python environment with both providers in one build, where
 `PythonRoadrunner.CoexistInOneProcess` runs, add a hidden preset whose `CMAKE_PREFIX_PATH` joins
 the three lists, with `LLVM_INSTALL_PREFIX` and the three options, and a preset that inherits it

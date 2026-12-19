@@ -116,7 +116,7 @@ environment has its provider `sim-core`, which runs the environment's library
 interpreter, without HTTP; its engine object names the library's commit, so the run fingerprint
 follows the library's code. Steps that use it should run in module hosts, since some of its
 engines cannot share a process. Verified on macOS arm64 locally, against the pinned environment
-0.1.0; not yet verified on Linux, on Windows or by CI.
+0.3.0; not yet verified on Linux, on Windows or by CI.
 
 Then the directories of a module, proposed
 ([ADR-0050](docs/adr/ADR-0050-module-directories.md),

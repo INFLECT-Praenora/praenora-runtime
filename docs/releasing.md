@@ -18,47 +18,39 @@ This section says what the workflow's runs have verified, and is updated in plac
 verifies more. Runs that failed, and the fixes they needed, are for commit messages, not for this
 section or [ADR-0041](adr/ADR-0041-ci-and-releases-against-pinned-dependency-bundles.md).
 
-The workflow first passed on 2026-11-22, in two runs: on the pull request that brought it to
-`main` (run 45041491678, head commit `de4b0e8`), and on `main` with `publish` (run 45044102336,
-commit `bcc3775`), which drafted the first release, v0.2.0; an administrator published it the same
-day.
-In both runs every build job passed every step: the bundle downloaded from praenora-runtime-deps'
-release v0.1.1 and checked against the pin, yaml-cpp, spdlog and GoogleTest downloaded at their
-pinned commits, the configuration, a build with warnings as errors, the tests, the archive and the
-check of its libraries. With `publish`, the release job checked the archives and ran the Linux
-archive's tool for the release notes.
+Each run is named with the bundles it built against, since the pins move after it; the pin files
+say which bundles are pinned ([The dependency bundles](#the-dependency-bundles),
+[The Python environment bundles](#the-python-environment-bundles)).
 
-| Job | Runner | Compiler | Tests (none failed) |
-|---|---|---|---|
-| `linux-x64-release` | `ubuntu-24.04` | GCC 13.3.0 | 1146, of which 15 skipped: the 12 of the restricted sandbox profile, which is available only on macOS, and 3 that need what the runner lacks (the locale `de_DE.UTF-8`, a locale that folds bytes beyond ASCII, a file system that ignores case). |
-| `macos-arm64-release` | `macos-26` | AppleClang 21.0.0 | 1150, none skipped: the runner applies no sandbox, so the tests of the restricted profile ran. |
-| `windows-x64-release` | `windows-2022` | MSVC 19.44 (Visual Studio 2022) | 986, of which 5 skipped: 3 that need a file the process cannot read (Windows does not enforce the permissions they set), the check that a provider library exports only its entry point (Windows exports only what is marked `__declspec(dllexport)`), and `Frontend.NamesFoldOnlyAsciiLetters` (no locale that folds bytes beyond ASCII). |
-| `windows-x64-debug` | `windows-2022` | MSVC 19.44 (Visual Studio 2022) | 986, of which 5 skipped, as in the Release job. |
+- **The first release.** The workflow first passed on 2026-11-22, on the pull request that
+  brought it to `main` (run 45041491678, head commit `de4b0e8`) and on `main` with `publish` (run
+  45044102336, commit `bcc3775`), which drafted the first release, v0.2.0, published the same day.
+  Both built against the dependency bundles 0.1.1, before the control API, the OTLP export and the
+  Python environment.
+- **The Python environment.** Run 45697600968, by hand on `feature/pyenv` (commit `2f2dc6d`,
+  2026-11-25), was the first to pass with the Python environment: every job fetched the Python
+  environment bundle 0.1.0 of its key through the pin, built the CI presets with it and tested the
+  provider `python` and the Python modules, on Linux, macOS and Windows.
+- **The release v0.3.0.** Run 49553476765, on `main` with `publish` (commit `724b3c7`,
+  2026-12-15), drafted the release v0.3.0, published the same day. It built against the dependency
+  bundles 0.2.0 and the Python environment bundles 0.1.0.
 
-Windows runs fewer tests mostly because it has no process isolation in this version. The runs
-verified, on Linux x86-64 and Windows x86-64 for the first time: the CI presets with both
-providers, the Python bindings (CPython 3.12), the install and archive tests, and, on Linux,
-process isolation in module hosts; on every key, fetch mode for yaml-cpp, spdlog and GoogleTest
-and a bundle downloaded from its release. They do not verify: the other Linux presets (Debug and
-the sanitizer builds); other compilers; the distributions' or vcpkg's packages; a wheel build;
-the tools of the macOS and Windows archives, which no job runs; whether a provider's results are
-the same on other machines of one architecture, or the same across platforms beyond the tests'
-committed expected outputs; and the license review of distributing the providers (OQ-27, OQ-29)
+In each of these runs every job passed every step that the workflow then had. In run 49553476765
+those were, on every key: both bundles downloaded from their releases and checked against the
+pins; yaml-cpp, spdlog, GoogleTest and cpp-httplib downloaded at their pinned commits; the
+configuration; a build with warnings as errors; every test of the tree, with
+`PRAENORA_TESTS_REQUIRE_LISTENERS=1`; the runtime archive, which holds the Python environment and
+its license files, and the examples archive; the check of both archives' libraries; and the example
+workflows run from the two archives unpacked together, with their tool. On the Windows keys, CMake
+and CPack thereby handled the environment's paths beyond 259 characters
+([The workflow](#the-workflow)). The release job checked the archives and ran the Linux archive's
+tool for the release notes.
+
+The runs do not verify: the other Linux presets (Debug and the sanitizer builds); other compilers;
+the distributions' or vcpkg's packages; a wheel build; whether a provider's results are the same on
+other machines of one architecture, or the same across platforms beyond the tests' committed
+expected outputs; and the license review of distributing the providers (OQ-27, OQ-29)
 ([platforms.md](platforms.md)).
-
-These runs came before the control API and the OTLP export
-([ADR-0042](adr/ADR-0042-control-and-status-api-over-http.md),
-[ADR-0043](adr/ADR-0043-otlp-export-of-metrics-and-logs.md)), so the test counts above are those
-of the tree before them. Run 45165537866, by hand on `feature/server`, built and tested every
-platform key with them: cpp-httplib downloaded at its pinned commit, its license installed, and the
-listener tests run with `PRAENORA_TESTS_REQUIRE_LISTENERS=1`; its test counts are not recorded
-here.
-
-The Python environment
-([ADR-0045](adr/ADR-0045-python-environment-pinned-in-ci-and-installation.md)) came after all of
-these runs: no run has yet fetched the pinned Python environment bundles, built the CI presets with
-them, tested the provider `python` and the Python modules on Linux or Windows, or archived an
-installation with the environment (not yet verified).
 
 ## The workflow
 
@@ -102,14 +94,12 @@ Its jobs:
 
    The compilers are those that the archive names of the pinned bundles give
    ([The dependency bundles](#the-dependency-bundles)), which these images are expected to have
-   still; the runs of 2026-11-22 got them (GCC 13.3.0, AppleClang 21.0.0, MSVC 19.44)
-   ([What the runs verified](#what-the-runs-verified)). Each
-   job turns off Git's line-ending conversion (Windows), checks out the repository, sets up
-   Python 3.12 with `actions/setup-python`, installs Ninja and SWIG with apt (Linux), those of
-   them that are missing with Homebrew (macOS), or SWIG with Chocolatey (Windows, whose presets
-   use the Visual Studio 2022 generator, which finds MSVC without a developer environment),
-   fetches the dependency bundle and the Python environment bundle of its key, and runs, with
-   `<key>` its key:
+   still; the log of each job's configuration names the compiler it found. Each job turns off
+   Git's line-ending conversion (Windows), checks out the repository, sets up Python 3.12 with
+   `actions/setup-python`, installs Ninja and SWIG with apt (Linux), those of them that are missing
+   with Homebrew (macOS), or SWIG with Chocolatey (Windows, whose presets use the Visual Studio 2022
+   generator, which finds MSVC without a developer environment), fetches the dependency bundle and
+   the Python environment bundle of its key, and runs, with `<key>` its key:
 
    ```sh
    cmake -DPLATFORM=<key> -DDESTINATION=<runner temp>/deps \
@@ -169,18 +159,6 @@ Its jobs:
    (`libpython3.12.so.1.0`, `@rpath/libpython3.12.dylib`) is accepted as any library whose name a
    file of the archive has.
 
-   On macOS arm64 the step's script was first run on the archive of a local
-   `ci-macos-arm64-release` tree configured with Homebrew's yaml-cpp and spdlog
-   ([developer-guide.md](developer-guide.md#ci-presets)), where it fails, naming Homebrew's
-   yaml-cpp, spdlog and fmt for the runtime library and the module host, and, with those entries
-   left out of `otool`'s output, passes; its Linux and Windows parts were first run on hand-made
-   archives, with scripts that print the output of `readelf` and `dumpbin` in their formats. On
-   GitHub the step passed on every key, before the Python environment
-   ([What the runs verified](#what-the-runs-verified)). With the environment (skipping it,
-   accepting the core's libpython and, on Windows, the rule for `python3*.dll`), the step is not
-   yet verified, on GitHub or on a local archive, and neither is its check of the examples
-   archive.
-
    **The examples from the archives.** The step *Run the examples from the archives* unpacks the
    runtime archive and the examples archive into one new directory, `<runner temp>/examples`, and
    checks that they give one directory, the runtime archive's name. Its tool,
@@ -189,8 +167,7 @@ Its jobs:
    `circle-biogears-python`, with `modules list --json`, without `--module-path`; and run the
    installed `share/praenora/examples/workflows/estimate-predict/workflow.yaml` and
    `workflow-python.yaml`, each with `--output-dir` and `--json`, in its process: each run must
-   complete. The Python that `actions/setup-python` set up reads the tool's JSON. Not yet
-   verified.
+   complete. The Python that `actions/setup-python` set up reads the tool's JSON.
 
    Last, the job uploads the archive and its `.sha256` file from `build/ci-<key>/package/` as a
    workflow artifact named after the key, and the examples archive and its `.sha256` file from
@@ -214,61 +191,27 @@ Its jobs:
 **Path lengths on Windows.** praenora-runtime-deps' workflow maps a drive letter to the parent of
 its checkout with `subst`, because `cl` refuses an object file whose path is longer than 259
 characters and its object files' paths were longer. This workflow does not: in the checkout
-`D:\a\praenora-runtime\praenora-runtime\` (39 characters), the longest object file path, which
-`cl` writes, is estimated at 172 characters, and the files of FetchContent's sub-build of
-GoogleTest at about 197. Without the Python environment, the longest path of a
-`windows-x64-release` job was estimated at 235 characters, a license file in CPack's staging
-directory, and both Windows jobs passed without shortening the path
-([What the runs verified](#what-the-runs-verified)).
-
-The Python environment takes other paths past 259. Its deepest file is about 140 characters below
-the bundle's root (`python\Lib\site-packages\jedi\third_party\typeshed\stubs\...`), and an
-installation holds the bundle in `lib\praenora\python-environment\` (32 characters). With the
-archive name `praenora-runtime-<version>-windows-x86_64-msvc143-release` (53 characters for
-0.3.0), the estimates for a `windows-x64-release` job are:
-
-| Where | Longest path |
-|---|---|
-| CPack's staging directory of the target `PACKAGE`, `build\ci-windows-x64-release\package\_CPack_Packages\win64\ZIP\<archive name>\` | 329 |
-| The staging directory of `install.package`, `build\ci-<key>\pkg\_CPack_Packages\win64\ZIP\<archive name>\` | 325 |
-| The archive unpacked by `install.package`, `build\ci-<key>\pkg\u\<archive name>\` | 301 |
-| The moved installation of `install.consumer`, `build\ci-<key>\tests\install\work\moved prëfix\` | 273 |
-| The installation of `install.consumer`, `build\ci-<key>\tests\install\work\prefix\` | 267 |
-| The archive unpacked by the step *Check the archives' libraries*, `D:\a\_temp\archive-check\<archive name>\` | 252 |
-| The archives unpacked by the step *Run the examples from the archives*, `D:\a\_temp\examples\<archive name>\` | 247 |
-| The installation of `install.package`, `build\ci-<key>\pkg\i\` | 247 |
-| The default installation of `install.examples_package`, `build\ci-<key>\pkx\i\` | 247 |
-| The Python environment bundle, `D:\a\_temp\pyenv\<bundle name>\` (12 more while the fetch script unpacks it) | 224 |
-
-The examples archive holds no Python environment, but its staging directories hold two archive
-names, `praenora-examples-<version>-windows-x86_64-msvc143-release` (54 characters) and the runtime
-archive's, below which the Python sources of `example-predictor-python` are 114 characters deep
-(`lib\praenora\modules\example-predictor-python\example-predictor-python.python\...`):
-
-| Where | Longest path |
-|---|---|
-| CPack's staging directory of the target `package_examples`, `build\ci-windows-x64-release\package-examples\_CPack_Packages\win64\ZIP\<examples archive name>\<archive name>\` | 334 |
-| The staging directory of `install.examples_package`, `build\ci-<key>\pkx\_CPack_Packages\win64\ZIP\<examples archive name>\<archive name>\` | 321 |
-| The examples archive unpacked by `install.examples_package`, `build\ci-<key>\pkx\u\<archive name>\` | 242 |
-
-The `windows-x64-debug` job's are up to 4 characters shorter (`debug` for `release` in the tree's
-and the archive's names), and up to 8 where a path holds both archive names. Only CMake and CPack
-open the paths beyond 259 (they install, archive,
-unpack, hash, compare and remove the environment's files), so the jobs rely on CMake and CPack
-handling long paths: praenora-runtime-pyenv's workflow shows that CPack archives paths of about 300
-characters on `windows-2022` (not yet verified for this workflow). The Python files that an
-installation's programs open stay below 259: the deepest file of numpy, which the tests' Python
-modules import, is at about 230 in the moved installation. Shortening the work directories of the
-tests would not bring the longest paths below 259, nor would a step like praenora-runtime-deps'
-`Shorten the path of the checkout`, which saves 36 characters. Should a Windows job fail on a path
-that is too long, its log names the path and the program that failed; the remedies, long paths
-enabled in Windows (`LongPathsEnabled`) for that program or shorter directories in CPack's staging,
-need the maintainer's decision.
+`D:\a\praenora-runtime\praenora-runtime\` (39 characters), the runtime's object files stay below
+that limit. The Python environment takes other paths past 259 characters: an installation holds
+it in `lib\praenora\python-environment\`, and its packages' deepest files lie far below its root.
+Those paths appear in CPack's staging directories (`build\ci-<key>\package\_CPack_Packages\...`)
+and in the work directories of the install tests (`install.package`, `install.consumer`). The
+examples archive holds no environment, but its staging directories hold two archive names, the
+examples archive's and the runtime archive's, which take the Python sources of
+`example-predictor-python` past 259 characters there too. Only CMake and CPack open those paths
+(they install, archive, unpack, hash, compare and remove the files), so the jobs rely on their
+handling long paths. The Python files that an installation's programs open must stay below 259
+characters; the tests that import packages such as numpy from the moved installation of
+`install.consumer` fail otherwise. Shortening the tests' work directories or the checkout's path
+would not bring the longest paths below 259. Should a Windows job fail on a path that is too long,
+its log names the path and the program that failed; the remedies, long paths enabled in Windows
+(`LongPathsEnabled`) for that program or shorter directories in CPack's staging, need the
+maintainer's decision.
 
 ## The dependency bundles
 
 [`cmake/PraenoraRuntimeDepsPin.cmake`](../cmake/PraenoraRuntimeDepsPin.cmake) pins a release of
-praenora-runtime-deps (`PRAENORA_RUNTIME_DEPS_VERSION`, now 0.2.0) and, for each platform key of
+praenora-runtime-deps (`PRAENORA_RUNTIME_DEPS_VERSION`) and, for each platform key of
 `PRAENORA_RUNTIME_DEPS_PLATFORMS`, the name and SHA-256 of its archive there. Each build job runs
 [`cmake/praenora_fetch_runtime_deps.cmake`](../cmake/praenora_fetch_runtime_deps.cmake) for its own
 key, so it builds against the bundle of the same name: `linux-x64-release` against the bundle
@@ -280,50 +223,40 @@ variable that the CI presets read
 public, so no token is needed.
 
 The runner labels are those of praenora-runtime-deps' workflow, fixed image versions, never
-`ubuntu-latest`, `macos-latest` or `windows-latest`. A bundle holds static libraries, built with
-the compiler of its runner image, which its name gives, and the runtime must be built with that
-compiler or a newer one of the same family: GCC 13 on `ubuntu-24.04`, the AppleClang of
-`macos-26`, and Visual Studio 2022 on `windows-2022` (Visual Studio 2022 cannot link static
-libraries that Visual Studio 2026 built, as on `windows-2025`). The same labels give the same
-compilers, as long as GitHub keeps the images' compilers. The macOS bundles of 0.1.1 and 0.2.0
-are named `appleclang21`, while praenora-runtime-deps' own documentation expects AppleClang 17 on
-`macos-26`: the image's compiler is newer than that documentation says, and the runtime's macOS
-job, on the same label, got AppleClang 21.0.0, the major version that the bundle's name gives. The
-test
-`ci.workflow_consistency` checks that the workflow's matrix keys are the platforms of the pin,
-each with its `ci-<key>` presets, and that each key runs on the label of its operating system
-([testing.md](testing.md#labels)).
+`ubuntu-latest`, `macos-latest` or `windows-latest`. A bundle holds static libraries, built with the
+compiler of its runner image, which its name gives, and the runtime must be built with that compiler
+or a newer one of the same family: GCC 13 on `ubuntu-24.04`, the AppleClang of `macos-26`, and
+Visual Studio 2022 on `windows-2022` (Visual Studio 2022 cannot link static libraries that Visual
+Studio 2026 built, as on `windows-2025`). The same labels give the same compilers, as long as GitHub
+keeps the images' compilers. The test `ci.workflow_consistency` checks that the workflow's matrix
+keys are the platforms of the pin, each with its `ci-<key>` presets, and that each key runs on the
+label of its operating system ([testing.md](testing.md#labels)).
 
 ## The Python environment bundles
 
 [`cmake/PraenoraRuntimePyenvPin.cmake`](../cmake/PraenoraRuntimePyenvPin.cmake) pins a release of
 [praenora-runtime-pyenv](https://github.com/INFLECT-Praenora/praenora-runtime-pyenv)
-(`PRAENORA_RUNTIME_PYENV_VERSION`, now 0.1.0, the release v0.1.0, published on 2026-11-25 and built
-from its commit `1120cc4`) and, for each platform key of `PRAENORA_RUNTIME_PYENV_PLATFORMS` (the
-same keys as the dependency bundles'), the name and SHA-256 of its archive there. The environment
-is built in Release only, so `windows-x64-debug` names the archive of `windows-x64-release`:
-
-| Key | Archive |
-|---|---|
-| `linux-x64-release` | `praenora-runtime-pyenv-0.1.0-linux-x86_64-cp312-gcc13-release.tar.xz` |
-| `macos-arm64-release` | `praenora-runtime-pyenv-0.1.0-macos-arm64-cp312-appleclang21-release.tar.xz` |
-| `windows-x64-release`, `windows-x64-debug` | `praenora-runtime-pyenv-0.1.0-windows-x86_64-cp312-msvc143-release.zip` |
+(`PRAENORA_RUNTIME_PYENV_VERSION`) and, for each platform key of
+`PRAENORA_RUNTIME_PYENV_PLATFORMS` (the same keys as the dependency bundles'), the name and SHA-256
+of its archive there. The environment is built in Release only, so `windows-x64-debug` names the
+archive of `windows-x64-release`.
 
 Each build job runs
 [`cmake/praenora_fetch_runtime_pyenv.cmake`](../cmake/praenora_fetch_runtime_pyenv.cmake) for its
 own key, after the dependency bundle's script, with which it shares its implementation
 ([`cmake/praenora_fetch_bundle.cmake`](../cmake/praenora_fetch_bundle.cmake)): it downloads the
-archive from the release, checks its SHA-256 against the pin, unpacks it into the runner's
-temporary directory, checks that the bundle's manifest, `praenora-runtime-pyenv.json`, names the
-pinned version, and appends `PRAENORA_RUNTIME_PYENV=<bundle>` to the file that `GITHUB_ENV` names,
-so that the CI presets find the environment's CMake package
+archive from the release, checks its SHA-256 against the pin, unpacks it into the runner's temporary
+directory, checks that the bundle's manifest, `praenora-runtime-pyenv.json`, names the pinned
+version, and appends `PRAENORA_RUNTIME_PYENV=<bundle>` to the file that `GITHUB_ENV` names, so that
+the CI presets find the environment's CMake package
 ([developer-guide.md](developer-guide.md#ci-presets)). The pyenv repository is public, so no token
 is needed. Its workflow runs on the same runner labels as praenora-runtime-deps', and its bundles
 name the same compilers (GCC 13, AppleClang 21, MSVC toolset 143); the environment's CMake package
-refuses a build for another platform, an older macOS deployment target than the bundle's (14.0, as
-`ci-macos-arm64-release` sets) or an older MSVC toolset. CI's use of the pin is not yet verified:
-no run of the workflow has fetched it ([What the runs verified](#what-the-runs-verified)). The test
-`ci.workflow_consistency` checks that the platforms of both pins are the workflow's matrix keys.
+refuses a build for another platform, an older macOS deployment target than the bundle's (its
+manifest's `platform.os_min_version`, which the deployment target of `ci-macos-arm64-release` must
+meet, so that the runtime's macOS archives need that macOS or a newer one) or an older MSVC toolset.
+The test `ci.workflow_consistency` checks that the platforms of both pins are the workflow's matrix
+keys.
 
 ## Raising the deps pin
 
@@ -366,9 +299,9 @@ praenora-runtime-pyenv, or corrected within one. Then, in one pull request:
    gh release view v<pyenv version> --repo INFLECT-Praenora/praenora-runtime-pyenv --json assets
    ```
 
-   or the release's `.sha256` files, one beside each archive. The Windows `.sha256` file of
-   v0.1.0 ends in a carriage return and a line feed, which `shasum -a 256 -c` on macOS refuses;
-   the pin holds the value itself, so read it from the file rather than checking with it.
+   or the release's `.sha256` files, one beside each archive. A `.sha256` file that ends in a
+   carriage return and a line feed is refused by `shasum -a 256 -c` on macOS; the pin holds the
+   value itself, so read it from the file rather than checking with it.
 2. **Update the pin file**: `PRAENORA_RUNTIME_PYENV_VERSION`, and for every key the archive's name
    and SHA-256, all together; both Windows keys name the Windows archive while the environment is
    built in Release only. The names carry the bundles' platforms, CPython versions and compilers.
@@ -401,8 +334,8 @@ can require them.
 
 The release procedure relies on these settings:
 
-- **Rulesets.** `main-pr`: `main` takes changes only through pull requests, with one approval; it
-  requires no checks yet, and an administrator may make it require those above. `v-tag`: tags
+- **Rulesets.** `main-pr`: `main` takes changes only through pull requests, with one approval; an
+  administrator may make it require the checks above. `v-tag`: tags
   `v*` are created, moved or deleted only by administrators; publishing a draft release creates
   its tag, so the administrators who publish releases must be allowed to create tags.
 - **Releases.** Immutable releases on: once published, a release's assets and tag cannot change.
@@ -458,14 +391,12 @@ The release procedure relies on these settings:
      the libraries of each file.
    - Check that the archives may be published under the licenses of what they hold
      ([developer-guide.md](developer-guide.md#license-files)): for the NLEQ1 and NLEQ2 solvers
-     that libRoadRunner links, this is open (OQ-27), and libSBML (LGPL-2.1) is linked statically
-     by both providers (OQ-27, OQ-29) ([open-questions.md](open-questions.md)). cpp-httplib (MIT)
-     is compiled in from its header (into the runtime library, the tool and the module host) and
-     taken from its pinned commit, so its license is in `share/praenora/licenses/httplib/`, as
-     yaml-cpp's and spdlog's are (not yet verified in an archive of the workflow). The Python
-     environment holds CPython and the packages it pins, each under its own license, with their
-     license files in `share/praenora/licenses/python-environment/` (not yet verified in an
-     archive of the workflow).
+     that libRoadRunner links, and for libSBML (LGPL-2.1), which both providers link statically,
+     see OQ-27 and OQ-29 ([open-questions.md](open-questions.md)). cpp-httplib (MIT) is compiled
+     in from its header (into the runtime library, the tool and the module host) and taken from
+     its pinned commit, so its license is in `share/praenora/licenses/httplib/`, as yaml-cpp's and
+     spdlog's are. The Python environment holds CPython and the packages it pins, each under its
+     own license, with their license files in `share/praenora/licenses/python-environment/`.
 5. **Publish** the release, after editing its notes if needed. Publishing creates the tag
    `v<version>` on the built commit; the release then cannot change.
 

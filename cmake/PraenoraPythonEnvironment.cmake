@@ -36,7 +36,7 @@
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/PraenoraPythonDigest.cmake")
 
-find_package(PraenoraRuntimePyenv 0.1 CONFIG REQUIRED)
+find_package(PraenoraRuntimePyenv 0.3 CONFIG REQUIRED)
 
 set(PRAENORA_PYTHON_ENVIRONMENT_DIR "${PraenoraRuntimePyenv_ROOT}")
 set(PRAENORA_PYTHON_ENVIRONMENT_MANIFEST "${PraenoraRuntimePyenv_MANIFEST}")
