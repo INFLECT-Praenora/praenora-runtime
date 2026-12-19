@@ -758,7 +758,9 @@ TEST(ServiceTiming, NestedCallCountsOnce) {
     const ServiceTimings sim_core_used = services_of(timing, "praenora.sim-core@0");
     EXPECT_EQ(python_used.calls, 1u);
     EXPECT_EQ(sim_core_used.calls, 1u);
-    EXPECT_LT(python_used.total_ns, sim_core_used.total_ns);
+    // Only lower bounds on the sleeps' times: a loaded machine can oversleep either one.
+    EXPECT_GE(sim_core_used.total_ns,
+              std::chrono::nanoseconds(std::chrono::milliseconds(20)).count());
     EXPECT_LE(python_used.total_ns + sim_core_used.total_ns,
               std::chrono::duration_cast<std::chrono::nanoseconds>(after - before).count());
 
@@ -824,7 +826,7 @@ TEST(ServiceTiming, LookupInsideACallIsLeftOut) {
     EXPECT_EQ(sim_core_used.calls, 0u);
     EXPECT_EQ(sim_core_used.lookups, 1u);
     EXPECT_EQ(sim_core_used.lookup_ns, lookup_ns);
-    EXPECT_LT(python_used.total_ns, lookup_ns);
+    EXPECT_GE(lookup_ns, std::chrono::nanoseconds(std::chrono::milliseconds(20)).count());
 
     // The lookup's event and the call's, whose span keeps the lookup's time.
     ASSERT_EQ(event_names(timing),

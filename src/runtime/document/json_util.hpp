@@ -41,6 +41,9 @@ bool is_valid_utf8(std::string_view text);
 // replaces it; valid text is returned as it is.
 std::string replace_invalid_utf8(std::string_view text);
 
+// The first `limit` bytes of `text`, without a UTF-8 sequence cut in two at the end.
+std::string utf8_prefix(std::string_view text, std::size_t limit);
+
 // A decimal number written [+-]digits[.digits][(e|E)[+-]digits] (".5" and "5." are accepted too),
 // read independently of the global locale; nullopt for any other text, and for values beyond the
 // range of a double.

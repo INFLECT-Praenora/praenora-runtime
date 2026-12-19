@@ -133,7 +133,8 @@
                 "source": {
                   "enum": [
                     "observation-csv",
-                    "json-document"
+                    "json-document",
+                    "model-files"
                   ]
                 },
                 "digest": {
@@ -412,7 +413,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "What each replay source (observation-csv) found in its data, by input; a json-document input has no entry. Outside the hashed section: the numbers follow from the file's bytes and the configuration, which the fingerprint covers."
+          "description": "What each replay source (observation-csv) found in its data, by input; a json-document or model-files input has no entry. Outside the hashed section: the numbers follow from the file's bytes and the configuration, which the fingerprint covers."
         },
         "manifests": {
           "type": "object",

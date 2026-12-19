@@ -43,6 +43,7 @@ needs only a C or C++ compiler: no runtime library and no third-party package.
 | `praenora/sdk/sim_core.h` | The table of the simulation core service `praenora.sim-core@0` (C99; [Using the simulation core service](#using-the-simulation-core-service)). |
 | `praenora/sdk/version.h` | The SDK and protocol versions the SDK was built with. |
 | `praenora/sdk/module.hpp` | The optional C++ adapter (header-only, C++17 standard library only). |
+| `praenora/sdk/href.hpp` | `read_href()` and `sha256_hex()`: what the `href` of a model names, checked against its `sha256` (header-only; [Files a module reads and writes](#files-a-module-reads-and-writes)). |
 | `praenora/sdk/testing.hpp` | The in-process test kit (header-only). |
 | `PraenoraModule.cmake` | `praenora_add_module()`, loaded by `find_package`. |
 | `praenora/sdk/python.h` | The table of the Python service `praenora.python@0` (C99; [C and C++ modules that use Python](#c-and-c-modules-that-use-python)). |
@@ -465,14 +466,29 @@ lexically normal UTF-8 path ([specs/protocol.md](specs/protocol.md#create-docume
 |---|---|
 | `base` | The directory against which the module resolves the relative paths in its parameters: in a run, the configuration file's directory, against which the runtime resolves the configuration's own relative paths ([configuration.md](configuration.md#paths)); in the contract checks, the directory of the test vectors file, or the manifest's without one. The runtime never reads parameters as paths. |
 | `work` | The step's own work directory, `<work_root>/<step>`, which exists when the instance is created. The module may write anything below it, and should write nowhere else: under the restricted sandbox profile it can write only there and in its module host's temporary directory ([In a module host](#in-a-module-host)). The runtime does not empty it. |
-| `work_root` | The directory that holds every step's work directory: `work/` in the run's output directory, kept after the run, or, without an output directory, a private temporary directory, removed once the run has ended. The contract checks use a private temporary directory too, removed when they end ([Contract checks](#contract-checks)). |
+| `work_root` | The directory that holds every step's work directory: `work/` in the run's output directory, kept after the run, or, without an output directory, a private temporary directory, removed once the run has ended. The contract checks use a private temporary directory too, removed when they end ([Contract checks](#contract-checks)). In a run with `model-files` inputs it also holds `inputs/`, the copies of the files of those inputs, which the `href`s of their model sets name ([configuration.md](configuration.md#model-files)): read them, and do not write them. |
 
 A module that hands a file to a later step writes it below its own work directory and names it in
 its output's data by an `href` relative to the work root, `<step>/<file>`: `a/session.rr` is the
 file `session.rr` that step `a` wrote. The receiving module reads `<work_root>/<href>`. An absolute
 path would make the outputs of two otherwise identical runs into different output directories
-differ; a relative `href` keeps them, and the trace, the same bytes. The runtime neither checks nor
-resolves an `href`, and every step can read what another wrote.
+differ; a relative `href` keeps them, and the trace, the same bytes. The runtime never resolves an
+`href`, and every step can read what another wrote.
+
+The `href` of a model, in a `pmp.model-set` or a `pmp.candidate-set`, takes one of two forms
+([protocol.md](specs/protocol.md#documents-and-schemas),
+[ADR-0052](adr/ADR-0052-model-hrefs-and-model-files.md)): such a path relative to the work root,
+in UTF-8 and not percent-encoded (`a/model 1.xml` names the file `model 1.xml`), or a `data:` URI
+that holds the model itself, in base64 (`data:;base64,PHNibWwvPg==`) or as text with percent
+escapes (`data:,model%20m`). A `data:` URI suits small models and test vectors, a file the others.
+The runtime refuses an `href` of another form where it validates message data. An `href` never
+names a remote resource: neither the runtime nor the SDK's helpers fetch one, and a module that
+needs a published model is given it as a file ([open-questions.md](open-questions.md), OQ-34).
+Beside the `href` is its `sha256`, the SHA-256 in lower-case hex of the bytes the `href` yields
+(for a `data:` URI, the decoded bytes). The writer computes it over the bytes it wrote; a module
+that reads the `href` computes it over the bytes it obtained and compares the two before it uses
+them, and fails the call with `PRAENORA_STATUS_DATA_INVALID` when they differ. A module that only
+passes an `href` on, as a curating step that keeps a candidate does, need not read it.
 
 The run fingerprint covers a parameter as a value, not the file it names: a run that reads a file
 named by its parameters has the same fingerprint when the file's content changes. Data whose every
@@ -513,8 +529,44 @@ the configuration's own ([configuration.md](configuration.md#paths)): an absolut
 `base`, and on Windows a `text` such as `/data` that names no drive takes `base`'s drive.
 `fs::u8path()` reads `/` as a separator on every platform and `\` only on Windows, so a
 configuration's parameters are best written with `/`. A file the step writes is
-`work / "session.rr"`, with `href` `"<step>/session.rr"`, and the file an input's `href` names is
-`work_root / fs::u8path(href)`.
+`work / "session.rr"`, with `href` `"<step>/session.rr"`.
+
+`praenora/sdk/href.hpp` (header-only, C++17 standard library only) reads what the `href` of a model
+names in one call. `praenora::sdk::read_href(href, sha256, work_root)` checks the form of the
+`href` and of the `sha256`, decodes the `data:` URI or reads the file `<work_root>/<href>` whole,
+and returns the bytes, in a `std::string`, once their SHA-256 is `sha256`. It throws
+`praenora::sdk::Error`, which the adapter turns into the call's status: `INVALID_ARGUMENT` for an
+`href` of neither form or a `sha256` that is not 64 lower-case hexadecimal digits, `DATA_INVALID`
+for a `data:` URI that does not decode or bytes of another digest, `RESOURCE_EXHAUSTED` for more
+bytes than its limit (64 MiB, `praenora::sdk::href_max_bytes`, or its fourth argument),
+`NOT_FOUND` for no such file and `IO_ERROR` for one that is not a regular file or cannot be read.
+It follows symbolic links: it checks the form of the path, not where the path leads.
+`praenora::sdk::sha256_hex(bytes)` gives the digest of a model the step writes. A Python module
+has the same helper, `praenora.sdk.read_href` ([Modules in Python](#modules-in-python)), and
+`hashlib.sha256(data).hexdigest()` gives the digest.
+
+```cpp
+#include <praenora/sdk/href.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+// The models of a pmp.model-set input, invocation.at("inputs").at(<port>).at("data"), each
+// checked against its sha256.
+std::vector<std::string> models_of(const nlohmann::json& model_set,
+                                   const std::filesystem::path& work_root) {
+    std::vector<std::string> models;
+    for (const auto& model : model_set.at("models")) {
+        models.push_back(praenora::sdk::read_href(model.at("href").get<std::string>(),
+                                                  model.at("sha256").get<std::string>(),
+                                                  work_root));
+    }
+    return models;
+}
+```
 
 ## The manifest
 
@@ -1030,9 +1082,13 @@ The step's directories are in the create document, `context.document["directorie
 ([Files a module reads and writes](#files-a-module-reads-and-writes)):
 `os.path.join(directories["base"], path)` resolves a path of the parameters as `base / text` does
 in C++ (an absolute `path` replaces the base; `\` separates only on Windows),
-`directories["work"]` is where the module writes, and `os.path.join(directories["work_root"],
-href)` is the file that a relative `href` in an input's data names. `diagnostics()` returns `{}`
-unless you override it. Raise
+`directories["work"]` is where the module writes, and
+`sdk.read_href(href, sha256, directories["work_root"])` returns the bytes of a model that an
+input's data names by an `href` and its `sha256`: the file `os.path.join(directories["work_root"],
+href)` read whole, or the `data:` URI decoded, once their SHA-256 is `sha256`, with the rules and
+status codes of the C++ `read_href`
+([python-service.md](specs/python-service.md#the-python-package-praenorasdk)).
+`diagnostics()` returns `{}` unless you override it. Raise
 `sdk.Error(sdk.Status.INVALID_ARGUMENT, "message", {"detail": 1})` to fail a call with a status
 code and details; any other exception fails it with `INTERNAL`, the message `"<Type>: <message>"`
 and its traceback in the details (`details.traceback`, a list of lines). Poll
@@ -1559,6 +1615,10 @@ A relative path in a case's `parameters` resolves against the directory of the v
 ([Files a module reads and writes](#files-a-module-reads-and-writes)): ship the files a case reads
 beside the vectors, and write such a path relative to them.
 
+The contract checks have no configuration, so no `model-files` input copies model files into their
+work root: a case gives a model set's models as `data:` URIs, each with the `sha256` of its decoded
+bytes ([Files a module reads and writes](#files-a-module-reads-and-writes)).
+
 Good vectors come from real runs: the example modules' vectors are the envelopes they received and
 produced in the first two ticks of the example workflow, taken from its message trace
 ([`examples/modules/estimator/vectors.json`](../examples/modules/estimator/vectors.json)). Ship the
@@ -1650,8 +1710,8 @@ results are the same. What a module can meet there:
   ("Operation not permitted"): return an error then (`PRAENORA_STATUS_UNSUPPORTED` or
   `PRAENORA_STATUS_FAILED`, with a message that says what was refused). Reading files, loading
   libraries, threads, and generating code at run time work. A module that keeps the rules below
-  (no file I/O in algorithm code, everything through its documents) needs nothing the profile
-  refuses.
+  (files only through the step's directories and the `href`s of its inputs) needs nothing the
+  profile refuses.
 - The temporary directory is removed when the module host ends, with everything in it; leave
   nothing there that cannot be removed (the runtime warns about what is left). Do not rely on it
   between runs.
@@ -1667,13 +1727,14 @@ check tests in part:
 
 - **No global mutable state.** Keep all state in the instance: two instances of a module, in one
   run or in two, must not influence each other. Statics are for constant data only.
-- **Files only through the step's directories.** Everything a module computes from comes through
-  its documents (parameters, inputs and the initialize document) and the files they name: those
-  its parameters name, relative to `base`, and those an earlier step wrote, named by an input's
-  `href` relative to `work_root`. Data a step needs is best a workflow input, which the runtime
-  reads, checks and covers with the fingerprint; the files that parameters name are not hashed.
-  Write only below the step's `work` directory, and report through outputs, diagnostics and the log
-  callback ([Files a module reads and writes](#files-a-module-reads-and-writes)).
+- **Files only through the step's directories and the `href`s of its inputs.** Everything a module
+  computes from comes through its documents (parameters, inputs and the initialize document) and
+  the files they name: those its parameters name, relative to `base`, and those an input's `href`
+  names, relative to `work_root`, read and checked against their `sha256`. Data a step needs is
+  best a workflow input, which the runtime reads, checks and covers with the fingerprint; the files
+  that parameters name are not hashed. Write only below the step's `work` directory, and report
+  through outputs, diagnostics and the log callback
+  ([Files a module reads and writes](#files-a-module-reads-and-writes)).
 - **No wall-clock time.** Use the tick's `logical_time` and the time base; never the system clock,
   timers or the process id.
 - **Randomness only from the seed.** Seed every generator from the step's seed in the initialize
@@ -1689,7 +1750,8 @@ check tests in part:
   example modules do, and parse and format numbers without the process's locale.
 - **Text and paths.** Every document is UTF-8 JSON, the paths in it included: the step's
   directories, which are absolute, and the paths in its parameters. A file a module names in its
-  outputs is named relative to `work_root`, in UTF-8, never by an absolute path.
+  outputs is named by an `href` relative to `work_root`, in UTF-8 with `/` between its segments,
+  never by an absolute path; a model may instead be embedded as a `data:` URI.
 
 ## Versioning
 

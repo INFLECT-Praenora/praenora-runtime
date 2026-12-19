@@ -197,6 +197,14 @@ private:
                 }
             }
             check_data_location(entry, pointer, binding);
+            if (const json* models = find_value(&entry, "models");
+                models != nullptr && binding.source == "model-files") {
+                for (const auto& [id, file] : models->items()) {
+                    if (auto resolved = path_at(file, pointer_to(pointer + "/models", id))) {
+                        binding.models.emplace(id, std::move(*resolved));
+                    }
+                }
+            }
             // The columns beside an observation-csv input's descriptor are refused as a whole
             // (check_data_location()), so their entries are not read. Those of any other input are
             // checked as ever, whatever else is wrong with the input: a json-document input with
@@ -214,8 +222,20 @@ private:
     // A descriptor (the schema lets an input have a path, a descriptor or both) describes an
     // observation CSV and takes over the column mapping, so `columns` is refused beside it. On
     // another input the descriptor itself is refused, and read_columns() reports its columns.
+    // `models` are the files of a model-files input, which has no `path`; on another input the
+    // models are refused, on a model-files input the path.
     void check_data_location(const json& entry, const std::string& pointer,
                              const InputBinding& binding) {
+        const bool model_files = binding.source == "model-files";
+        if (entry.contains("models") && !model_files) {
+            error(ErrorCode::CONFIG_INVALID, pointer + "/models",
+                  "models can only be given for a model-files input, not for a " + binding.source +
+                      " input");
+        }
+        if (entry.contains("path") && model_files) {
+            error(ErrorCode::CONFIG_INVALID, pointer + "/path",
+                  "a model-files input has no path; its models name its files");
+        }
         const bool has_descriptor = entry.contains("descriptor");
         if (has_descriptor && binding.source != "observation-csv") {
             error(ErrorCode::CONFIG_INVALID, pointer + "/descriptor",

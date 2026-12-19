@@ -88,6 +88,11 @@
               "required": [
                 "descriptor"
               ]
+            },
+            {
+              "required": [
+                "models"
+              ]
             }
           ],
           "additionalProperties": false,
@@ -95,7 +100,8 @@
             "source": {
               "enum": [
                 "observation-csv",
-                "json-document"
+                "json-document",
+                "model-files"
               ]
             },
             "path": {
@@ -109,6 +115,19 @@
             },
             "columns": {
               "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "models": {
+              "type": "object",
+              "minProperties": 1,
+              "description": "The model files of a model-files input, by model id; each path is relative to the configuration file's directory.",
+              "propertyNames": {
+                "pattern": "^[a-z0-9][a-z0-9_-]*$",
+                "maxLength": 255
+              },
               "additionalProperties": {
                 "type": "string",
                 "minLength": 1

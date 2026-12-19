@@ -33,17 +33,6 @@ const CompiledSchema& result_schema() {
 
 } // namespace
 
-std::string utf8_prefix(const std::string& text, std::size_t limit) {
-    if (text.size() <= limit) {
-        return text;
-    }
-    std::size_t end = limit;
-    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0u) == 0x80u) {
-        --end; // text[end] continues a sequence that starts before it
-    }
-    return text.substr(0, end);
-}
-
 json issues_json(const std::vector<SchemaIssue>& issues) {
     json list = json::array();
     for (const SchemaIssue& issue : issues) {

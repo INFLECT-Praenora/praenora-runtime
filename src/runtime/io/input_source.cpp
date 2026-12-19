@@ -21,6 +21,8 @@ const std::optional<SourceDescriptor>& InputSource::descriptor() const {
     return none;
 }
 
+void InputSource::write_files(const std::filesystem::path& /*work_root*/) const {}
+
 std::unique_ptr<InputSource> make_input_source(const InputBinding& binding,
                                                const MessageTypeDef& port_type,
                                                const TimeBase& time) {
@@ -30,9 +32,12 @@ std::unique_ptr<InputSource> make_input_source(const InputBinding& binding,
     if (binding.source == "json-document") {
         return make_json_document_source(binding, port_type);
     }
+    if (binding.source == "model-files") {
+        return make_model_files_source(binding, port_type);
+    }
     throw Error(ErrorCode::INPUT_BINDING_INVALID,
                 "input '" + binding.input + "': unknown source '" + binding.source +
-                    "'; the sources are observation-csv and json-document");
+                    "'; the sources are observation-csv, json-document and model-files");
 }
 
 } // namespace praenora::detail

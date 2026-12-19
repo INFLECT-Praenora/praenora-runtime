@@ -142,6 +142,11 @@ praenora_add_fixture_module(fx-sandbox-probe
 # wrote, which an input's href names relative to the work root; it can report the directories.
 praenora_add_fixture_module(fx-files
     SOURCES fx-files/fx_files.cpp LINK_LIBRARIES nlohmann_json::nlohmann_json)
+# For model-files inputs (docs/configuration.md#model-files): fx-models reads each model of its
+# input models through praenora::sdk::read_href() and reports it as a candidate.
+praenora_add_fixture_module(fx-models
+    SOURCES fx-models/fx_models.cpp LINK_LIBRARIES nlohmann_json::nlohmann_json
+    CAPABILITIES test.read-models@0.1.0)
 praenora_add_fixture_module(fx-noop SOURCES fx-noop/fx_noop.cpp)
 praenora_add_fixture_module(fx-nondeterministic
     SOURCES fx-nondeterministic/fx_nondeterministic.cpp

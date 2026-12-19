@@ -28,6 +28,7 @@ __all__ = [
     "Module",
     "SimCore",
     "Status",
+    "read_href",
 ]
 
 
@@ -144,8 +145,9 @@ class CreateContext:
 
     document["directories"] is {"base", "work", "work_root"}, absolute paths: the module resolves
     the relative paths of its parameters against "base", writes only below "work", its own work
-    directory, which exists, and reads a file that a message names by a relative "href" at
-    os.path.join(work_root, href), "work_root" holding the work directory of every step.
+    directory, which exists, and reads the model that an input names by an "href" and a "sha256"
+    with read_href(href, sha256, document["directories"]["work_root"]), "work_root" holding the
+    work directory of every step.
     """
 
     def __init__(self, host, document):
@@ -196,3 +198,4 @@ class Module:
 # _services imports the names above.
 from . import _services  # noqa: E402
 from ._services import ModelConversion, SimCore  # noqa: E402
+from ._href import read_href  # noqa: E402

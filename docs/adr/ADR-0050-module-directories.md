@@ -66,13 +66,13 @@ file it hands on to a later step, needs two things that the runtime does not giv
   instances belong to. `work` is removed and made again, empty, before each instance is created,
   so that no instance finds what an earlier one wrote; the work root is removed when the checks
   end.
-- **Files named in messages.** An `href` in message data that is a relative reference names a file
-  relative to the run's work root (`directories.work_root`): `a/session.rr` is the file
-  `session.rr` that step `a` wrote in its work directory. A module that hands a file it wrote to a
-  later step names it so, because an absolute path in message data would make the outputs of two
-  otherwise identical runs into different output directories differ. The runtime neither checks
-  nor resolves an `href`: message data reaches modules as it is
-  ([protocol.md](../specs/protocol.md#documents-and-schemas)).
+- **Files named in messages.** A module that hands a file it wrote to a later step names it by a
+  path relative to the run's work root (`directories.work_root`): `a/session.rr` is the file
+  `session.rr` that step `a` wrote in its work directory. An absolute path in message data would
+  make the outputs of two otherwise identical runs into different output directories differ. The
+  forms an `href` may take, how a receiver reads one and the rule that it checks the `sha256`
+  beside it are [ADR-0052](ADR-0052-model-hrefs-and-model-files.md)'s; the runtime never resolves
+  an `href` ([protocol.md](../specs/protocol.md#documents-and-schemas)).
 - **The restricted profile.** A step under the restricted profile may also write below its own
   work directory, named by its real path (symbolic links resolved, as the profile needs): the
   profile's last rule becomes

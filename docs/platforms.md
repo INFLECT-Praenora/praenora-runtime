@@ -128,6 +128,18 @@ the sanitizer trees, are those of the paragraphs above. Not yet verified: Linux 
 Python module that converts through the `antimony` provider (its tests convert through the test
 provider `test-conversion`).
 
+Models by `href` and model files as workflow inputs
+([ADR-0052](adr/ADR-0052-model-hrefs-and-model-files.md)) are verified on macOS arm64 with
+AppleClang 17, every tree configured, built without warnings and fully tested from a shell outside
+any sandbox with `PRAENORA_TESTS_REQUIRE_LISTENERS=1`, the tests of the restricted sandbox profile
+among them: `dev` and `dev-release`, 1726 tests each; `dev-asan`, 1723, without a sanitizer
+report; `dev-tsan`, 1723, without a sanitizer report; `dev-python`, 1878; `dev-python-engines`,
+2018; `dev-python-tsan`, 1875, without a sanitizer report; and `dev-python-engines` built again
+with `PRAENORA_WARNINGS_AS_ERRORS=ON`, 2018. None failed. The tests that skip, and those disabled
+in the sanitizer trees, are those of the paragraphs above. The tests of the `href` pattern, at its
+limit of 4096 characters and with line breaks, have run only with libc++'s regular expressions;
+not yet verified on Linux, on Windows or by CI.
+
 ## Common to every platform
 
 - **Compilers.** C++17 without extensions and C99. Configuration stops below GCC 9, Clang 10,

@@ -57,7 +57,7 @@ and `propose` receives the request in the next tick.
 | Workflow input | Message type | Typical source |
 |---|---|---|
 | `observations` | [`pmp.observation-batch@0.1.0`](../../spec/catalog/messages/pmp.observation-batch/0.1.0.json) | `observation-csv`: the target data, replayed one tick window at a time. |
-| `model_set` | [`pmp.model-set@0.1.0`](../../spec/catalog/messages/pmp.model-set/0.1.0.json) | `json-document`: the same set of model artifacts every tick. |
+| `model_set` | [`pmp.model-set@0.1.0`](../../spec/catalog/messages/pmp.model-set/0.1.0.json) | `model-files`: the same set of model files every tick, copied into the work root ([configuration.md](../configuration.md#model-files)); or `json-document`, for a model set whose `href`s are `data:` URIs. |
 
 | Workflow output | Message type | Fed by |
 |---|---|---|
@@ -92,8 +92,9 @@ and feeds an optional input, and the delay-0 connections form no cycle.
 | [`pmp.replenishment-request@0.1.0`](../../spec/catalog/messages/pmp.replenishment-request/0.1.0.json) | draft | `requested` (at least 1) and `reason`. |
 | [`pmp.prediction-set@0.1.0`](../../spec/catalog/messages/pmp.prediction-set/0.1.0.json) | stable | The time of issue, the time unit and the long-form prediction rows, including quantiles. |
 
-- Model sets and candidate sets refer to model artifacts by `href` and `sha256` instead of embedding
-  them, so messages stay small and an artifact can be checked against its digest.
+- Model sets and candidate sets refer to a model by `href`, a path relative to the run's work root
+  or a `data:` URI, and by the `sha256` of its bytes, which a module that reads the `href` checks
+  before it uses them ([protocol.md](protocol.md#documents-and-schemas)).
 - The draft types require only their core fields and accept `x-` extension properties at the top of
   the data and in each item, so module teams can try out fields before the shapes are final.
 - The row fields of the two stable types are in [protocol.md](protocol.md#message-types).

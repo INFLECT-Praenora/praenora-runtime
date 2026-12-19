@@ -126,10 +126,11 @@ Notes on the table:
   does not exist, is not a file or whose status cannot be read (a directory on its path cannot be
   searched, for example), located where the file is named: at `/inputs/<name>/path` of the
   configuration for a data file that the configuration names, at `/inputs/<name>/descriptor` of
-  the configuration for a target descriptor, and at `/data/href` of the target descriptor for an
-  observation CSV that only the descriptor names (an input with `descriptor` and no `path`). A
-  file that cannot be opened or read is located at the file itself. What an observation CSV holds,
-  and its size, are
+  the configuration for a target descriptor, at `/inputs/<name>/models/<id>` of the configuration
+  for a model file ([configuration.md](../configuration.md#model-files)), and at `/data/href` of
+  the target descriptor for an observation CSV that only the descriptor names (an input with
+  `descriptor` and no `path`). A file that cannot be opened or read is located at the file itself.
+  What an observation CSV holds and its size, and the size of a model file, are
   `TARGET_DATA_INVALID`; a `json-document` that is not JSON or YAML, or is beyond 16 MiB, is
   `PARSE_ERROR`, and one that violates its message type is `INPUT_BINDING_INVALID`. Input data is
   read only during validation, never during a run.
@@ -198,6 +199,22 @@ Notes on the table:
   for example those of `SERVICE_UNAVAILABLE`); its text form is one line per diagnostic in the
   compiler-style format `file:line:col: severity[NAME]: pointer: message`. Only diagnostics of
   severity `error` fail a validation; warnings and notes do not.
+- **Schema issues.** A document checked against a JSON Schema yields issues, each a JSON pointer
+  and a message that names the rule and quotes the offending value (a string that fails a
+  `pattern`, for example). Wherever an issue is reported (a diagnostic, an error's message,
+  `details.issues`), a quoted value longer than 256 bytes shows only its first 256 bytes, ending
+  on a whole UTF-8 character, followed by `...`, and no issue message is longer than 1024 bytes,
+  so that the size of a message does not grow with the size of the document (a `data:` URI of
+  several MiB, say). The pointer is bounded too, as a key can be as long as the document: one
+  with a reference token longer than 256 bytes, or longer than 1024 bytes in all, is cut back to
+  its deepest ancestor that is not, which still names a place in the document (a value that
+  holds the problem; its line and column for a configuration), and the message then starts with
+  the rest, `at '<rest>': `, each token of the rest longer than 64 bytes shortened to its first
+  64, back to a whole UTF-8 character and a whole `~0` or `~1` escape, and `...`, and the rest
+  shortened the same way to at most 256 bytes. When the rest is only the property that a message
+  about a property that is not allowed, or that fails the schema of `additionalProperties`,
+  names, it is left out: the issue is reported at the object that holds the property, the
+  message naming it (`property '<name>...' is not allowed`).
 - **CLI.** Human-readable messages go to standard error. With `--json`, standard output holds
   exactly one document: `{"ok": true, "result": ...}` or
   `{"ok": false, "error": <Error::to_json()>, "diagnostics": [...]}`. The `diagnostics` of the
@@ -245,13 +262,13 @@ error.
 | `SCHEMA_VIOLATION` | The JSON pointer: usually a misspelled property ("property 'x' is not allowed") or a value of the wrong type. For a target descriptor, the pointer into the descriptor. For a catalog entry, the entry's file. |
 | `FORMAT_VERSION_UNSUPPORTED` | The document's `format_version`; the message lists what this runtime reads (`praenora schema list`). |
 | `DOCUMENT_KIND_MISMATCH` | The document's `kind`: the wrong file was given. |
-| `CONFIG_INVALID` | Values of the configuration that the schema cannot check: durations, paths, `columns`, `outputs.record`, a missing `run.ticks` when no input replays data, a log file inside the output directory's managed files, `share_compiled_models` or `sandbox: restricted` on a step that runs in the runtime's process ([process-isolation.md](process-isolation.md#configuration)); or an invalid `PRAENORA_LOG_LEVEL` or `PRAENORA_LOG_FORMAT`. |
+| `CONFIG_INVALID` | Values of the configuration that the schema cannot check: durations, paths, `columns`, `models` on an input whose source is not `model-files`, a `path` on a `model-files` input, `outputs.record`, a missing `run.ticks` when no input replays data, a log file inside the output directory's managed files, `share_compiled_models` or `sandbox: restricted` on a step that runs in the runtime's process ([process-isolation.md](process-isolation.md#configuration)); or an invalid `PRAENORA_LOG_LEVEL` or `PRAENORA_LOG_FORMAT`. |
 | `WORKFLOW_NOT_FOUND` | `workflow.name` and `workflow.version` against `praenora catalog list --kind workflows`, and any extra catalog paths. |
 | `BINDING_INVALID` | The configuration's `steps` against the definition's steps (`praenora graph --workflow <name>@<version>`). |
 | `PARAMETERS_INVALID` | The pointer `/steps/<step>/parameters/...` against the module's `parameters_schema` (`praenora modules inspect <name>@<version>`). |
-| `INPUT_BINDING_INVALID` | The configuration's `inputs`: every workflow input bound, a message type that cannot carry the source's data, a `json-document` that violates the input's message type. With a descriptor: a remote `data.href` without `path`, a `path` and an `href` that name two files, a `time_unit` other than the run's. |
-| `TARGET_DATA_INVALID` | The data file and line in the message: CSV structure, a missing column, numbers, the `missing` and `censoring` rules ([protocol.md](protocol.md#message-types)), or a CSV file beyond 256 MiB. With a target descriptor ([ADR-0048](../adr/ADR-0048-target-descriptor-intake.md)): a row whose variable or unit the descriptor does not list, a duplicate under its `duplicate_policy`, a `data.sha256` that is not the CSV's digest, duplicate variable ids and an inverted bound (located in the descriptor). |
-| `TARGET_DATA_UNAVAILABLE` | The input's `path` or `descriptor` in the configuration (relative to the configuration file's directory) and the file it names: it must exist, be a file and be readable by the process, and every directory on the path must be searchable. For an input with a `descriptor` and no `path`, the same for the CSV that the descriptor's `data.href` names (relative to the descriptor's directory); the error is then located at `/data/href` of the descriptor. |
+| `INPUT_BINDING_INVALID` | The configuration's `inputs`: every workflow input bound, a message type that cannot carry the source's data (a `model-files` input carries `pmp.model-set@0.1.0` only), a `json-document` that violates the input's message type, a model file whose name cannot be a segment of an `href` (it holds `\` or a line break, or is longer than 255 bytes), located at `/inputs/<input>/models/<id>`. With a descriptor: a remote `data.href` without `path`, a `path` and an `href` that name two files, a `time_unit` other than the run's. |
+| `TARGET_DATA_INVALID` | The data file and line in the message: CSV structure, a missing column, numbers, the `missing` and `censoring` rules ([protocol.md](protocol.md#message-types)), a CSV file beyond 256 MiB, or a model file of a `model-files` input beyond 64 MiB. With a target descriptor ([ADR-0048](../adr/ADR-0048-target-descriptor-intake.md)): a row whose variable or unit the descriptor does not list, a duplicate under its `duplicate_policy`, a `data.sha256` that is not the CSV's digest, duplicate variable ids and an inverted bound (located in the descriptor). |
+| `TARGET_DATA_UNAVAILABLE` | The input's `path`, `descriptor` or each of its `models` in the configuration (relative to the configuration file's directory) and the file it names: it must exist, be a file and be readable by the process, and every directory on the path must be searchable. For an input with a `descriptor` and no `path`, the same for the CSV that the descriptor's `data.href` names (relative to the descriptor's directory); the error is then located at `/data/href` of the descriptor. |
 | `MODULE_NOT_FOUND` | The searched paths and the other versions found, both listed in the message; `--module-path`, `modules.search_paths`, `PRAENORA_MODULE_PATH`; `praenora modules list`. |
 | `PLATFORM_MISMATCH` | The platforms named in the message: the module is not built or installed for this platform. |
 | `MANIFEST_INVALID` | The manifest file and pointer ([manifest.md](manifest.md)); `praenora modules check <manifest>`. Regenerate the manifest with `praenora_add_module()`. |
@@ -271,7 +288,7 @@ error.
 | `MODULE_CRASHED` | `details.phase` and the signal or exit code that ended the module host, or `details.reason` (`protocol`, or `ended` when the system could not say how); the step's log records (event `module_host.crashed`) and what the module wrote to standard error. A crash is the module's: run it under a debugger or a sanitizer in the runtime's process to find it ([process-isolation.md](process-isolation.md#crashes)). |
 | `MODULE_HOST_UNAVAILABLE` | `details.reason`: `missing` (the installation lacks `libexec/praenora/praenora-module-host`, or the runtime came from a Python wheel, which has none), `spawn` (`details.system`: for example an executable that is not executable; or Windows), `handshake`, `build` (a module host of another runtime version or channel protocol: reinstall) or `sandbox` (the restricted profile cannot be applied, `details.system`: "Operation not permitted" when the runtime itself runs in a sandbox; or not on this platform) ([process-isolation.md](process-isolation.md#the-module-host)). |
 | `RUN_STOPPED` | A stop was requested (Ctrl+C, SIGTERM, `request_stop()`, `close()`). Not a fault. |
-| `IO_ERROR` | The path in the message: permissions, free space; an output directory that already holds a run record (pass `--overwrite`); a step's work directory, `work/<step>` in the output directory, that cannot be made when the run starts (a file in the way, no rights, or, on Windows, a step id that is a reserved device name such as `con` or `nul`: [configuration.md](../configuration.md#paths)), or the private temporary directory that holds the work directories of a run without an output directory. |
+| `IO_ERROR` | The path in the message: permissions, free space; an output directory that already holds a run record (pass `--overwrite`); a step's work directory, `work/<step>` in the output directory, that cannot be made when the run starts (a file in the way, no rights, or, on Windows, a step id that is a reserved device name such as `con` or `nul`: [configuration.md](../configuration.md#paths)); a copy of a model file of a `model-files` input, `work/inputs/<input>/<id>/<file name>`, that cannot be written when the run starts, or a `work/inputs/` that cannot be removed ([configuration.md](../configuration.md#model-files)); or the private temporary directory that holds the work directories of a run without an output directory. |
 | `UNAUTHENTICATED`, `PERMISSION_DENIED` | The credentials that the request carries, and whether they allow the operation it asks for ([ADR-0042](../adr/ADR-0042-control-and-status-api-over-http.md)): the `Authorization: Bearer` header and the tokens of `--token-file` and `--read-token-file`; for `PERMISSION_DENIED`, `details.reason`: `scope` (a read token, or a TCP listener without tokens, on a control route) or `host` (a `Host` header that names no address of the server) ([control-api.md](control-api.md#security-rules)). |
 | `INVALID_ARGUMENT`, `INVALID_STATE` | The calling code or command line: argument values, and the order of calls (for example `tick()` before `start()`, or two control calls at once). |
 | `UNSUPPORTED` | A version or feature this runtime does not offer, named in the message; for a target descriptor ([configuration.md](../configuration.md#target-descriptor)): a file that is not JSON (YAML, for example; JSON with an error is `PARSE_ERROR`), a `delimiter` or `quotechar` beyond ASCII, and the duplicate policies `aggregate_mean` and `aggregate_median`; for a step in process mode, located at the `isolation.mode` that set it: process isolation on Windows; for a step in process mode with `sandbox: restricted`, located at the `isolation.sandbox` that set it: the restricted sandbox profile anywhere but on macOS ([process-isolation.md](process-isolation.md#configuration)). |

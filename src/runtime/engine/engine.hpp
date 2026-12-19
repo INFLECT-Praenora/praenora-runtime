@@ -424,7 +424,8 @@ private:
     // completed or stopped run into a failed one, if any; otherwise problems are only logged.
     std::optional<Error> finish(WorkflowState final_state, std::optional<ErrorRecord> error);
     void teardown() noexcept;
-    // Makes the work root and each step's work directory (open_output()).
+    // Makes the work root and each step's work directory, then writes the copies of the
+    // model-files inputs in inputs/ of the work root, removed first (open_output()).
     void make_work_directories();
     // Removes the temporary work root, if any, once the teardown is over; what is left is logged.
     void remove_temporary_work_root() noexcept;
