@@ -303,7 +303,8 @@ PRAENORA_RUNTIME_PYENV=<DESTINATION>/praenora-runtime-pyenv-0.3.1-macos-arm64-cp
 ```
 
 The test `ci.fetch_runtime_pyenv` ([testing.md](testing.md#labels)) runs the script on local
-archives; a download from the release through the pin is not yet verified by CI. The environment's
+archives; every build job of CI downloads the pinned release through the pin
+([releasing.md](releasing.md#the-python-environment-bundles)). The environment's
 CMake package refuses a build for another platform, a macOS deployment target older than the
 bundle's (15.0 for 0.3.1) or an older MSVC toolset.
 
@@ -362,7 +363,8 @@ sandbox (with the test preset's `PRAENORA_TESTS_REQUIRE_LISTENERS=1`) all its 20
 of them skipped (`TargetDescriptorSchema.IsTheOneThatOdeUqSpecPublishes` and
 `SimCore/SimCoreService.CompositeWhenOffered/SimCore`); with deployment target 14.0 the
 configuration stops at the Python environment's CMake package
-([platforms.md](platforms.md#the-ci-presets)). CI has not yet run them with the environment 0.3.1.
+([platforms.md](platforms.md#the-ci-presets)). CI ran them with the environment 0.3.1 too (run
+50539659801, [releasing.md](releasing.md#what-the-runs-verified)).
 
 **Their test presets.** The CI test presets set the environment variable
 `PRAENORA_TESTS_REQUIRE_LISTENERS=1`: a test that opens a local listener then fails where the
@@ -537,7 +539,7 @@ CPack keeps its staging directory, `_CPack_Packages/`, beside them. The name is
 The configuration prints the name, for the `dev` preset on macOS:
 
 ```text
--- Praenora: package praenora-runtime-0.3.0-macos-arm64-appleclang17-debug
+-- Praenora: package praenora-runtime-0.4.0-macos-arm64-appleclang17-debug
 ```
 
 With a multi-configuration generator the name in that line ends in `-<config>`. Visual Studio names
@@ -584,7 +586,7 @@ The labels are those of the runtime's archive, and the configuration prints the 
 in `-<config>` with a multi-configuration generator):
 
 ```text
--- Praenora: examples package praenora-examples-0.3.0-macos-arm64-appleclang17-debug
+-- Praenora: examples package praenora-examples-0.4.0-macos-arm64-appleclang17-debug
 ```
 
 The target runs `cpack --config build/<preset>/cmake/CPackExamplesConfig.cmake` (with `-C <config>`

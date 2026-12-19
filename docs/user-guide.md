@@ -429,8 +429,8 @@ provider path:
 ```
 
 ```text
-antimony    0.3.0  macos-arm64  praenora.model-conversion@0.0  .../build/dev-engines/lib/praenora/providers/antimony/antimony.provider.json      usable
-roadrunner  0.3.0  macos-arm64  praenora.simulation@0.0        .../build/dev-engines/lib/praenora/providers/roadrunner/roadrunner.provider.json  usable
+antimony    0.4.0  macos-arm64  praenora.model-conversion@0.0  .../build/dev-engines/lib/praenora/providers/antimony/antimony.provider.json      usable
+roadrunner  0.4.0  macos-arm64  praenora.simulation@0.0        .../build/dev-engines/lib/praenora/providers/roadrunner/roadrunner.provider.json  usable
 ```
 
 A build with `-DPRAENORA_WITH_PYTHON_ENVIRONMENT=ON` holds the provider `python` in its build tree
@@ -447,7 +447,7 @@ local preset `dev-python`:
 ```
 
 ```text
-python  0.3.0  macos-arm64  praenora.python@0.0  .../build/dev-python/lib/praenora/providers/python/python.provider.json  usable
+python  0.4.0  macos-arm64  praenora.python@0.0  .../build/dev-python/lib/praenora/providers/python/python.provider.json  usable
 ```
 
 The provider loads the environment's Python interpreter into the process when it starts, and a
@@ -484,10 +484,10 @@ others, here in a build with both providers too (the local preset `dev-python-en
 ```
 
 ```text
-antimony    0.3.0  macos-arm64  praenora.model-conversion@0.0  .../build/dev-python-engines/lib/praenora/providers/antimony/antimony.provider.json      usable
-python      0.3.0  macos-arm64  praenora.python@0.0            .../build/dev-python-engines/lib/praenora/providers/python/python.provider.json          usable
-roadrunner  0.3.0  macos-arm64  praenora.simulation@0.0        .../build/dev-python-engines/lib/praenora/providers/roadrunner/roadrunner.provider.json  usable
-sim-core    0.3.0  macos-arm64  praenora.sim-core@0.0          .../build/dev-python-engines/lib/praenora/providers/sim-core/sim-core.provider.json      usable
+antimony    0.4.0  macos-arm64  praenora.model-conversion@0.0  .../build/dev-python-engines/lib/praenora/providers/antimony/antimony.provider.json      usable
+python      0.4.0  macos-arm64  praenora.python@0.0            .../build/dev-python-engines/lib/praenora/providers/python/python.provider.json          usable
+roadrunner  0.4.0  macos-arm64  praenora.simulation@0.0        .../build/dev-python-engines/lib/praenora/providers/roadrunner/roadrunner.provider.json  usable
+sim-core    0.4.0  macos-arm64  praenora.sim-core@0.0          .../build/dev-python-engines/lib/praenora/providers/sim-core/sim-core.provider.json      usable
 ```
 
 **Python steps.** A step bound to a Python module
@@ -503,8 +503,8 @@ fails only its step, a call that never returns is ended at its deadline, and eac
 module's code in a process of its own, so two modules that ship a package of one name can share a
 run. A Python step that simulates with the environment's `roadrunner` package and a step that the
 roadrunner provider serves each bring a libRoadRunner and an LLVM of their own; they run in one
-process too (verified on macOS arm64, where the run loads the provider before the Python step
-imports the package; not yet verified on Linux and Windows), and module hosts keep them apart. In
+process too (verified on Linux x86-64, macOS arm64 and Windows x86-64, with the run loading the
+provider before the Python step imports the package), and module hosts keep them apart. In
 the runtime's process, a call that ignores its deadline is abandoned and keeps running until the
 process exits; `praenora run` exits all the same, at the deadline plus the
 cancellation grace, with `MODULE_UNRESPONSIVE`. A module's Python sources changed after it was built
@@ -549,8 +549,8 @@ cmake --install build/dev-python --prefix "${TMPDIR:-/tmp}/praenora-python"
 ```
 
 ```text
-python    0.3.0  macos-arm64  praenora.python@0.0    .../praenora-python/lib/praenora/providers/python/python.provider.json      usable
-sim-core  0.3.0  macos-arm64  praenora.sim-core@0.0  .../praenora-python/lib/praenora/providers/sim-core/sim-core.provider.json  usable
+python    0.4.0  macos-arm64  praenora.python@0.0    .../praenora-python/lib/praenora/providers/python/python.provider.json      usable
+sim-core  0.4.0  macos-arm64  praenora.sim-core@0.0  .../praenora-python/lib/praenora/providers/sim-core/sim-core.provider.json  usable
 ```
 
 An archive of such a build, made by the target `package`

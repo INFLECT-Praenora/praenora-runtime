@@ -1,6 +1,6 @@
 # Observability
 
-- **Version:** runtime 0.3.0; document format `status-snapshot` 0.1.0
+- **Version:** runtime 0.4.0; document format `status-snapshot` 0.1.0
 - **Status:** Normative, MVP. Proposed ([ADR-0015](../adr/ADR-0015-observability.md)).
 - **Requirement keywords:** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as described in
   [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).

@@ -34,8 +34,15 @@ say which bundles are pinned ([The dependency bundles](#the-dependency-bundles),
 - **The release v0.3.0.** Run 49553476765, on `main` with `publish` (commit `724b3c7`,
   2026-12-15), drafted the release v0.3.0, published the same day. It built against the dependency
   bundles 0.2.0 and the Python environment bundles 0.1.0.
+- **The Python environment 0.3.1.** Run 50539659801, by hand on `feature/env-update` (commit
+  `7342ec3`, 2026-12-19), built against the dependency bundles 0.2.0 and the Python environment
+  bundles 0.3.1, `ci-macos-arm64-release` with the deployment target 15.0 that the environment
+  needs. Its tree held what followed the release v0.3.0: the directories of a module, Python
+  modules that call runtime services, and models by `href` with the input source `model-files`,
+  whose tests passed on every key beside those of the provider `sim-core` with the environment's
+  inflect-sim-core `9a05cf5`.
 
-In each of these runs every job passed every step that the workflow then had. In run 49553476765
+In each of these runs every job passed every step that the workflow then had. In run 50539659801
 those were, on every key: both bundles downloaded from their releases and checked against the
 pins; yaml-cpp, spdlog, GoogleTest and cpp-httplib downloaded at their pinned commits; the
 configuration; a build with warnings as errors; every test of the tree, with
@@ -43,8 +50,8 @@ configuration; a build with warnings as errors; every test of the tree, with
 its license files, and the examples archive; the check of both archives' libraries; and the example
 workflows run from the two archives unpacked together, with their tool. On the Windows keys, CMake
 and CPack thereby handled the environment's paths beyond 259 characters
-([The workflow](#the-workflow)). The release job checked the archives and ran the Linux archive's
-tool for the release notes.
+([The workflow](#the-workflow)). The release job, which runs only with `publish`, last ran in run
+49553476765: it checked the archives and ran the Linux archive's tool for the release notes.
 
 The runs do not verify: the other Linux presets (Debug and the sanitizer builds); other compilers;
 the distributions' or vcpkg's packages; a wheel build; whether a provider's results are the same on

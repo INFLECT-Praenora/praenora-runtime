@@ -417,7 +417,7 @@ its `.dist-info`, it holds the four files of `praenora/runtime/` and the five of
 | `__init__.py` | 19.1 kB | `python/praenora/runtime/`, through `wheel.packages` |
 | `_bindings.py` | 9.4 kB | SWIG's proxy module, installed by the build |
 | `_bindings_native.cpython-312-darwin.so` | 366 kB | The extension, installed by the build |
-| `libpraenora_runtime.0.3.dylib` | 2.3 MB | The runtime library, installed by the build |
+| `libpraenora_runtime.0.4.dylib` | 2.3 MB | The runtime library, installed by the build |
 | `praenora/sdk/`: `__init__.py`, `_adapter.py`, `_child_main.py`, `_runtime.py`, `testing.py` | 28.8 kB together | `python/praenora/sdk/`, through `wheel.packages` |
 
 The wheel holds no module host (`praenora-module-host`): steps in process mode are refused there
@@ -432,7 +432,7 @@ to the extension), and it is specific to one Python version (no stable-ABI wheel
 
 - A wheel cannot hold a symbolic link, so the runtime library's soname link would be stored as a
   second copy of the whole library. In a wheel build the library's file name is its soname
-  (`libpraenora_runtime.0.3.dylib`; `libpraenora_runtime.so.0.3` on Linux), so there is no link;
+  (`libpraenora_runtime.0.4.dylib`; `libpraenora_runtime.so.0.4` on Linux), so there is no link;
   its Mach-O current version is still the full runtime version.
 - `__init__.py` comes from `wheel.packages` only, and the install rules add only what the build
   makes. scikit-build-core leaves out a package file that an install rule has already installed, so
@@ -442,11 +442,11 @@ to the extension), and it is specific to one Python version (no stable-ABI wheel
 
 ```sh
 uv venv --python 3.12 build/wheel-test
-uv pip install --python build/wheel-test build/wheel/praenora_runtime-0.3.0-cp312-cp312-macosx_15_0_arm64.whl
+uv pip install --python build/wheel-test build/wheel/praenora_runtime-0.4.0-cp312-cp312-macosx_15_0_arm64.whl
 build/wheel-test/bin/python -c 'import praenora.runtime as pr; print(pr.version()["runtime"], pr.version()["build_type"])'
 ```
 
-prints `0.3.0 Release`, and `praenora.sdk` and `praenora.sdk.testing` import there too. The tests of
+prints `0.4.0 Release`, and `praenora.sdk` and `praenora.sdk.testing` import there too. The tests of
 `tests/python` pass against a wheel's package as well (checked with a wheel built before
 `praenora.sdk` existed), run with that environment's Python, CTest's environment for
 `python.unittest` and `PYTHONPATH` naming the environment's `site-packages` instead of

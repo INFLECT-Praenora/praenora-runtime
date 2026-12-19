@@ -267,7 +267,7 @@ Module projects build with [`PraenoraModule.cmake`](../../cmake/PraenoraModule.c
 with the module SDK:
 
 ```cmake
-find_package(Praenora 0.3 REQUIRED COMPONENTS ModuleSDK)
+find_package(Praenora 0.4 REQUIRED COMPONENTS ModuleSDK)
 praenora_add_module(example_estimator
   NAME         example-estimator
   VERSION      0.1.0

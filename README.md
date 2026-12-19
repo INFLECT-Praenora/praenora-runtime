@@ -116,7 +116,8 @@ environment has its provider `sim-core`, which runs the environment's library
 interpreter, without HTTP; its engine object names the library's commit, so the run fingerprint
 follows the library's code. Steps that use it should run in module hosts, since some of its
 engines cannot share a process. Verified on macOS arm64 locally, against the pinned environment
-0.3.1; not yet verified on Linux, on Windows or by CI.
+0.3.1, and by CI on Linux x86-64, macOS arm64 and Windows x86-64
+([docs/platforms.md](docs/platforms.md#verification-status)).
 
 Then the directories of a module, proposed
 ([ADR-0050](docs/adr/ADR-0050-module-directories.md),
@@ -124,8 +125,8 @@ Then the directories of a module, proposed
 step a base directory, the configuration file's, against which its module resolves the relative
 paths of its parameters, and a work directory of its own, below `work/` in the output directory
 (with an output directory), where the module may write files that a later step reads, also under
-the restricted sandbox profile. Verified on macOS arm64 locally; not yet verified on Linux, on
-Windows or by CI.
+the restricted sandbox profile. Verified on macOS arm64 locally, and by CI on Linux x86-64, macOS
+arm64 and Windows x86-64 ([docs/platforms.md](docs/platforms.md#verification-status)).
 
 Then Python modules that call runtime services, proposed
 ([ADR-0051](docs/adr/ADR-0051-python-modules-call-runtime-services.md),
@@ -134,8 +135,8 @@ Python module gets the simulation core service `praenora.sim-core@0` or the mode
 service `praenora.model-conversion@0` from its host, `context.host.get_service(name, 0)`, and calls
 it with dicts and text, in the runtime's process or in a module host; its calls are timed and its
 providers fingerprinted as a native module's are, and the time of a service call made inside
-another counts once. Verified on macOS arm64 locally; not yet verified on Linux, on Windows or by
-CI.
+another counts once. Verified on macOS arm64 locally, and by CI on Linux x86-64, macOS arm64 and
+Windows x86-64 ([docs/platforms.md](docs/platforms.md#verification-status)).
 
 Then models by `href` and model files as workflow inputs, proposed
 ([ADR-0052](docs/adr/ADR-0052-model-hrefs-and-model-files.md),
@@ -145,8 +146,9 @@ module that reads it checks its `sha256`, in one call to the SDK's `read_href` i
 The input source `model-files` delivers a model set built from the files that a configuration
 names: the runtime reads and hashes them during validation and copies them into the work root when
 the run starts, and their ids, names and bytes enter the run fingerprint, their directory does not
-([docs/configuration.md](docs/configuration.md#model-files)). Verified on macOS arm64 locally; not
-yet verified on Linux, on Windows or by CI.
+([docs/configuration.md](docs/configuration.md#model-files)). Verified on macOS arm64 locally, and
+by CI on Linux x86-64, macOS arm64 and Windows x86-64
+([docs/platforms.md](docs/platforms.md#verification-status)).
 
 ## Quick start
 

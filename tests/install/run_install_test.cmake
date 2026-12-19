@@ -1190,7 +1190,7 @@ foreach(components IN ITEMS "Runtime Frobnicator" "Off" "Runtime Frobnicator-NOT
     set(unknown_dir "${WORK_DIR}/unknown-component-${unknown}")
     file(WRITE "${unknown_dir}/CMakeLists.txt" "cmake_minimum_required(VERSION 3.24)\n"
         "project(praenora_unknown_component LANGUAGES NONE)\n"
-        "find_package(Praenora 0.3 REQUIRED COMPONENTS ${components})\n")
+        "find_package(Praenora 0.4 REQUIRED COMPONENTS ${components})\n")
     # The command is run and, on a failure, shown from this one list.
     set(unknown_command "${CMAKE_COMMAND}" -S "${unknown_dir}" -B "${unknown_dir}/build"
         -C "${settings_file}" "-DPraenora_DIR=${package_dir}" ${generator_args})
@@ -1219,7 +1219,7 @@ endforeach()
 set(optional_dir "${WORK_DIR}/unknown-optional-component")
 file(WRITE "${optional_dir}/CMakeLists.txt" "cmake_minimum_required(VERSION 3.24)\n"
     "project(praenora_unknown_optional_component LANGUAGES NONE)\n"
-    "find_package(Praenora 0.3 REQUIRED COMPONENTS Runtime\n"
+    "find_package(Praenora 0.4 REQUIRED COMPONENTS Runtime\n"
     "    OPTIONAL_COMPONENTS Frobnicator-NOTFOUND)\n"
     "if(NOT TARGET Praenora::Runtime OR TARGET Praenora::ModuleSDK\n"
     "   OR Praenora_Frobnicator-NOTFOUND_FOUND)\n"
@@ -1234,7 +1234,7 @@ message(STATUS "step 2: requiring Runtime, with the optional component Frobnicat
 set(none_dir "${WORK_DIR}/no-component")
 file(WRITE "${none_dir}/CMakeLists.txt" "cmake_minimum_required(VERSION 3.24)\n"
     "project(praenora_no_component LANGUAGES NONE)\n"
-    "find_package(Praenora 0.3 REQUIRED)\n"
+    "find_package(Praenora 0.4 REQUIRED)\n"
     "if(NOT TARGET Praenora::Runtime OR NOT TARGET Praenora::ModuleSDK)\n"
     "    message(FATAL_ERROR \"expected Praenora::Runtime and Praenora::ModuleSDK\")\n"
     "endif()\n")
