@@ -1,0 +1,26 @@
+# The version file of the CMake package Praenora, which find_package(Praenora) reads before
+# PraenoraConfig.cmake. praenora-runtime's cmake/PraenoraInstall.cmake installs it unchanged beside
+# the two files that write_basic_package_version_file() writes for the package's version, and it
+# hands the request to one of them:
+#   - a request for one version, find_package(Praenora <major>.<minor>[.<patch>]), accepts an
+#     installation of the same major and minor, at that version or later
+#     (PraenoraConfigVersionSameMinor.cmake, SameMinorVersion): while the version is 0.y, a change
+#     of y may break compatibility;
+#   - a request for a version range, find_package(Praenora <min>...[<]<max>) (CMake 3.19 or later),
+#     accepts every version in the range (PraenoraConfigVersionRange.cmake, AnyNewerVersion, which
+#     takes the range's ends as its bounds), so a consumer names the earliest version it works
+#     with and a bound of its own: find_package(Praenora 0.4...<1.0) accepts 0.4.0 and every later
+#     0.y.z;
+#   - a request for no version accepts any version.
+# Both files also refuse a consumer of another pointer size, since the package holds a compiled
+# library: one that has enabled C or C++ (a project without a language has no pointer size).
+# PACKAGE_FIND_VERSION_RANGE is set only for a range request, which is never a CMake false
+# constant; it is read as a condition, as CMake's own version files read it, so that a consumer
+# configured with uninitialized variables reported gets no warning from this file for a request
+# without one.
+
+if(PACKAGE_FIND_VERSION_RANGE)
+    include("${CMAKE_CURRENT_LIST_DIR}/PraenoraConfigVersionRange.cmake")
+else()
+    include("${CMAKE_CURRENT_LIST_DIR}/PraenoraConfigVersionSameMinor.cmake")
+endif()

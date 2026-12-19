@@ -14,7 +14,9 @@
 #                                 @rpath/libpraenora_runtime.<major>.<minor>.dylib on macOS)
 #   ${CMAKE_INSTALL_INCLUDEDIR}/praenora/{runtime,sdk}/   the public headers, generated ones
 #                                 (export.h, version.h) included
-#   ${CMAKE_INSTALL_LIBDIR}/cmake/Praenora/   PraenoraConfig.cmake, PraenoraConfigVersion.cmake,
+#   ${CMAKE_INSTALL_LIBDIR}/cmake/Praenora/   PraenoraConfig.cmake, PraenoraConfigVersion.cmake
+#                                 with PraenoraConfigVersionSameMinor.cmake and
+#                                 PraenoraConfigVersionRange.cmake, which it reads,
 #                                 PraenoraRuntimeTargets*.cmake, PraenoraModuleSDKTargets*.cmake,
 #                                 PraenoraModule.cmake, PraenoraPythonDigest.cmake and
 #                                 PraenoraPythonModule.cmake
@@ -63,13 +65,23 @@ configure_package_config_file("${CMAKE_CURRENT_LIST_DIR}/PraenoraConfig.cmake.in
     "${PROJECT_BINARY_DIR}/cmake/PraenoraConfig.cmake"
     INSTALL_DESTINATION "${_praenora_package_dir}"
     NO_CHECK_REQUIRED_COMPONENTS_MACRO)
-# While the version is 0.y, a change of y may break compatibility.
-write_basic_package_version_file("${PROJECT_BINARY_DIR}/cmake/PraenoraConfigVersion.cmake"
+# The version file: a request for one version accepts the same major and minor alone (while the
+# version is 0.y, a change of y may break compatibility), a request for a version range every
+# version in the range. PraenoraConfigVersion.cmake hands each request to one of the two files
+# below (cmake/PraenoraConfigVersion.cmake.in).
+write_basic_package_version_file("${PROJECT_BINARY_DIR}/cmake/PraenoraConfigVersionSameMinor.cmake"
     VERSION "${PROJECT_VERSION}"
     COMPATIBILITY SameMinorVersion)
+write_basic_package_version_file("${PROJECT_BINARY_DIR}/cmake/PraenoraConfigVersionRange.cmake"
+    VERSION "${PROJECT_VERSION}"
+    COMPATIBILITY AnyNewerVersion)
+configure_file("${CMAKE_CURRENT_LIST_DIR}/PraenoraConfigVersion.cmake.in"
+    "${PROJECT_BINARY_DIR}/cmake/PraenoraConfigVersion.cmake" COPYONLY)
 install(FILES
     "${PROJECT_BINARY_DIR}/cmake/PraenoraConfig.cmake"
     "${PROJECT_BINARY_DIR}/cmake/PraenoraConfigVersion.cmake"
+    "${PROJECT_BINARY_DIR}/cmake/PraenoraConfigVersionSameMinor.cmake"
+    "${PROJECT_BINARY_DIR}/cmake/PraenoraConfigVersionRange.cmake"
     "${CMAKE_CURRENT_LIST_DIR}/PraenoraModule.cmake"
     "${CMAKE_CURRENT_LIST_DIR}/PraenoraPythonDigest.cmake"
     "${CMAKE_CURRENT_LIST_DIR}/PraenoraPythonModule.cmake"

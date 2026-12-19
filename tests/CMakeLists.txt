@@ -689,6 +689,31 @@ set_tests_properties(python.digest_cmake PROPERTIES
     LABELS unit
     TIMEOUT 60)
 
+# The version file of the installed CMake package (cmake/PraenoraConfigVersion.cmake.in and the two
+# files that cmake/PraenoraInstall.cmake writes beside it, in the build tree's cmake/): a request
+# for one version accepts this build's major and minor alone, a request for a version range every
+# version in it, and a request for no version any; each refuses another pointer size in a consumer
+# that has enabled C or C++, and none reads an uninitialized variable
+# (cmake/check_package_version.cmake, which configures the tiny project cmake/package-version with
+# the build's generator). Only a build with install rules writes the files.
+if(PRAENORA_INSTALL_RULES)
+    add_test(NAME cmake.package_version
+        COMMAND "${CMAKE_COMMAND}"
+            "-DPRAENORA_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+            "-DPRAENORA_WORK_DIR=${PROJECT_BINARY_DIR}/tests/cmake/package-version"
+            "-DPACKAGE_DIR=${PROJECT_BINARY_DIR}/cmake"
+            "-DVERSION=${PROJECT_VERSION}"
+            "-DSIZEOF_VOID_P=${CMAKE_SIZEOF_VOID_P}"
+            "-DGENERATOR=${CMAKE_GENERATOR}"
+            "-DGENERATOR_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+            "-DGENERATOR_TOOLSET=${CMAKE_GENERATOR_TOOLSET}"
+            "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_package_version.cmake")
+    set_tests_properties(cmake.package_version PROPERTIES
+        LABELS unit
+        TIMEOUT 120)
+endif()
+
 # praenora_add_python_provider() (cmake/PraenoraPythonProvider.cmake, internal): the engine object
 # it composes from ENGINE_JSON as written, the JSON string literals of its environment files, and
 # the arguments it refuses before it builds anything; and the path at which the installed programs
