@@ -56,8 +56,18 @@ find_package(Praenora 0.4 REQUIRED COMPONENTS ModuleSDK)
 ```
 
 gives the target `Praenora::ModuleSDK`, `praenora_add_module()` and
-`praenora_add_python_module()`. The package accepts every 0.4.z installation (`SameMinorVersion`
-while the version is 0.x).
+`praenora_add_python_module()`. The package accepts every 0.4.z installation and no other
+(`SameMinorVersion`: while the version is 0.x, a change of the minor may break compatibility). To
+build against later runtimes too, request a version range (CMake 3.19 or later): its lower end is
+the earliest runtime the module works with, its upper end a bound the module chooses.
+
+```cmake
+find_package(Praenora 0.4...<1.0 REQUIRED COMPONENTS ModuleSDK)
+```
+
+accepts 0.4.0 and every later 0.y.z. Before 1.0 a later minor may still break the module, so its
+own tests against each runtime decide how far the range reaches. Wherever it is built, the runtime
+that loads the module checks it as [Versioning](#versioning) says.
 
 ## A first module
 
@@ -1758,6 +1768,7 @@ check tests in part:
 | Version | Rule |
 |---|---|
 | The module's (`VERSION`) | Semantic versioning: before 1.0, a change of the minor may break users and a change of the patch must not. Configurations pin an exact version, so a new version is adopted by editing configurations. |
+| The runtime's (`find_package(Praenora ...)`) | Decides which installations a module builds against, not which runtimes load it: one version, such as `0.4`, accepts that major and minor alone, and a range, such as `0.4...<1.0`, every version in it ([The SDK](#the-sdk)). |
 | ABI (`abi`) | The module's ABI major must equal the runtime's; any minor is accepted. A module built with this SDK declares ABI 0.0. The manifest and `describe()` must report the same major and minor. |
 | PMP (`pmp_version`) | Must be in the runtime's compatibility class (0.1.x) and not newer than the runtime's. The manifest and `describe()` must report the same version (build metadata aside). |
 | SDK (`sdk_version`) | Decides no compatibility. The manifest and `describe()` must report the same version (build metadata aside), or the module is refused when it is loaded; the run record holds the manifest's. |

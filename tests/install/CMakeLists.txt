@@ -75,6 +75,7 @@ add_test(NAME install.consumer
     COMMAND "${CMAKE_COMMAND}"
         "-DBUILD_DIR=${PROJECT_BINARY_DIR}"
         "-DSOURCE_DIR=${PROJECT_SOURCE_DIR}"
+        "-DVERSION=${PROJECT_VERSION}"
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/work"
         "-DTEST_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
         "-DCATALOG_DIR=${PROJECT_SOURCE_DIR}/tests/fixtures/catalog"

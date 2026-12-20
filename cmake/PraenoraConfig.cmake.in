@@ -16,7 +16,9 @@
 # PRAENORA_ABI_MAJOR and PRAENORA_ABI_MINOR give the versions this package was built with, and
 # PRAENORA_MODULE_MANIFEST_FORMAT_VERSION the module manifest format it writes;
 # praenora_add_module() writes them into the manifests it generates. PraenoraConfigVersion.cmake
-# accepts requests for the same major and minor version.
+# accepts a request for one version from the same major and minor alone, and a request for a
+# version range, such as find_package(Praenora 0.4...<1.0), from every version in the range; its
+# comments say how.
 
 set(PRAENORA_SDK_VERSION "@PRAENORA_SDK_VERSION@")
 set(PRAENORA_PMP_VERSION "@PRAENORA_PMP_VERSION@")
