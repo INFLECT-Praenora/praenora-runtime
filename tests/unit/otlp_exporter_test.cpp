@@ -505,14 +505,20 @@ TEST(OtlpExporter, FlushesOnceWithoutWaiting) {
     EXPECT_TRUE(waits.empty());
 }
 
+// The stop comes while the thread waits between attempts, which OtlpTiming::on_retry_wait says it
+// has reached: a stop that comes sooner, while the request is still in flight, makes its failure
+// the signal's attempt at the end, never sent again (TheEndTakesOneExportTimeoutAtMost).
 TEST(OtlpExporter, AStopEndsAWaitBetweenAttempts) {
+    std::atomic<bool> waiting{false};
     OtlpTiming timing = quick_timing();
     timing.batch_delay = milliseconds(1);
     timing.retry_delays = {std::chrono::hours(1), std::chrono::hours(1)};
+    timing.on_retry_wait = [&waiting](milliseconds) { waiting = true; };
     Bench bench(settings(false, true), timing);
     bench.exchange->answer_always(HttpResponse{503, "", std::nullopt});
     bench.log(2);
     ASSERT_TRUE(bench.exchange->wait_for(1, "/v1/logs"));
+    ASSERT_TRUE(eventually([&] { return waiting.load(); }));
     const auto start = Clock::now();
     bench.exporter.reset();
     EXPECT_LT(Clock::now() - start, milliseconds(5000));
@@ -670,20 +676,24 @@ TEST(OtlpExporter, TheFlushSharesOneExportTimeout) {
         << "the metrics took the whole timeout: no time was left for the logs";
 }
 
+// The batch delay is long, so the first batch goes when it is full, with the four records, and the
+// stop comes while the thread waits between attempts (as in AStopEndsAWaitBetweenAttempts).
 TEST(OtlpExporter, ABatchPutBackKeepsTheQueuesLimit) {
+    std::atomic<bool> waiting{false};
     OtlpTiming timing = quick_timing();
-    timing.batch_delay = milliseconds(1);
     timing.max_batch = 4;
     timing.max_queue = 4;
     timing.retry_delays = {std::chrono::hours(1), std::chrono::hours(1)};
+    timing.on_retry_wait = [&waiting](milliseconds) { waiting = true; };
     Bench bench(settings(true, true), timing);
     auto run = std::make_shared<OtlpRun>("fp");
     run->set_number(1);
     OtlpExporter::Run added = bench.exporter->add_run(run, [] { return snapshot_of(1); }, 1000);
     bench.exchange->answer_always(HttpResponse{503, "", std::nullopt});
     bench.log(4);
-    ASSERT_TRUE(bench.exchange->wait_for(1, "/v1/logs")); // then it waits an hour to retry
-    bench.log(5);                                         // four fit, one is dropped
+    ASSERT_TRUE(bench.exchange->wait_for(1, "/v1/logs"));
+    ASSERT_TRUE(eventually([&] { return waiting.load(); })); // it waits an hour to retry
+    bench.log(5);                                            // four fit, one is dropped
     EXPECT_EQ(bench.exporter->dropped_log_records(), 1u);
     bench.exporter.reset(); // the stop puts the batch back: the queue is full, so it is dropped
     const std::vector<SentRequest> logs = bench.exchange->sent_to("/v1/logs");

@@ -147,7 +147,9 @@ A module that uses runtime services of service providers declares them in `requi
   `describe()` and not compared with it.
 - **Test vectors.** `tests.vectors` names a `module-test-vectors` document that
   `praenora modules check` uses unless `--vectors` names another
-  ([ADR-0024](../adr/ADR-0024-contract-checks-and-test-vectors.md)).
+  ([ADR-0024](../adr/ADR-0024-contract-checks-and-test-vectors.md)). A relative path in a case's
+  `parameters` resolves against the directory of the vectors file in use, which is the `base` of
+  the checked instance's `directories` ([protocol.md](protocol.md#create-document)).
 
 ## Reading a manifest
 
@@ -265,7 +267,7 @@ Module projects build with [`PraenoraModule.cmake`](../../cmake/PraenoraModule.c
 with the module SDK:
 
 ```cmake
-find_package(Praenora 0.3 REQUIRED COMPONENTS ModuleSDK)
+find_package(Praenora 0.4 REQUIRED COMPONENTS ModuleSDK)
 praenora_add_module(example_estimator
   NAME         example-estimator
   VERSION      0.1.0

@@ -63,6 +63,17 @@ result, timed for the run's status and timing profile. It too lives until the pr
 whose header is not the one the runtime was built with, and the tables of the contract checks, are
 the provider's own.
 
+A Python module declares the service in the same way (`REQUIRES_SERVICES` or `OPTIONAL_SERVICES`
+of `praenora_add_python_module()`) and gets it from its host, usually once, in `__init__`:
+`context.host.get_service("praenora.sim-core", 0)` returns a `praenora.sdk.SimCore`, or `None`
+when the host has no table. The Python core checks the table as above (`Error(Status.UNSUPPORTED)`
+for one that cannot be used) and calls the same table. `describe()` returns the description as a
+dict; `simulate(request, model=None)` takes the request as a dict and the model's text as a `str`,
+a bytes-like object or `None` (empty), and returns the result as a dict, or raises
+`praenora.sdk.Error` with the returned status and the error document's message and details
+(`praenora.sdk.Cancelled` for `PRAENORA_STATUS_CANCELLED`)
+([python-service.md](python-service.md#the-python-package-praenorasdk)).
+
 ## The table
 
 The header is authoritative; this is its declaration, without comments:

@@ -1,13 +1,15 @@
 // The execution engine: fixture workflows (test.single, test.loop, test.chain) of the test catalog
 // run with fixture modules, through validate_workflow(). Covers envelopes, message routing (delay 0
 // and delay 1), the checks of module results, fail-fast failures with cleanup in reverse order,
-// timeouts, unresponsive modules, stop requests, and the files a run writes (run record, outputs
-// and message trace).
+// timeouts, unresponsive modules, stop requests, the files a run writes (run record, outputs
+// and message trace), and model sets (test.models with fx-models): the copies of a model-files
+// input in the work root, data: URIs and the hrefs of candidates.
 #include "engine/engine.hpp"
 #include "engine/envelope.hpp"
 
 #include "api/validation.hpp"
 #include "catalog/catalog.hpp"
+#include "core/paths.hpp"
 #include "core/semver.hpp"
 #include "core/sha256.hpp"
 #include "document/json_util.hpp"
@@ -18,6 +20,7 @@
 
 #include "instance_fixtures.hpp"
 #include "module_fixtures.hpp"
+#include "sandbox_support.hpp"
 #include "test_support.hpp"
 #include "validation_fixtures.hpp"
 
@@ -61,6 +64,8 @@ using praenora::WorkflowState;
 using praenora::detail::Engine;
 using praenora::detail::EngineSettings;
 using praenora::detail::MetricsRegistry;
+using praenora::detail::path_from_utf8;
+using praenora::detail::path_to_utf8;
 using praenora::detail::ServiceRegistry;
 using praenora::test::CapturedLogs;
 using praenora::test::ScratchDir;
@@ -197,6 +202,25 @@ const praenora::detail::CompiledSchema& schema_of(const char* kind) {
     return praenora::detail::SchemaRegistry::builtin().for_kind(
         kind,
         praenora::detail::parse_semver(format != formats.end() ? format->second : "0.1.0"));
+}
+
+// Starts `engine` and runs it to its end.
+void run_to_end(Engine& engine) {
+    engine.start();
+    while (!engine.finished()) {
+        engine.run_tick();
+    }
+}
+
+// test.chain with fx-files: a reads data/greeting.txt (relative to the configuration's directory)
+// and writes it to note.txt in its work directory at its first invoke, passing the file on as the
+// href a/note.txt, relative to the work root; b reads the file the href names. The test writes
+// data/greeting.txt.
+std::string writing_chain() {
+    return config("test.chain", "run: { ticks: 3, seed: 5 }\n", kJsonSource,
+                  "steps:\n" +
+                      step("a", "fx-files", "{ read: data/greeting.txt, write: note.txt }") +
+                      step("b", "fx-files"));
 }
 
 // Waits (up to 10 s) until step `id` is busy in the metrics.
@@ -1754,4 +1778,478 @@ TEST(Engine, ExistingRunRecordIsNotOverwritten) {
     EXPECT_EQ(status.at("workflow").at("last_error").at("location"),
               json({{"file", error.location().file}}));
     EXPECT_EQ(status.at("workflow").at("last_error").at("details"), nullptr);
+}
+
+// The create document gives each step its directories (fx-files reports them with
+// report_directories, which only the tests that look at them set): the base is the configuration
+// file's directory, the work root is work/ in the output directory, and the step's work directory
+// is in it, made before the step was created. All are absolute and lexically normal.
+TEST(Engine, CreateDocumentGivesTheDirectories) {
+    EngineFixture fixture;
+    Engine& engine = fixture.open(config("test.single", "run: { ticks: 1 }\n", kJsonSource,
+                                         "steps:\n" +
+                                             step("a", "fx-files", "{ report_directories: true }"),
+                                         "outputs: { directory: out }\n"));
+    run_to_end(engine);
+    EXPECT_EQ(engine.state(), WorkflowState::completed);
+    const std::vector<json> lines = json_lines(fixture.out() / "outputs" / "result.jsonl");
+    ASSERT_EQ(lines.size(), 1u);
+    const fs::path dir = fixture.dir.path().lexically_normal();
+    EXPECT_EQ(lines.front().at("data").at("directories"),
+              json({{"base", path_to_utf8(dir)},
+                    {"work", path_to_utf8(dir / "out" / "work" / "a")},
+                    {"work_root", path_to_utf8(dir / "out" / "work")}}));
+    EXPECT_TRUE(fs::is_directory(fixture.out() / "work" / "a"));
+}
+
+// A module resolves a relative path of its parameters against the base, the configuration's
+// directory, which is not the test's current directory.
+TEST(Engine, ARelativeParameterPathResolvesAgainstTheConfigurationsDirectory) {
+    EngineFixture fixture;
+    write_text_file(fixture.dir.path() / "data" / "greeting.txt", "hello");
+    ASSERT_NE(fs::current_path().lexically_normal(), fixture.dir.path().lexically_normal());
+    Engine& engine = fixture.open(single("fx-files", "{ read: data/greeting.txt }"));
+    run_to_end(engine);
+    EXPECT_EQ(engine.state(), WorkflowState::completed);
+    const std::vector<json> lines = json_lines(fixture.out() / "outputs" / "result.jsonl");
+    ASSERT_EQ(lines.size(), 3u);
+    for (const json& line : lines) {
+        EXPECT_EQ(line.at("data"), json({{"text", "hello"}}));
+    }
+}
+
+// A step leaves a file in its work directory and names it, relative to the work root, in its
+// output; the next step reads it. Every step has its work directory, used or not.
+TEST(Engine, AStepReadsWhatTheStepBeforeItWrote) {
+    EngineFixture fixture;
+    write_text_file(fixture.dir.path() / "data" / "greeting.txt", "hello");
+    Engine& engine = fixture.open(writing_chain());
+    run_to_end(engine);
+    EXPECT_EQ(engine.state(), WorkflowState::completed);
+    const std::vector<json> lines = json_lines(fixture.out() / "outputs" / "result.jsonl");
+    ASSERT_EQ(lines.size(), 3u);
+    for (const json& line : lines) {
+        EXPECT_EQ(line.at("data"), json({{"read_back", "hello"}}));
+    }
+    EXPECT_EQ(read_file(fixture.out() / "work" / "a" / "note.txt"), "hello");
+    EXPECT_TRUE(fs::is_directory(fixture.out() / "work" / "b"));
+    EXPECT_TRUE(fs::is_empty(fixture.out() / "work" / "b"));
+}
+
+// Steps that pass files on by relative hrefs give the same outputs, message trace and fingerprint
+// in another directory: no directory enters any of them.
+TEST(Engine, RunsInOtherDirectoriesGiveTheSameOutputs) {
+    std::string outputs[2], traces[2], fingerprints[2];
+    fs::path dirs[2];
+    for (int run = 0; run < 2; ++run) {
+        EngineFixture fixture;
+        dirs[run] = fixture.dir.path();
+        write_text_file(fixture.dir.path() / "data" / "greeting.txt", "hello");
+        Engine& engine = fixture.open(writing_chain());
+        run_to_end(engine);
+        EXPECT_EQ(engine.state(), WorkflowState::completed);
+        outputs[run] = read_file(fixture.out() / "outputs" / "result.jsonl");
+        traces[run] = read_file(fixture.out() / "trace" / "messages.jsonl");
+        fingerprints[run] = engine.fingerprint();
+    }
+    EXPECT_NE(dirs[0], dirs[1]);
+    EXPECT_TRUE(contains(outputs[0], "read_back")) << outputs[0];
+    EXPECT_TRUE(contains(traces[0], "a/note.txt")) << traces[0];
+    EXPECT_EQ(outputs[0], outputs[1]);
+    EXPECT_EQ(traces[0], traces[1]);
+    EXPECT_EQ(fingerprints[0], fingerprints[1]);
+}
+
+// Without an output directory the work root is a private temporary directory, praenora-run-XXXXXX
+// below the real path of the system's temporary directory, which goes once the run has ended.
+TEST(Engine, WithoutAnOutputDirectoryTheWorkRootIsTemporary) {
+    EngineFixture fixture;
+    Engine& engine = fixture.open(
+        config("test.single", "run: { ticks: 2 }\n", kJsonSource,
+               "steps:\n" + step("a", "fx-files", "{ report_directories: true, write: note.txt }"),
+               "outputs: {}\n"));
+    engine.start();
+    engine.run_tick();
+    const json directories =
+        json::parse(engine.latest_outputs_json()).at("result").at("data").at("directories");
+    const std::string work_root = directories.at("work_root").get<std::string>();
+    const std::string system = path_to_utf8(fs::canonical(fs::temp_directory_path()));
+    EXPECT_EQ(work_root.rfind(system, 0), 0u) << work_root;
+    const fs::path root = path_from_utf8(work_root);
+    EXPECT_EQ(path_to_utf8(root.parent_path()), system);
+    EXPECT_EQ(path_to_utf8(root.filename()).rfind("praenora-run-", 0), 0u) << work_root;
+    EXPECT_EQ(directories.at("work"), path_to_utf8(root / "a"));
+    EXPECT_TRUE(fs::exists(root / "a" / "note.txt")) << work_root;
+
+    while (!engine.finished()) {
+        engine.run_tick();
+    }
+    EXPECT_EQ(engine.state(), WorkflowState::completed);
+    std::error_code ec;
+    EXPECT_FALSE(fs::exists(root, ec)) << work_root;
+    EXPECT_FALSE(fs::exists(fixture.out(), ec));
+    for (const json& event : fixture.logs.events()) {
+        EXPECT_NE(event.at("attributes").value("praenora.event", std::string()),
+                  "run.work_directory_left")
+            << event.dump();
+    }
+}
+
+// A work directory that cannot be made (here a file is in the way of the work root) fails the
+// start with IO_ERROR, located at the step's work directory, before any step is created.
+TEST(Engine, AWorkDirectoryThatCannotBeMadeFailsTheStart) {
+    EngineFixture fixture;
+    write_text_file(fixture.out() / "work", "in the way");
+    Engine& engine = fixture.open(single("fx-lifecycle"));
+    const Error error = error_of([&] { engine.start(); });
+    EXPECT_EQ(error.code(), ErrorCode::IO_ERROR) << error.to_json();
+    const std::string work = path_to_utf8((fixture.out() / "work" / "a").lexically_normal());
+    EXPECT_TRUE(contains(error.what(), "'" + work + "'")) << error.what();
+    EXPECT_EQ(error.location().file, work);
+    EXPECT_EQ(engine.state(), WorkflowState::failed);
+    EXPECT_TRUE(fixture.lifecycle().empty()); // no step was created
+    const RunSummary summary = engine.summary();
+    ASSERT_TRUE(summary.error.has_value());
+    EXPECT_EQ(summary.error->location.file, work);
+    EXPECT_EQ(read_file(fixture.out() / "work"), "in the way");
+}
+
+#if defined(__APPLE__)
+// What cannot be removed of a temporary work root (here a file made immutable in a step's work
+// directory, as a module may) is left, with a warning that names it.
+TEST(Engine, ATemporaryWorkRootThatCannotBeRemovedIsLeftWithAWarning) {
+    EngineFixture fixture;
+    Engine& engine = fixture.open(config("test.single", "run: { ticks: 2 }\n", kJsonSource,
+                                         "steps:\n" +
+                                             step("a", "fx-files", "{ report_directories: true }"),
+                                         "outputs: {}\n"));
+    engine.start();
+    engine.run_tick();
+    const std::string work_root = json::parse(engine.latest_outputs_json())
+                                      .at("result")
+                                      .at("data")
+                                      .at("directories")
+                                      .at("work_root")
+                                      .get<std::string>();
+    const fs::path root = path_from_utf8(work_root);
+    const praenora::test::RemoveAllEvenImmutable cleanup(root);
+    const fs::path file = root / "a" / "kept";
+    write_text_file(file, "kept");
+    ASSERT_EQ(::chflags(file.c_str(), UF_IMMUTABLE), 0);
+
+    while (!engine.finished()) {
+        engine.run_tick();
+    }
+    EXPECT_EQ(engine.state(), WorkflowState::completed);
+    EXPECT_TRUE(fs::exists(file));
+    int warnings = 0;
+    for (const json& event : fixture.logs.events()) {
+        const json& attributes = event.at("attributes");
+        if (attributes.value("praenora.event", std::string()) == "run.work_directory_left") {
+            ++warnings;
+            EXPECT_EQ(event.at("severity_text"), "WARN") << event.dump();
+            EXPECT_EQ(attributes.at("praenora.path"), work_root) << event.dump();
+            EXPECT_TRUE(contains(event.value("body", std::string()),
+                                 "the run's work directory could not be removed completely: " +
+                                     work_root))
+                << event.dump();
+        }
+    }
+    EXPECT_EQ(warnings, 1);
+}
+#endif
+
+namespace {
+
+// The model files of the model-files tests, in models/ of the configuration's directory: sir.xml,
+// and a second whose name has a space and a non-ASCII character; both hold UTF-8 text.
+const char* const kModelTwo = "m\xC3\xB6"
+                              "del 2.ant";
+const char* const kSirText = "<sbml level=\"3\">sir</sbml>\n";
+const char* const kTwoText = "model two\n  k = 1 # \xC3\xA9t\xC3\xA9\nend\n";
+
+void write_models(const fs::path& dir) {
+    write_text_file(dir / "models" / "sir.xml", kSirText);
+    write_text_file(dir / "models" / path_from_utf8(kModelTwo), kTwoText);
+}
+
+// The model-files input of the files write_models() writes.
+std::string model_files() {
+    return std::string("{ source: model-files, models: { sir: models/sir.xml, two: \"models/") +
+           kModelTwo + "\" } }";
+}
+
+// A configuration of test.models whose input `models` is `input` (a YAML flow mapping), with step
+// a bound to fx-models with `parameters`.
+std::string models_config(const std::string& input,
+                          const std::string& outputs = "outputs: { directory: out }\n",
+                          const std::string& parameters = "{}") {
+    return config("test.models", "run: { ticks: 2, seed: 3 }\n",
+                  "inputs:\n  models: " + input + "\n",
+                  "steps:\n" + step("a", "fx-models", parameters), outputs);
+}
+
+// Checks that `envelope`, of output candidates, gives the models of model_files() as fx-models
+// read them through their hrefs.
+void expect_the_model_files(const json& envelope) {
+    const json& candidates = envelope.at("data").at("candidates");
+    ASSERT_EQ(candidates.size(), 2u) << envelope.dump();
+    EXPECT_EQ(candidates[0].at("id"), "sir");
+    EXPECT_EQ(candidates[0].at("x-text"), kSirText);
+    EXPECT_EQ(candidates[0].at("model"),
+              json({{"href", "inputs/models/sir/sir.xml"},
+                    {"sha256", praenora::detail::sha256_hex(kSirText)}}));
+    EXPECT_EQ(candidates[1].at("id"), "two");
+    EXPECT_EQ(candidates[1].at("x-text"), kTwoText);
+    EXPECT_EQ(candidates[1].at("model"),
+              json({{"href", std::string("inputs/models/two/") + kModelTwo},
+                    {"sha256", praenora::detail::sha256_hex(kTwoText)}}));
+}
+
+// A json-document model set of one model, d, given by the data: URI `href` with `sha256`.
+std::string data_model_set(EngineFixture& fixture, const std::string& href,
+                           const std::string& sha256) {
+    write_text_file(
+        fixture.dir.path() / "models.json",
+        json{{"models", json::array({{{"id", "d"}, {"href", href}, {"sha256", sha256}}})}}.dump());
+    return "{ source: json-document, path: models.json }";
+}
+
+#ifndef _WIN32
+// Takes the owner's write right from directory `dir` (mode 0500) while it lives, and gives the
+// owner all rights back when it goes.
+class Unwritable {
+public:
+    explicit Unwritable(fs::path dir) : dir_(std::move(dir)) {
+        fs::permissions(dir_, fs::perms::owner_read | fs::perms::owner_exec);
+    }
+    ~Unwritable() {
+        std::error_code ec;
+        fs::permissions(dir_, fs::perms::owner_all, ec);
+    }
+    Unwritable(const Unwritable&) = delete;
+    Unwritable& operator=(const Unwritable&) = delete;
+
+    // Whether this process writes in the directory all the same (as root does), so that a test
+    // cannot make a write there fail.
+    bool written_all_the_same() const {
+        std::error_code ec;
+        const fs::path probe = dir_ / "probe";
+        if (!fs::create_directory(probe, ec)) {
+            return false;
+        }
+        fs::remove(probe, ec);
+        return true;
+    }
+
+private:
+    fs::path dir_;
+};
+
+// Checks that the run loaded no provider and no step's module: the metrics hold no time for
+// either.
+void expect_nothing_loaded(const EngineFixture& fixture) {
+    const StatusSnapshot status = fixture.metrics.snapshot();
+    EXPECT_FALSE(status.timings.providers_ns.has_value());
+    ASSERT_FALSE(status.steps.empty());
+    for (const StepStatus& step : status.steps) {
+        EXPECT_FALSE(step.timings.load_ns.has_value()) << step.step;
+    }
+}
+#endif
+
+} // namespace
+
+// The runtime copies the files of a model-files input to inputs/<input>/<id>/ of the work root
+// before any module is loaded; the module reads each through the href the model set gives it, at
+// every tick. With an output directory the copies stay in work/inputs/. That the copies come
+// before any load is pinned by AModelFileCopyThatCannotBeWrittenFailsTheStart.
+TEST(Engine, ModelFilesAreCopiedBeforeModulesLoad) {
+    EngineFixture fixture;
+    write_models(fixture.dir.path());
+    Engine& engine = fixture.open(models_config(model_files()));
+    run_to_end(engine);
+    EXPECT_EQ(engine.state(), WorkflowState::completed);
+    const std::vector<json> lines = json_lines(fixture.out() / "outputs" / "candidates.jsonl");
+    ASSERT_EQ(lines.size(), 2u);
+    for (const json& line : lines) {
+        expect_the_model_files(line);
+    }
+    const fs::path copies = fixture.out() / "work" / "inputs" / "models";
+    EXPECT_EQ(read_file(copies / "sir" / "sir.xml"), kSirText);
+    EXPECT_EQ(read_file(copies / "two" / path_from_utf8(kModelTwo)), kTwoText);
+}
+
+// The same model files read from another directory into another output directory give the same
+// outputs and fingerprint: neither directory enters them.
+TEST(Engine, ModelFilesSameOutputsInTwoOutputDirectories) {
+    std::string outputs[2], fingerprints[2];
+    fs::path dirs[2];
+    for (int run = 0; run < 2; ++run) {
+        EngineFixture fixture;
+        dirs[run] = fixture.dir.path();
+        write_models(fixture.dir.path());
+        Engine& engine = fixture.open(models_config(model_files()));
+        run_to_end(engine);
+        EXPECT_EQ(engine.state(), WorkflowState::completed);
+        outputs[run] = read_file(fixture.out() / "outputs" / "candidates.jsonl");
+        fingerprints[run] = engine.fingerprint();
+    }
+    EXPECT_NE(dirs[0], dirs[1]);
+    EXPECT_TRUE(contains(outputs[0], "inputs/models/sir/sir.xml")) << outputs[0];
+    EXPECT_EQ(outputs[0], outputs[1]);
+    EXPECT_EQ(fingerprints[0], fingerprints[1]);
+}
+
+// What work/inputs/ of the output directory held before the run is removed when the run starts:
+// only the copies of this run's model files are there.
+TEST(Engine, StaleInputCopiesAreRemoved) {
+    EngineFixture fixture;
+    write_models(fixture.dir.path());
+    const fs::path stale = fixture.out() / "work" / "inputs" / "models" / "old" / "x.xml";
+    write_text_file(stale, "stale");
+    write_text_file(fixture.out() / "work" / "inputs" / "models" / "sir" / "sir.xml", "stale");
+    Engine& engine = fixture.open(models_config(model_files()));
+    run_to_end(engine);
+    EXPECT_EQ(engine.state(), WorkflowState::completed);
+    EXPECT_FALSE(fs::exists(stale));
+    EXPECT_FALSE(fs::exists(stale.parent_path()));
+    EXPECT_EQ(read_file(fixture.out() / "work" / "inputs" / "models" / "sir" / "sir.xml"),
+              kSirText);
+    for (const json& line : json_lines(fixture.out() / "outputs" / "candidates.jsonl")) {
+        expect_the_model_files(line);
+    }
+}
+
+#ifndef _WIN32
+// A symbolic link named inputs in the work root is removed, not followed: what it points to is
+// left as it was, and the copies go to a directory of their own.
+TEST(Engine, AnInputsLinkInTheWorkRootIsRemovedNotFollowed) {
+    EngineFixture fixture;
+    write_models(fixture.dir.path());
+    const fs::path elsewhere = fixture.dir.path() / "elsewhere";
+    write_text_file(elsewhere / "kept.txt", "kept");
+    fs::create_directories(fixture.out() / "work");
+    fs::create_directory_symlink(elsewhere, fixture.out() / "work" / "inputs");
+    Engine& engine = fixture.open(models_config(model_files()));
+    run_to_end(engine);
+    EXPECT_EQ(engine.state(), WorkflowState::completed);
+    EXPECT_EQ(read_file(elsewhere / "kept.txt"), "kept");
+    EXPECT_FALSE(fs::exists(elsewhere / "models"));
+    const fs::path inputs = fixture.out() / "work" / "inputs";
+    EXPECT_FALSE(fs::is_symlink(inputs));
+    EXPECT_EQ(read_file(inputs / "models" / "sir" / "sir.xml"), kSirText);
+}
+
+// A copy that cannot be written (here the work root may not be written to; the step's work
+// directory exists already) fails the start with IO_ERROR, located at the copy, before any
+// provider or module is loaded and any step created.
+TEST(Engine, AModelFileCopyThatCannotBeWrittenFailsTheStart) {
+    EngineFixture fixture;
+    write_models(fixture.dir.path());
+    const fs::path work = (fixture.out() / "work").lexically_normal();
+    fs::create_directories(work / "a");
+    const Unwritable unwritable(work);
+    if (unwritable.written_all_the_same()) {
+        GTEST_SKIP() << "this process may write to a directory that is not writable";
+    }
+    Engine& engine = fixture.open(models_config(model_files()));
+    const Error error = error_of([&] { engine.start(); });
+    EXPECT_EQ(error.code(), ErrorCode::IO_ERROR) << error.to_json();
+    const std::string copy = path_to_utf8(work / "inputs" / "models" / "sir" / "sir.xml");
+    EXPECT_TRUE(contains(error.what(), "cannot write the model file copy '" + copy + "': "))
+        << error.what();
+    EXPECT_EQ(error.location().file, copy);
+    EXPECT_EQ(engine.state(), WorkflowState::failed);
+    EXPECT_TRUE(fixture.lifecycle().empty()); // no step was created
+    expect_nothing_loaded(fixture);
+}
+
+// An inputs/ in the work root that cannot be removed (here a directory in it that may not be
+// written to holds a file an earlier run left) fails the start with IO_ERROR, located at inputs/,
+// before any provider or module is loaded and any step created.
+TEST(Engine, AnInputsDirectoryThatCannotBeRemovedFailsTheStart) {
+    EngineFixture fixture;
+    write_models(fixture.dir.path());
+    const fs::path work = (fixture.out() / "work").lexically_normal();
+    fs::create_directories(work / "a");
+    const fs::path old = work / "inputs" / "models" / "old";
+    write_text_file(old / "x.xml", "stale");
+    const Unwritable unwritable(old);
+    if (unwritable.written_all_the_same()) {
+        GTEST_SKIP() << "this process may write to a directory that is not writable";
+    }
+    Engine& engine = fixture.open(models_config(model_files()));
+    const Error error = error_of([&] { engine.start(); });
+    EXPECT_EQ(error.code(), ErrorCode::IO_ERROR) << error.to_json();
+    const std::string inputs = path_to_utf8(work / "inputs");
+    EXPECT_TRUE(contains(error.what(), "cannot remove directory '" + inputs + "': "))
+        << error.what();
+    EXPECT_EQ(error.location().file, inputs);
+    EXPECT_EQ(engine.state(), WorkflowState::failed);
+    EXPECT_TRUE(fixture.lifecycle().empty()); // no step was created
+    expect_nothing_loaded(fixture);
+    EXPECT_EQ(read_file(old / "x.xml"), "stale");
+}
+#endif
+
+// Without an output directory the copies are in the temporary work root, and read the same.
+TEST(Engine, ModelFilesWithoutOutputDirectory) {
+    EngineFixture fixture;
+    write_models(fixture.dir.path());
+    Engine& engine = fixture.open(models_config(model_files(), "outputs: {}\n"));
+    engine.start();
+    while (!engine.finished()) {
+        engine.run_tick();
+        expect_the_model_files(json::parse(engine.latest_outputs_json()).at("candidates"));
+    }
+    EXPECT_EQ(engine.state(), WorkflowState::completed);
+    EXPECT_FALSE(fs::exists(fixture.out()));
+}
+
+// A model set from another source may give a model as a data: URI, which needs no copy.
+TEST(Engine, DataHrefModelSet) {
+    EngineFixture fixture;
+    Engine& engine = fixture.open(models_config(
+        data_model_set(fixture, "data:,hello", praenora::detail::sha256_hex("hello"))));
+    run_to_end(engine);
+    EXPECT_EQ(engine.state(), WorkflowState::completed);
+    const std::vector<json> lines = json_lines(fixture.out() / "outputs" / "candidates.jsonl");
+    ASSERT_EQ(lines.size(), 2u);
+    for (const json& line : lines) {
+        const json& candidates = line.at("data").at("candidates");
+        ASSERT_EQ(candidates.size(), 1u) << line.dump();
+        EXPECT_EQ(candidates[0].at("x-text"), "hello");
+        EXPECT_EQ(candidates[0].at("model").at("href"), "data:,hello");
+    }
+}
+
+// A model whose bytes do not have its sha256 fails the step that reads it: read_href's
+// DATA_INVALID is the cause of STEP_FAILED.
+TEST(Engine, ModelDigestMismatchFailsTheStep) {
+    EngineFixture fixture;
+    Engine& engine =
+        fixture.open(models_config(data_model_set(fixture, "data:,hello", std::string(64, '0'))));
+    engine.start();
+    const Error error = error_of([&] { engine.run_tick(); });
+    EXPECT_EQ(error.code(), ErrorCode::STEP_FAILED) << error.to_json();
+    EXPECT_EQ(details_of(error).at("cause").at("code"), 12); // PRAENORA_STATUS_DATA_INVALID
+    EXPECT_EQ(engine.state(), WorkflowState::failed);
+}
+
+// A candidate whose model has an absolute href breaks pmp.candidate-set: OUTPUT_INVALID for port
+// candidates.
+TEST(Engine, CandidateWithAbsoluteHrefIsOutputInvalid) {
+    EngineFixture fixture;
+    Engine& engine = fixture.open(
+        models_config(data_model_set(fixture, "data:,hello", praenora::detail::sha256_hex("hello")),
+                      "outputs: { directory: out }\n", "{ href: /tmp/x.xml }"));
+    engine.start();
+    const Error error = error_of([&] { engine.run_tick(); });
+    EXPECT_EQ(error.code(), ErrorCode::OUTPUT_INVALID) << error.to_json();
+    EXPECT_EQ(error.location().pointer.rfind("/outputs/candidates/data", 0), 0u) << error.to_json();
+    const json details = details_of(error);
+    EXPECT_EQ(details.at("port"), "candidates");
+    EXPECT_EQ(details.at("type"), "pmp.candidate-set@0.1.0");
+    EXPECT_EQ(engine.state(), WorkflowState::failed);
 }

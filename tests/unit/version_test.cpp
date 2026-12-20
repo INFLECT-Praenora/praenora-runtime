@@ -9,7 +9,7 @@
 
 TEST(Version, ReportsConfiguredVersions) {
     const auto v = praenora::version_info();
-    EXPECT_EQ(v.runtime, "0.3.0");
+    EXPECT_EQ(v.runtime, "0.4.0");
     EXPECT_EQ(v.sdk, "0.2.0");
     EXPECT_EQ(v.pmp, "0.1.0");
     EXPECT_EQ(v.abi_major, 0u);

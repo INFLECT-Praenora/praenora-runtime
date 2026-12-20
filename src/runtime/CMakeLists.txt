@@ -54,6 +54,7 @@ add_library(praenora_runtime_objects OBJECT
     io/csv.cpp
     io/input_source.cpp
     io/json_document_source.cpp
+    io/model_files_source.cpp
     io/observation_csv_source.cpp
     io/output_recorder.cpp
     io/run_record.cpp

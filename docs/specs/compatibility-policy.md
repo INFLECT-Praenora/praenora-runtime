@@ -1,7 +1,8 @@
 # Versioning and compatibility policy
 
-- **Version:** applies to runtime 0.3.0, SDK 0.2.0, PMP 0.1.0, ABI 0.0, the provider interface 0.0,
-  the simulation service 0.0 and the document formats `module-manifest` and `run-record` at 0.2.0
+- **Version:** applies to runtime 0.4.0, SDK 0.2.0, PMP 0.1.0, ABI 0.0, the provider interface 0.0,
+  the services `praenora.simulation`, `praenora.model-conversion`, `praenora.sim-core` and
+  `praenora.python` at 0.0 and the document formats `module-manifest` and `run-record` at 0.2.0
   and every other kind at 0.1.0
 - **Status:** Normative, MVP. Semantic versions for the packages and an ABI version independent of
   them are Accepted; the compatibility rules are Proposed
@@ -19,7 +20,7 @@ and identity.
 
 | Item | Scheme | Current | Declared in | Rule the runtime enforces |
 |---|---|---|---|---|
-| Runtime package | SemVer | 0.3.0 | `project(VERSION)` in the top-level `CMakeLists.txt` | None; reported by `praenora version` and recorded in the run record. |
+| Runtime package | SemVer | 0.4.0 | `project(VERSION)` in the top-level `CMakeLists.txt` | None; reported by `praenora version` and recorded in the run record. |
 | Module SDK | SemVer | 0.2.0 | `cmake/PraenoraVersions.cmake`, published in the generated `praenora/sdk/version.h` | None for compatibility. A module's manifest and `describe()` report it and agree on it ([manifest.md](manifest.md#identity-check)); the run record holds the manifest's. |
 | Module ABI | `major.minor` | 0.0 | [`abi.h`](../../include/praenora/sdk/abi.h); the table header; the manifest's `abi` | The major is equal; the minor is negotiated. A module's manifest and `describe()` report the same `abi` ([manifest.md](manifest.md#identity-check)). |
 | Protocol (PMP) | SemVer | 0.1.0 | `cmake/PraenoraVersions.cmake`; `pmp_version` in manifests and ABI documents | Same compatibility class and not newer than the runtime's, from the manifest. A module's manifest and `describe()` report the same version ([manifest.md](manifest.md#identity-check)). |
@@ -31,6 +32,7 @@ and identity.
 | Simulation service `praenora.simulation` | `major.minor` | 0.0 | [`simulation.h`](../../include/praenora/sdk/simulation.h); the table header; a provider manifest's `services` | A requirement is satisfied by the same major at a minor of at least the required one; a module uses only the functions that the table's `struct_size` covers ([simulation-service.md](simulation-service.md#evolution)). |
 | Model conversion service `praenora.model-conversion` | `major.minor` | 0.0 | [`model_conversion.h`](../../include/praenora/sdk/model_conversion.h); the table header; a provider manifest's `services` | As for the simulation service ([model-conversion-service.md](model-conversion-service.md#evolution)). |
 | Simulation core service `praenora.sim-core` | `major.minor` | 0.0 | [`sim_core.h`](../../include/praenora/sdk/sim_core.h); the table header; a provider manifest's `services` | As for the simulation service ([sim-core-service.md](sim-core-service.md#evolution)). |
+| Python service `praenora.python` | `major.minor` | 0.0 | [`python.h`](../../include/praenora/sdk/python.h); the table header; a provider manifest's `services` | As for the simulation service ([python-service.md](python-service.md#the-service-praenorapython0)). |
 
 `praenora version --json` prints `{"ok": true, "result": ...}`, whose `result` holds the runtime,
 SDK, PMP and ABI versions and the format version of every document kind that carries
@@ -82,7 +84,7 @@ the manifest before loading holds for the library.
 
 ### Document formats
 
-- A document is read with the schema of its `format_version`'s major and minor: runtime 0.3.0 reads
+- A document is read with the schema of its `format_version`'s major and minor: runtime 0.4.0 reads
   format `0.1.x` of every kind, and `0.2.x` of `module-manifest` and `run-record`, and nothing else
   (`FORMAT_VERSION_UNSUPPORTED`, naming the formats it reads). `praenora schema list` prints the
   embedded schemas.
@@ -174,13 +176,24 @@ above, which the runtime enforces whatever the versions.
 | A change to the provider interface | `PRAENORA_PROVIDER_ABI_MAJOR` or `PRAENORA_PROVIDER_ABI_MINOR` in [`provider_abi.h`](../../src/runtime/provider/provider_abi.h) | An ADR. |
 | A change to the simulation service | `PRAENORA_SIMULATION_SERVICE_MAJOR` (breaking) or `PRAENORA_SIMULATION_SERVICE_MINOR` (appended functions, optional document fields) in [`simulation.h`](../../include/praenora/sdk/simulation.h), and the SDK version | An ADR; [simulation-service.md](simulation-service.md) and the service checks together. |
 | A change to the model conversion service | `PRAENORA_MODEL_CONVERSION_SERVICE_MAJOR` (breaking) or `PRAENORA_MODEL_CONVERSION_SERVICE_MINOR` (appended functions, optional option and report fields) in [`model_conversion.h`](../../include/praenora/sdk/model_conversion.h), and the SDK version | An ADR; [model-conversion-service.md](model-conversion-service.md) and the service checks together. |
+| A change to the simulation core service | `PRAENORA_SIM_CORE_SERVICE_MAJOR` (breaking) or `PRAENORA_SIM_CORE_SERVICE_MINOR` (appended functions, optional request members, result and `describe` members a module can ignore) in [`sim_core.h`](../../include/praenora/sdk/sim_core.h), and the SDK version | An ADR; [sim-core-service.md](sim-core-service.md) and the service checks together. |
+| A change to the Python service | `PRAENORA_PYTHON_SERVICE_MAJOR` (breaking) or `PRAENORA_PYTHON_SERVICE_MINOR` (appended functions) in [`python.h`](../../include/praenora/sdk/python.h), and the SDK version | An ADR; [python-service.md](python-service.md) and the service checks together. |
 | A runtime release | `project(VERSION)` | Rebuilt service providers: a provider is usable only with the runtime version it was built with. |
 
-- The runtime's shared library carries `VERSION` 0.3.0 and `SOVERSION` 0.3
-  (`libpraenora_runtime.0.3.dylib` on macOS); in a Python wheel its `VERSION` is its `SOVERSION`,
+- The runtime's shared library carries `VERSION` 0.4.0 and `SOVERSION` 0.4
+  (`libpraenora_runtime.0.4.dylib` on macOS); in a Python wheel its `VERSION` is its `SOVERSION`,
   so the wheel holds one file and no link ([python.md](../python.md#building-a-wheel)), and its
-  Mach-O current version stays 0.3.0. The installed CMake package checks versions with
-  `SameMinorVersion` while the version is 0.x, so `find_package(Praenora 0.3)` accepts every 0.3.z.
+  Mach-O current version stays 0.4.0.
+- The installed CMake package accepts a request for one version only from the same major and
+  minor, at that version or later (`SameMinorVersion`: while the version is 0.x, a change of the
+  minor may break compatibility): `find_package(Praenora 0.4)` accepts every 0.4.z and no 0.5.z. A
+  request for a version range (CMake 3.19 or later) accepts every version in the range, so a module
+  or an application names the earliest runtime it works with and a bound of its own:
+  `find_package(Praenora 0.4...<1.0)` accepts 0.4.0 and every later 0.y.z. A later minor may still
+  break such a consumer before 1.0; the bound is the consumer's choice, and the runtime's checks of
+  a module ([Rules](#rules)) apply whichever runtime it was built against. A request for no version
+  accepts any version. Every request from a consumer that has enabled C or C++ refuses an
+  installation of another pointer size.
 - The C++ API is source-compatible under SemVer but not binary-stable across compilers. The only
   binary-stable interface is the module ABI.
 - **Deprecation.** A feature is deprecated in one release before it is removed in the next breaking
@@ -192,6 +205,11 @@ above, which the runtime enforces whatever the versions.
 - [ADR-0014](../adr/ADR-0014-versioning-and-compatibility-policy.md): versioning and compatibility.
 - [ADR-0026](../adr/ADR-0026-runtime-service-providers.md): service providers and their versions.
 - [ADR-0027](../adr/ADR-0027-simulation-service-v0.md): the simulation service and its version.
+- [ADR-0035](../adr/ADR-0035-model-conversion-service-v0.md): the model conversion service and its
+  version.
+- [ADR-0044](../adr/ADR-0044-python-modules-and-providers-through-an-embedded-environment.md): the
+  Python service and its version.
+- [ADR-0049](../adr/ADR-0049-sim-core-service.md): the simulation core service and its version.
 - [open-questions.md](../open-questions.md): OQ-4 (module pins), OQ-7 (evolution of message types),
   OQ-14 (module lock files).
 - [module-developer-guide.md](../module-developer-guide.md#versioning): versioning a module.

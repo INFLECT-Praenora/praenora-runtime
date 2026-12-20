@@ -47,10 +47,10 @@ Then process isolation: a step's module instance can run in a module host
 a crash in the module fails only that step and a call that never returns is ended by killing the
 module host. Steps in module hosts can share compiled models through a store in the runtime's
 process, and on macOS a module host can apply a restricted sandbox profile to itself: no network,
-no new processes and no writes outside its own temporary directory
-([docs/specs/process-isolation.md](docs/specs/process-isolation.md)). Modules do not change, and
-neither do the results. It is verified on macOS arm64 and, by CI, on Linux x86-64; Windows does
-not have it in this version.
+no new processes and no writes outside its own temporary directory and the step's work
+directory ([docs/specs/process-isolation.md](docs/specs/process-isolation.md)). Modules do not
+change, and neither do the results. It is verified on macOS arm64 and, by CI, on Linux x86-64;
+Windows does not have it in this version.
 
 | Platform | Status |
 |---|---|
@@ -116,7 +116,39 @@ environment has its provider `sim-core`, which runs the environment's library
 interpreter, without HTTP; its engine object names the library's commit, so the run fingerprint
 follows the library's code. Steps that use it should run in module hosts, since some of its
 engines cannot share a process. Verified on macOS arm64 locally, against the pinned environment
-0.1.0; not yet verified on Linux, on Windows or by CI.
+0.3.1, and by CI on Linux x86-64, macOS arm64 and Windows x86-64
+([docs/platforms.md](docs/platforms.md#verification-status)).
+
+Then the directories of a module, proposed
+([ADR-0050](docs/adr/ADR-0050-module-directories.md),
+[docs/specs/protocol.md](docs/specs/protocol.md#create-document)): the create document gives each
+step a base directory, the configuration file's, against which its module resolves the relative
+paths of its parameters, and a work directory of its own, below `work/` in the output directory
+(with an output directory), where the module may write files that a later step reads, also under
+the restricted sandbox profile. Verified on macOS arm64 locally, and by CI on Linux x86-64, macOS
+arm64 and Windows x86-64 ([docs/platforms.md](docs/platforms.md#verification-status)).
+
+Then Python modules that call runtime services, proposed
+([ADR-0051](docs/adr/ADR-0051-python-modules-call-runtime-services.md),
+[docs/specs/python-service.md](docs/specs/python-service.md#the-python-package-praenorasdk)): a
+Python module gets the simulation core service `praenora.sim-core@0` or the model conversion
+service `praenora.model-conversion@0` from its host, `context.host.get_service(name, 0)`, and calls
+it with dicts and text, in the runtime's process or in a module host; its calls are timed and its
+providers fingerprinted as a native module's are, and the time of a service call made inside
+another counts once. Verified on macOS arm64 locally, and by CI on Linux x86-64, macOS arm64 and
+Windows x86-64 ([docs/platforms.md](docs/platforms.md#verification-status)).
+
+Then models by `href` and model files as workflow inputs, proposed
+([ADR-0052](docs/adr/ADR-0052-model-hrefs-and-model-files.md),
+[docs/specs/protocol.md](docs/specs/protocol.md#documents-and-schemas)): the `href` of a model in a
+model set or a candidate set is a path relative to the run's work root or a `data:` URI, and a
+module that reads it checks its `sha256`, in one call to the SDK's `read_href` in C++ or Python.
+The input source `model-files` delivers a model set built from the files that a configuration
+names: the runtime reads and hashes them during validation and copies them into the work root when
+the run starts, and their ids, names and bytes enter the run fingerprint, their directory does not
+([docs/configuration.md](docs/configuration.md#model-files)). Verified on macOS arm64 locally, and
+by CI on Linux x86-64, macOS arm64 and Windows x86-64
+([docs/platforms.md](docs/platforms.md#verification-status)).
 
 ## Quick start
 

@@ -1,0 +1,36 @@
+{
+  "kind": "workflow-definition",
+  "format_version": "0.1.0",
+  "name": "test.models",
+  "version": "0.1.0",
+  "status": "stable",
+  "summary": "One step that reads a model set (tests).",
+  "inputs": {
+    "models": {
+      "type": "pmp.model-set",
+      "type_version": "0.1.0"
+    }
+  },
+  "steps": {
+    "a": {
+      "capability": "test.read-models",
+      "capability_version": "0.1.0"
+    }
+  },
+  "connections": [
+    {
+      "from": "inputs.models",
+      "to": "a.models"
+    },
+    {
+      "from": "a.candidates",
+      "to": "outputs.candidates"
+    }
+  ],
+  "outputs": {
+    "candidates": {
+      "type": "pmp.candidate-set",
+      "type_version": "0.1.0"
+    }
+  }
+}

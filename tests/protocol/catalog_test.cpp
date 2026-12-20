@@ -15,6 +15,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -322,4 +323,229 @@ TEST(Catalog, LocatesPointersInEntries) {
     EXPECT_TRUE(none.file.empty());
     EXPECT_EQ(none.line, 0);
     EXPECT_EQ(none.pointer, "/schema");
+}
+
+namespace {
+
+// The two places a model `href` appears: the model set's `models[].href` and the candidate set's
+// `candidates[].model.href`, each with the pointer at which a bad `href` is reported.
+struct HrefCase {
+    const char* type;
+    const char* pointer;
+};
+const HrefCase kHrefCases[] = {{"pmp.model-set", "/models/0/href"},
+                               {"pmp.candidate-set", "/candidates/0/model/href"}};
+
+json with_href(const std::string& type, const std::string& href) {
+    const std::string zeros(64, '0');
+    if (type == "pmp.model-set") {
+        return {{"models", json::array({{{"id", "m"}, {"href", href}, {"sha256", zeros}}})}};
+    }
+    return {{"candidates", json::array({{{"id", "c"},
+                                         {"model", {{"href", href}, {"sha256", zeros}}},
+                                         {"parameters", json::object()},
+                                         {"status", "s"},
+                                         {"origin", "o"}}})}};
+}
+
+// A relative `href` of `length` characters: segments of 100 `a`s joined by `/`, the last shorter.
+std::string relative_href(std::size_t length) {
+    std::string href;
+    while (href.size() < length) {
+        if (!href.empty()) {
+            href += '/';
+        }
+        href.append(std::min<std::size_t>(100, length - href.size()), 'a');
+    }
+    return href;
+}
+
+// `count` copies of `text`.
+std::string repeated(const std::string& text, std::size_t count) {
+    std::string result;
+    for (std::size_t i = 0; i < count; ++i) {
+        result += text;
+    }
+    return result;
+}
+
+// A relative `href` of 4096 characters, nearly all of four bytes: 64 segments of 63 U+1F600 (252
+// bytes each) joined by `/`, the last ending in a three-byte U+20AC (255 bytes).
+std::string wide_href() {
+    std::string href;
+    for (int i = 0; i < 64; ++i) {
+        if (i > 0) {
+            href += '/';
+        }
+        href += repeated("\xF0\x9F\x98\x80", 63);
+    }
+    return href + "\xE2\x82\xAC";
+}
+
+std::string issues_text(const std::vector<SchemaIssue>& issues) {
+    std::string text;
+    for (const auto& issue : issues) {
+        text += issue.pointer + ": " + issue.message + "\n";
+    }
+    return text;
+}
+
+} // namespace
+
+TEST(Catalog, ModelHrefFormsAccepted) {
+    const Catalog catalog = Catalog::load({});
+    const std::vector<std::string> hrefs = {
+        "a/model.xml",
+        "inputs/models/sir/sir.xml",
+        "a/model 1.xml",
+        "\xC3\xA4/m \xC3\xB6.xml", // "ä/m ö.xml"
+        "x",
+        "a/.hidden",
+        "a/..b",
+        "a/b:c.xml",
+        "data:,",
+        "data:text/plain,model m",
+        "data:application/sbml+xml;base64,PHNibWwvPg==",
+        std::string(255, 'a'),
+        "a/" + std::string(255, 'b'),               // a 255-byte segment after the first
+        repeated("\xC3\xA4", 127),                  // 127 "ä": one segment of 254 bytes
+        "data:" + std::string(256, 'a') + ",model", // a media part of exactly 256 bytes
+        relative_href(4096),
+        // The hardest subjects at the limit, where the regular expression runs over the whole
+        // `href` (ADR-0047): 4096 characters nearly all of four bytes, and 2048 segments, the
+        // most that 4096 characters hold (2047 of `a` and a last `aa`).
+        wide_href(),
+        repeated("a/", 2047) + "aa",
+    };
+    for (const auto& item : kHrefCases) {
+        const auto& schema = message_schema(catalog, item.type);
+        for (const auto& href : hrefs) {
+            const auto issues = schema.validate(with_href(item.type, href));
+            EXPECT_TRUE(issues.empty()) << item.type << " " << href.substr(0, 80) << "\n"
+                                        << issues_text(issues);
+        }
+    }
+}
+
+TEST(Catalog, ModelHrefFormsRefused) {
+    const Catalog catalog = Catalog::load({});
+    const std::vector<std::string> hrefs = {
+        "/abs/m.xml",
+        "\\\\server\\m",
+        "C:/m.xml",
+        "c:m.xml",
+        "a\\b.xml",
+        "../m.xml",
+        "a/../m.xml",
+        "./m.xml",
+        "a/./m.xml",
+        "a//m.xml",
+        "a/",
+        "https://example.org/m.xml",
+        "file:///m.xml",
+        "DATA:,x",
+        "data:text/plain",
+        "data:" + std::string(257, 'a') + ",model", // a media part of 257 bytes
+        std::string(256, 'a'),
+        "a/" + std::string(256, 'b'), // a 256-byte segment after the first
+        repeated("\xC3\xA4", 128),    // 128 "ä": one segment of 256 bytes
+        "a/.",
+        "a/..",
+        // Line breaks, in either form: an `href` holds none. The first two would be accepted, by
+        // the line after the break, where `^` and `$` also match at a line's start and end (the
+        // MSVC library of Visual Studio 2022).
+        "/abs\nm.xml",
+        "x\ndata:,y",
+        "a\nb.xml",
+        "a\rb.xml",
+        "data:,a\nb",
+        "data:,a\r\nb",
+        relative_href(4097),
+    };
+    for (const auto& item : kHrefCases) {
+        const auto& schema = message_schema(catalog, item.type);
+        for (const auto& href : hrefs) {
+            const auto issues = schema.validate(with_href(item.type, href));
+            EXPECT_TRUE(std::any_of(
+                issues.begin(), issues.end(),
+                [&](const SchemaIssue& issue) { return issue.pointer == item.pointer; }))
+                << item.type << " " << href.substr(0, 80) << "\n"
+                << issues_text(issues);
+        }
+    }
+}
+
+TEST(Catalog, LargeDataHrefValidates) {
+    const Catalog catalog = Catalog::load({});
+    const std::string href =
+        "data:application/octet-stream;base64," + std::string(8u * 1024u * 1024u, 'A');
+    for (const auto& item : kHrefCases) {
+        const auto& schema = message_schema(catalog, item.type);
+        const auto issues = schema.validate(with_href(item.type, href));
+        EXPECT_TRUE(issues.empty()) << item.type << "\n" << issues_text(issues);
+    }
+}
+
+// A `data:` URI of several MiB without its comma fails its pattern, and the message shows only
+// the start of the `href` (the bound of every validation message, ADR-0047): it stays short and
+// valid UTF-8, and still names the rule. 2 MiB, as the pattern runs at every offset of it.
+TEST(Catalog, LargeInvalidDataHrefMessageShortened) {
+    const Catalog catalog = Catalog::load({});
+    const std::string href = "data:" + std::string(2u * 1024u * 1024u, 'A');
+    const auto issues =
+        message_schema(catalog, "pmp.model-set").validate(with_href("pmp.model-set", href));
+    ASSERT_FALSE(issues.empty());
+    for (const auto& issue : issues) {
+        EXPECT_LE(issue.message.size(), 1024u) << issue.message.substr(0, 80);
+        EXPECT_TRUE(praenora::detail::is_valid_utf8(issue.message));
+    }
+    EXPECT_TRUE(std::any_of(issues.begin(), issues.end(), [&](const SchemaIssue& issue) {
+        return issue.pointer == "/models/0/href" &&
+               issue.message == "String '" + href.substr(0, 256) +
+                                    "...' does not match pattern '^data:[^,]{0,256},'.";
+    })) << issues_text(issues);
+}
+
+// A property of several MiB that a model set does not allow is reported at the model that holds
+// it, the message naming it shortened: neither the pointer nor the message grows with the key.
+TEST(Catalog, LongUnknownPropertyReportedAtItsObject) {
+    const Catalog catalog = Catalog::load({});
+    const std::string key(2u * 1024u * 1024u, 'k');
+    json set = with_href("pmp.model-set", "a/m.xml");
+    set["models"][0][key] = 1;
+    const auto issues = message_schema(catalog, "pmp.model-set").validate(set);
+    ASSERT_EQ(issues.size(), 1u) << issues_text(issues).substr(0, 400);
+    EXPECT_EQ(issues[0].pointer, "/models/0");
+    EXPECT_EQ(issues[0].message, "property '" + key.substr(0, 256) + "...' is not allowed");
+}
+
+TEST(Catalog, LongRelativeHrefRefusedWithoutRegex) {
+    // An `href` beyond 4096 characters that is not a `data:` URI is refused by `maxLength` alone:
+    // the pattern of a relative path never runs over it, so its length costs no regex stack.
+    // 64 KiB, well beyond 4096, keeps the test quick in the sanitizer trees.
+    const Catalog catalog = Catalog::load({});
+    const std::size_t size = 64u * 1024u;
+    std::string slashes;
+    slashes.reserve(size);
+    while (slashes.size() < size) {
+        slashes += "a/";
+    }
+    const std::vector<std::string> hrefs = {std::string(size, 'a'), slashes};
+    for (const auto& item : kHrefCases) {
+        const auto& schema = message_schema(catalog, item.type);
+        for (const auto& href : hrefs) {
+            const auto issues = schema.validate(with_href(item.type, href));
+            EXPECT_TRUE(std::any_of(
+                issues.begin(), issues.end(),
+                [&](const SchemaIssue& issue) { return issue.pointer == item.pointer; }))
+                << item.type << " " << href.substr(0, 80) << "\n"
+                << issues_text(issues).substr(0, 2000);
+            EXPECT_TRUE(std::none_of(issues.begin(), issues.end(),
+                                     [](const SchemaIssue& issue) {
+                                         return issue.message.find("pattern") != std::string::npos;
+                                     }))
+                << item.type << " " << href.substr(0, 80) << "\n"
+                << issues_text(issues).substr(0, 2000);
+        }
+    }
 }

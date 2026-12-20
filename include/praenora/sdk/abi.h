@@ -143,8 +143,11 @@ typedef struct praenora_module_api_v0 {
      * capabilities [{id, version}]. Callable any time after load. */
     praenora_status (PRAENORA_CALL *describe)(praenora_sink* out_json);
     /* Creates one instance from a create document (pmp_version, step, capability {id, version},
-     * module {name, version}, parameters with defaults applied). On success *out_instance holds
-     * the instance and destroy() is later called exactly once for it. */
+     * module {name, version}, parameters with defaults applied, directories {base, work,
+     * work_root}: absolute paths of the base against which relative paths in the parameters
+     * resolve, of the step's own work directory, which exists and which the module may write
+     * below, and of the directory that holds every step's work directory). On success
+     * *out_instance holds the instance and destroy() is later called exactly once for it. */
     praenora_status (PRAENORA_CALL *create)(const praenora_host_api* host,
                                             praenora_bytes create_json,
                                             praenora_instance** out_instance,

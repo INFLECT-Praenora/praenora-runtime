@@ -4,6 +4,8 @@
 - Date: 2026-11-10
 - Supersedes: none
 - Superseded by: none
+- Amended by: [ADR-0050](ADR-0050-module-directories.md) (the create document carries the step's
+  directories)
 
 ## Context
 

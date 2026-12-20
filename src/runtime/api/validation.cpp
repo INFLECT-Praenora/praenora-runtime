@@ -543,35 +543,52 @@ private:
             const auto binding = config_.inputs.find(name);
             const MessageTypeDef* type = catalog_.find_message_type(port.type, port.type_version);
             const std::string pointer = "/inputs/" + json_pointer_escape(name);
-            // A source is not built from a path or columns mapping already reported, which would
-            // only report the same problem again.
+            // A source is not built from a path, models or columns mapping already reported,
+            // which would only report the same problem again.
             if (binding == config_.inputs.end() || type == nullptr ||
                 reported_at(pointer + "/path") || reported_at(pointer + "/descriptor") ||
-                reported_under(pointer + "/columns")) {
+                reported_under(pointer + "/models") || reported_under(pointer + "/columns")) {
                 continue;
             }
             // A file that the configuration names and that is missing, is no file or has a
             // status that cannot be read is reported where the configuration names it. The data
             // file that only a descriptor names (its data.href) is looked for by the source, which
-            // reports it where the descriptor names it.
+            // reports it where the descriptor names it. A model file whose name cannot end an href
+            // is reported there too. The source is not built after any of these.
             bool unavailable = false;
             // The input's name, which a lambda cannot capture from the structured binding.
             const std::string& input = binding->second.input;
-            const auto check_file = [&](const fs::path& file, const char* member,
+            const auto check_file = [&](const fs::path& file, const std::string& member,
                                         const char* what) {
                 const std::optional<std::string> why = why_not_a_file(file);
                 if (!why) {
-                    return;
+                    return true;
                 }
                 add(ErrorCode::TARGET_DATA_UNAVAILABLE, at(pointer + member),
                     "input '" + input + "': the " + what + " '" + path_to_utf8(file) + "' " + *why);
                 unavailable = true;
+                return false;
             };
             if (!binding->second.descriptor.empty()) {
                 check_file(binding->second.descriptor, "/descriptor", "target descriptor");
             }
             if (!binding->second.path.empty()) {
                 check_file(binding->second.path, "/path", "data file");
+            }
+            // Each model file, and its name, which becomes the last segment of the model's href.
+            for (const auto& [id, file] : binding->second.models) {
+                const std::string member = "/models/" + json_pointer_escape(id);
+                if (!check_file(file, member, "model file")) {
+                    continue;
+                }
+                const std::string file_name = path_to_utf8(file.filename());
+                if (!model_file_name_fits_an_href(file_name)) {
+                    add(ErrorCode::INPUT_BINDING_INVALID, at(pointer + member),
+                        "input '" + input + "': the model file name '" + file_name +
+                            "' cannot be part of an href, whose segments are 1 to 255 bytes "
+                            "long and hold no backslash or line break");
+                    unavailable = true;
+                }
             }
             if (unavailable) {
                 continue;

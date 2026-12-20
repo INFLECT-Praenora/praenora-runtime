@@ -605,3 +605,82 @@ TEST(Fingerprint, AnInputWithoutADescriptorHasTheEntryItAlwaysHad) {
     EXPECT_EQ(workflow.input_counts,
               json::parse(R"({"source":{"rows_total":4,"rows_before_start":0}})"));
 }
+
+// ---- A model-files input: the digest of the model set it delivers ----
+
+namespace {
+
+// A configuration of test.models whose input "models" reads sir.xml and models/seir.ant.
+const char* const kModelsConfig = "kind: workflow-config\n"
+                                  "format_version: \"0.1.0\"\n"
+                                  "workflow: { name: test.models, version: \"0.1.0\" }\n"
+                                  "run: { ticks: 2 }\n"
+                                  "inputs:\n"
+                                  "  models:\n"
+                                  "    source: model-files\n"
+                                  "    models: { sir: sir.xml, seir: models/seir.ant }\n"
+                                  "steps:\n"
+                                  "  a: { module: { name: fx-models, version: \"0.1.0\" } }\n";
+
+// Validates kModelsConfig in `dir`, with the model files holding `sir` and `seir`.
+praenora::detail::ValidatedWorkflow validated_models(const fs::path& dir, const std::string& sir,
+                                                     const std::string& seir) {
+    write_text_file(dir / "sir.xml", sir);
+    write_text_file(dir / "models" / "seir.ant", seir);
+    auto result = validate_text(dir, kModelsConfig);
+    if (!result.workflow) {
+        ADD_FAILURE() << result.report.to_text();
+        throw std::runtime_error("validation failed");
+    }
+    return std::move(*result.workflow);
+}
+
+} // namespace
+
+TEST(Fingerprint, ModelFilesEntry) {
+    ScratchDir one;
+    const auto workflow = validated_models(one.path(), "<sbml/>", "model seir\nend\n");
+    const json& entry = workflow.reproducibility.at("inputs").at("models");
+    // The digest of the delivered model set: ids, file names and the files' digests; no paths.
+    const json delivered = {{"models",
+                             {{{"id", "seir"},
+                               {"href", "inputs/models/seir/seir.ant"},
+                               {"sha256", praenora::detail::sha256_hex("model seir\nend\n")}},
+                              {{"id", "sir"},
+                               {"href", "inputs/models/sir/sir.xml"},
+                               {"sha256", praenora::detail::sha256_hex("<sbml/>")}}}}};
+    EXPECT_EQ(entry, (json{{"source", "model-files"},
+                           {"digest", praenora::detail::sha256_hex(
+                                          praenora::detail::canonical_json(delivered))}}));
+    EXPECT_EQ(workflow.input_counts, json::object()); // no counts in the run record
+    // The section satisfies the run record's schema.
+    const json record = {
+        {"kind", "run-record"},
+        {"format_version", "0.2.0"},
+        {"fingerprint", workflow.fingerprint},
+        {"reproducibility", workflow.reproducibility},
+        {"execution",
+         {{"status", "running"},
+          {"ticks_completed", 0},
+          {"platform",
+           {{"os", "macos"}, {"arch", "arm64"}, {"compiler", "c"}, {"build_type", "Debug"}}},
+          {"overrides", json::object()},
+          {"validation", "strict"},
+          {"manifests", workflow.manifest_locations},
+          {"inputs", workflow.input_counts},
+          {"isolation", workflow.isolation}}}};
+    const auto& schema = praenora::detail::SchemaRegistry::builtin().for_kind(
+        "run-record", praenora::detail::parse_semver("0.2.0"));
+    for (const auto& issue : schema.validate(record)) {
+        ADD_FAILURE() << issue.pointer << ": " << issue.message;
+    }
+
+    // The configuration and its files in another directory: the same fingerprint.
+    ScratchDir two;
+    EXPECT_EQ(validated_models(two.path(), "<sbml/>", "model seir\nend\n").fingerprint,
+              workflow.fingerprint);
+    // One byte of a model changed: another fingerprint.
+    ScratchDir three;
+    EXPECT_NE(validated_models(three.path(), "<sbmL/>", "model seir\nend\n").fingerprint,
+              workflow.fingerprint);
+}

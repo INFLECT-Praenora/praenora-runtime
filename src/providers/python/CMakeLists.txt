@@ -144,11 +144,14 @@ set(_praenora_python_runtime_sources
     "${PROJECT_SOURCE_DIR}/src/runtime/core/sha256.hpp"
     "${PROJECT_SOURCE_DIR}/src/runtime/core/sha256.cpp")
 # The headers of other directories that the core compiles against: the service's (its document
-# limit), the provider interface's (the provider host's layout) and the module SDK's C headers.
+# limit), the provider interface's (the provider host's layout), the module SDK's C headers and the
+# headers of the services that Python modules call (the layouts of their tables).
 set(_praenora_python_interface_headers
     "${PROJECT_SOURCE_DIR}/include/praenora/sdk/python.h"
     "${PROJECT_SOURCE_DIR}/include/praenora/sdk/abi.h"
     "${PROJECT_SOURCE_DIR}/include/praenora/sdk/status.h"
+    "${PROJECT_SOURCE_DIR}/include/praenora/sdk/sim_core.h"
+    "${PROJECT_SOURCE_DIR}/include/praenora/sdk/model_conversion.h"
     "${PROJECT_SOURCE_DIR}/src/runtime/provider/provider_abi.h")
 # The loader of the core and the service glue (praenora_python_provider_support), which must agree
 # with the core: what it passes start() and how it reads the environment file.

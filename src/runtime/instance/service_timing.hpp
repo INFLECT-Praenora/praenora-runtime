@@ -18,6 +18,17 @@
 // So a handle that one instance made and another instance's call uses on its worker thread is
 // charged to the instance that called it.
 //
+// A forwarded call's time leaves out the forwarded calls made inside it on the same thread (a
+// Python module's praenora.python.call whose provider runs the module's code, which calls
+// praenora.sim-core.simulate): the forwarding table's functions keep a per-thread link to the
+// call whose provider's function is running, each call charges its span less the whole spans of
+// the calls made inside it (never below 0), and each is counted. So each service's totals hold
+// its own time, and the totals of the calls made on one thread are not above the outermost of
+// them (the module's other threads' calls add theirs, which can pass the call's window); the
+// events keep their whole spans, nested in time. A lookup through get_service made inside a
+// forwarded call is left out of that call's time too (leave_out_of_open_call()), so that it stays
+// in the module's own time.
+//
 // Lifetimes keep the services' contract: a table lives until the process ends. One forwarding
 // table is made per provider table and process, on first use, and never freed. The handles a
 // forwarding table returns are the runtime's: each holds the provider's handle, the provider's
@@ -110,10 +121,12 @@ public:
 
     // One call of the forwarding table's function `function` (its name, such as
     // "praenora.simulation.simulate", a string that lives for the process) of `service`, from
-    // `start` to `end`; `other_thread`: made on another thread than the call's (the instance was
-    // charged by rule 2). Nothing once retired.
+    // `start` to `end`, whose own time is `charged_ns` (its span less the forwarded calls made
+    // inside it on its thread, see above): the service's totals gain `charged_ns` (never below 0),
+    // its event keeps `start` and `end`; `other_thread`: made on another thread than the call's
+    // (the instance was charged by rule 2). Nothing once retired.
     void add_call(TimedService service, const char* function, Clock::time_point start,
-                  Clock::time_point end, bool other_thread) noexcept;
+                  Clock::time_point end, std::int64_t charged_ns, bool other_thread) noexcept;
     // One lookup through the host API's get_service of the service `name` at `major` (key
     // `<name>@<major>`), from `start` to `end`, and whether a table was provided; `other_thread`
     // as for add_call(). Counted under its key, unless the name is longer than
@@ -176,6 +189,11 @@ std::size_t reported_name_bytes(std::string_view name) noexcept;
 // the runtime's process either). Allocates nothing.
 void admit_reported_keys(TimingState* state, CallTiming& call,
                          std::vector<std::pair<std::string, ServiceTimings>>& between) noexcept;
+
+// Leaves the time from `start` to `end`, a lookup through the host API's get_service made on the
+// calling thread, out of the forwarded call whose provider's function is running on it, if one is
+// (see above); the lookup itself is counted by TimingState::add_lookup().
+void leave_out_of_open_call(Clock::time_point start, Clock::time_point end) noexcept;
 
 // Names the timing state of the module instance whose call is in flight on the calling thread,
 // for as long as it exists: rule 1 above. `state` must outlive it. Not copyable; nests.

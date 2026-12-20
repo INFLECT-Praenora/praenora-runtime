@@ -1,6 +1,6 @@
 # Reproducibility
 
-- **Version:** runtime 0.3.0; document format `run-record` 0.2.0 (records of format 0.1.x are still
+- **Version:** runtime 0.4.0; document format `run-record` 0.2.0 (records of format 0.1.x are still
   read with the 0.1 schema)
 - **Status:** Normative, MVP. Proposed ([ADR-0016](../adr/ADR-0016-reproducibility.md)).
 - **Requirement keywords:** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as described in
@@ -32,7 +32,7 @@ same input data. The first 16 hex digits of the fingerprint prefix every envelop
 | `seed` | The run seed. |
 | `ticks` | The tick count, after any override, or `null` when the run lasts until its replay inputs are exhausted. |
 | `timeouts` | The run's `{invoke, lifecycle, cancel_grace}`. |
-| `inputs` | `{<input>: {source, digest, columns?, descriptor?}}`: the source kind, the SHA-256 of the input file's bytes, the column mapping when the configuration gives one, and for an input with a target descriptor `descriptor: {digest, schema_version}`: the SHA-256 of the canonical JSON of the parts of the descriptor that decide what the runtime does with the data (columns, dialect, time unit, duplicate policy, the variables' ids, units, roles and bounds, with defaults written out), not its prose, paths or `x-` keys ([ADR-0048](../adr/ADR-0048-target-descriptor-intake.md)). An input without a descriptor has the entry it always had. |
+| `inputs` | `{<input>: {source, digest, columns?, descriptor?}}`: the source kind, the SHA-256 of the input file's bytes, the column mapping when the configuration gives one, and for an input with a target descriptor `descriptor: {digest, schema_version}`: the SHA-256 of the canonical JSON of the parts of the descriptor that decide what the runtime does with the data (columns, dialect, time unit, duplicate policy, the variables' ids, units, roles and bounds, with defaults written out), not its prose, paths or `x-` keys ([ADR-0048](../adr/ADR-0048-target-descriptor-intake.md)). An input without a descriptor has the entry it always had. A `model-files` input has `{"source": "model-files", "digest"}` only, where `digest` is the SHA-256 of the canonical JSON of the model set it delivers: it covers each model's id, file name (part of the `href`) and digest, hence the file's bytes, not the directory the files are in ([ADR-0052](../adr/ADR-0052-model-hrefs-and-model-files.md)). |
 | `services` | `{"<name>@<major>": {minor, provider {name, version, manifest_sha256, library_sha256}, engine}}` for every runtime service a provider serves to the run: the minor the provider offers, the provider's identity and digests, and the `engine` object of its manifest ([runtime-services.md](runtime-services.md#fingerprint)). `{}` when no step's module declares a service that resolved. |
 | `steps` | `{<step>: {capability {id, version}, module {name, version, manifest_sha256, library_sha256, sdk_version}, parameters, seed, timeouts, services}}`, where `parameters` are the resolved parameters, `seed` the step seed, `timeouts` the step's effective timeouts and `services` the sorted keys of `services` that the step's module may use. |
 
@@ -47,15 +47,21 @@ What changes the fingerprint, and what does not:
 - It changes with the seed, the tick count, any timeout, a parameter value, a module's manifest or
   library file, the services a module declares, a provider of the run's services (another
   provider, or its manifest, library file or engine), an input file's bytes (re-encoding a file
-  counts), a catalog entry the workflow uses, and the runtime, ABI or PMP version.
-- It does not change with paths (of the configuration, the input files, the manifests and the
-  libraries), with the `outputs` and `observability` settings, with step log levels, with where
+  counts), a `model-files` input's model ids and file names (part of the `href`s it delivers), a
+  catalog entry the workflow uses, and the runtime, ABI or PMP version.
+- It does not change with paths (of the configuration, the input files (but the file names of a
+  `model-files` input, which its `href`s carry), the manifests, the libraries and the steps'
+  directories), with the `outputs` and `observability` settings, with step log levels, with where
   the steps' module instances run (their isolation: in the runtime's process or in module hosts,
   which give the same results, [process-isolation.md](process-isolation.md#determinism)), or with
   the wall-clock time: the same configuration and data at other paths give the same fingerprint.
 - Parameters are hashed after the defaults of the module's parameter schema are filled in, so an
   omitted parameter and an explicit default give the same fingerprint. Numbers keep their JSON type:
   `100` and `100.0` hash differently ([open-questions.md](../open-questions.md), OQ-20).
+- A parameter is hashed as a value: the runtime never reads one as a path, so the content of a file
+  that a parameter names, which the module reads relative to its `base` directory
+  ([protocol.md](protocol.md#create-document)), does not enter the fingerprint. Data whose every
+  byte must count is a workflow input.
 
 **Python.** A step of a Python module ([python-service.md](python-service.md#python-modules)) is
 fingerprinted as any step, and what it runs is named by three entries:
@@ -128,7 +134,7 @@ format 0.1.x, which have no `services` and whose error records have no `location
 | `overrides` | The run settings the caller overrode (`seed`, `ticks`, and `isolation`, the mode set for every step); `{}` when none. |
 | `validation` | `strict`, or `off` for a performance measurement. |
 | `manifests` | Where each manifest of the run was found ([below](#where-a-manifest-was-found)): `{steps {<step>: location}, services {"<name>@<major>": location}}`, for the module manifest of every step and the provider manifest of every service in the reproducibility section. |
-| `inputs` | What each replay input found in its data: `{<input>: {"rows_total": <count>, "rows_before_start": <count>}}` for every `observation-csv` input (a `json-document` input has no entry): the rows of the file, and those whose `time` is before `run.time.start`, which the replay never delivers (of the rows that are delivered by role). An input with a target descriptor also has `rows_not_delivered_by_role` (rows of variables whose role is not `response`) and `descriptor_id` (the descriptor's id) ([ADR-0022](../adr/ADR-0022-target-data-intake.md)). Outside the hashed section: both numbers follow from the file's bytes and the configuration, which the fingerprint covers. The runtime always writes the field (`{}` without such an input); a record without it is valid. |
+| `inputs` | What each replay input found in its data: `{<input>: {"rows_total": <count>, "rows_before_start": <count>}}` for every `observation-csv` input (a `json-document` or `model-files` input has no entry): the rows of the file, and those whose `time` is before `run.time.start`, which the replay never delivers (of the rows that are delivered by role). An input with a target descriptor also has `rows_not_delivered_by_role` (rows of variables whose role is not `response`) and `descriptor_id` (the descriptor's id) ([ADR-0022](../adr/ADR-0022-target-data-intake.md)). Outside the hashed section: both numbers follow from the file's bytes and the configuration, which the fingerprint covers. The runtime always writes the field (`{}` without such an input); a record without it is valid. |
 | `isolation` | Where each step's module instance ran, whether its module host shared compiled models, and its sandbox profile: `{<step>: {"mode": "in-process" \| "process", "share_compiled_models": <boolean>, "sandbox": "none" \| "restricted"}}` for every step, with every field resolved ([process-isolation.md](process-isolation.md#configuration)). Outside the hashed section: sharing compiled models and the sandbox profile change no result. |
 | `outputs` | `{<output>: {file, sha256, messages}}` for every recorded output, written at the end. |
 | `trace` | `{file, sha256, messages}` of the message trace, written at the end when tracing is on; `messages` counts its envelopes ([observability.md](observability.md#message-trace)). |
@@ -192,6 +198,8 @@ A run writes files only when it has an output directory (`outputs.directory`, `p
   outputs/<output>.jsonl   one envelope per line, for each recorded workflow output
   trace/messages.jsonl     the message trace, when tracing is on
   trace/timings.json       the timing profile, when outputs.trace_timings is on
+  work/<step>/             the work directory of each step, which its module may write in
+  work/inputs/             the copies of the files of the model-files inputs
   status.json              the status file, when one is configured at this path
 ```
 
@@ -203,8 +211,22 @@ A run writes files only when it has an output directory (`outputs.directory`, `p
 - A directory that already holds `run-record.json` holds an earlier run. The runtime refuses it
   (`IO_ERROR`) unless the caller asks for an overwrite (`praenora run --overwrite`,
   `WorkflowOptions::overwrite`), which removes the files Praenora manages there, and only those:
-  `outputs/`, `trace/`, `status.json` and, last, `run-record.json`. Everything else stays; log files
-  are appended to.
+  `outputs/`, `trace/`, `work/`, `status.json` and, last, `run-record.json`. Everything else stays;
+  log files are appended to.
+- `work/` is the run's work root ([protocol.md](protocol.md#create-document)): the runtime makes it,
+  with a work directory for each step of the configuration, when the run starts, before it loads
+  any provider or module, uses a directory that exists already as it is, and keeps them after the
+  run. What a module writes there is the module's: the runtime neither reads nor hashes it, and the
+  work directories enter neither the fingerprint nor the run record. A module that names such a
+  file in message data names it relative to `work/` (`<step>/<file>`), so that the outputs and the
+  trace stay the same bytes in another output directory. Without an output directory the work root
+  is a private temporary directory, removed with everything in it once the run has ended.
+- `work/inputs/` holds the copies of the files of the `model-files` inputs,
+  `inputs/<input>/<id>/<file name>` ([configuration.md](../configuration.md#model-files)). The
+  runtime removes it and writes the copies again, from the bytes that validation read, each time a
+  run starts in the directory, after the work directories and before it loads any provider or
+  module: the copies are the bytes the fingerprint covers, and nothing an earlier run left there
+  stays.
 - An output file or a final run record that cannot be written turns a completed or stopped run into
   a failed one (`IO_ERROR`).
 

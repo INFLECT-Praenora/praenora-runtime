@@ -262,13 +262,15 @@ std::optional<CheckCase> default_case(const ModuleManifest& manifest, const Cata
     return fallback;
 }
 
-std::string create_document(const CheckCase& c, const ModuleManifest& manifest) {
+std::string create_document(const CheckCase& c, const ModuleManifest& manifest,
+                            const json& directories) {
     return canonical_json(
         {{"pmp_version", kPmpVersion},
          {"step", kCheckStep},
          {"capability", {{"id", c.capability.id}, {"version", to_string(c.capability.version)}}},
          {"module", {{"name", manifest.name}, {"version", to_string(manifest.version)}}},
-         {"parameters", c.parameters}});
+         {"parameters", c.parameters},
+         {"directories", directories}});
 }
 
 std::string initialize_document(const CheckCase& c) {

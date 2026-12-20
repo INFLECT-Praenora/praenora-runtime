@@ -28,6 +28,10 @@
 #   fx-py-deep             recurses 900 calls deep (the parameter depth) through lru_cache
 #   fx-py-thread-state     sets a context variable, numpy's error state and a threading.local
 #                          value in initialize, and reads them in each invoke
+#   fx-py-service          OPTIONAL_SERVICES praenora.sim-core@0.0 and
+#                          praenora.model-conversion@0.0: gets the service through
+#                          Host.get_service in __init__ and simulates or converts in each invoke
+#                          (the fixture providers test-sim-core and test-conversion serve it)
 # and fx-py-echo once more, from fx-py-echo-variant/, whose sources differ from fx-py-echo's in one
 # line: the module fx-py-echo@0.1.0 again, built into
 # ${PRAENORA_TEST_PYTHON_MODULES_VARIANT_DIR}/fx-py-echo/ (target fx_py_echo_variant).
@@ -40,14 +44,17 @@
 add_custom_target(praenora_test_python_modules)
 
 # praenora_add_python_fixture_module(<name> CLASS <class> [SELF_TEST] [SOURCES_DIR <dir>]
-#                                    [TARGET <target>] [OUTPUT_DIRECTORY <dir>])
+#                                    [TARGET <target>] [OUTPUT_DIRECTORY <dir>]
+#                                    [REQUIRES_SERVICES <name>@<major>.<minor>...]
+#                                    [OPTIONAL_SERVICES <name>@<major>.<minor>...])
 # Target <name> with '-' replaced by '_' (or TARGET); the Python sources are every file of
 # SOURCES_DIR (default <name>/) but its manifest template <name>.pmm.json.in, which is used when
 # it exists, and its test vectors vectors.json, which are copied beside the manifest when they
 # exist; the output directory is ${PRAENORA_TEST_PYTHON_MODULES_DIR}/<name> (or OUTPUT_DIRECTORY).
+# REQUIRES_SERVICES and OPTIONAL_SERVICES go to praenora_add_python_module() as they are.
 function(praenora_add_python_fixture_module name)
     cmake_parse_arguments(PARSE_ARGV 1 arg "SELF_TEST" "CLASS;SOURCES_DIR;TARGET;OUTPUT_DIRECTORY"
-        "")
+        "REQUIRES_SERVICES;OPTIONAL_SERVICES")
     string(REPLACE "-" "_" target "${name}")
     if(DEFINED arg_TARGET)
         set(target "${arg_TARGET}")
@@ -72,6 +79,11 @@ function(praenora_add_python_fixture_module name)
     if(EXISTS "${sources_dir}/vectors.json")
         list(APPEND options TEST_VECTORS "${sources_dir}/vectors.json")
     endif()
+    foreach(kind IN ITEMS REQUIRES_SERVICES OPTIONAL_SERVICES)
+        if(DEFINED arg_${kind})
+            list(APPEND options ${kind} ${arg_${kind}})
+        endif()
+    endforeach()
     praenora_add_python_module(${target}
         NAME ${name}
         VERSION 0.1.0
@@ -113,6 +125,9 @@ praenora_add_python_fixture_module(fx-py-loaded CLASS fx_py_loaded:Loaded)
 praenora_add_python_fixture_module(fx-py-roadrunner CLASS fx_py_roadrunner:Roadrunner)
 praenora_add_python_fixture_module(fx-py-deep CLASS fx_py_deep:Deep)
 praenora_add_python_fixture_module(fx-py-thread-state CLASS fx_py_thread_state:ThreadState)
+praenora_add_python_fixture_module(fx-py-service
+    CLASS fx_py_service:Service
+    OPTIONAL_SERVICES praenora.sim-core@0.0 praenora.model-conversion@0.0)
 
 # fx-python-call: its Python sources' digest, compiled in, and their copy beside the library, made
 # by the build step of praenora_add_python_module() (_praenora_python_copy_sources(), internal,

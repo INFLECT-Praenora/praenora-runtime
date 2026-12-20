@@ -15,27 +15,27 @@
 # with every archive name and SHA-256 of that release, or corrected within one
 # (docs/releasing.md).
 
-set(PRAENORA_RUNTIME_PYENV_VERSION "0.1.0")
+set(PRAENORA_RUNTIME_PYENV_VERSION "0.3.1")
 set(PRAENORA_RUNTIME_PYENV_REPOSITORY "https://github.com/INFLECT-Praenora/praenora-runtime-pyenv")
 set(PRAENORA_RUNTIME_PYENV_PLATFORMS
     "linux-x64-release;macos-arm64-release;windows-x64-release;windows-x64-debug")
 
 set(PRAENORA_RUNTIME_PYENV_LINUX_X64_RELEASE_ARCHIVE
-    "praenora-runtime-pyenv-0.1.0-linux-x86_64-cp312-gcc13-release.tar.xz")
+    "praenora-runtime-pyenv-0.3.1-linux-x86_64-cp312-gcc13-release.tar.xz")
 set(PRAENORA_RUNTIME_PYENV_LINUX_X64_RELEASE_SHA256
-    "4cb18f720c22aaee4f50266ba0369b75410206fa98f8e4e78a3d304222db7ca8")
+    "ef6aad7d1665bf15091d1d18fd70183ca98af3ef57b08b6ec45da8c9019766d7")
 
 set(PRAENORA_RUNTIME_PYENV_MACOS_ARM64_RELEASE_ARCHIVE
-    "praenora-runtime-pyenv-0.1.0-macos-arm64-cp312-appleclang21-release.tar.xz")
+    "praenora-runtime-pyenv-0.3.1-macos-arm64-cp312-appleclang21-release.tar.xz")
 set(PRAENORA_RUNTIME_PYENV_MACOS_ARM64_RELEASE_SHA256
-    "d923e10215bd13a7e8ccc525824941bbf5c48faf45c3f6ea30a00be64b216160")
+    "670780f72cda07f7bc185e816a39fb157714e634f53e89b85cda9a49ae8e080d")
 
 set(PRAENORA_RUNTIME_PYENV_WINDOWS_X64_RELEASE_ARCHIVE
-    "praenora-runtime-pyenv-0.1.0-windows-x86_64-cp312-msvc143-release.zip")
+    "praenora-runtime-pyenv-0.3.1-windows-x86_64-cp312-msvc143-release.zip")
 set(PRAENORA_RUNTIME_PYENV_WINDOWS_X64_RELEASE_SHA256
-    "8dd8abc51b9ebeb2a15358911bc4c4506548bda61bde6b4085da71c2e625be0d")
+    "2155c012dad55cdb42b97712b16ed89b26c6b2bef45cd464da88ef1c285d4734")
 
 set(PRAENORA_RUNTIME_PYENV_WINDOWS_X64_DEBUG_ARCHIVE
-    "praenora-runtime-pyenv-0.1.0-windows-x86_64-cp312-msvc143-release.zip")
+    "praenora-runtime-pyenv-0.3.1-windows-x86_64-cp312-msvc143-release.zip")
 set(PRAENORA_RUNTIME_PYENV_WINDOWS_X64_DEBUG_SHA256
-    "8dd8abc51b9ebeb2a15358911bc4c4506548bda61bde6b4085da71c2e625be0d")
+    "2155c012dad55cdb42b97712b16ed89b26c6b2bef45cd464da88ef1c285d4734")

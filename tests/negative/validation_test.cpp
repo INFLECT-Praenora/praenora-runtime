@@ -1045,3 +1045,128 @@ TEST(Validation, ADescriptorWithBoundsAndNoTimeUnitGivesThreeWarningsAndStillVal
     // No time unit, a value above its bound, and a row that is not delivered by role.
     EXPECT_EQ(result.report.diagnostics.size(), 3u) << result.report.to_text();
 }
+
+// ---- model-files inputs: each model file is looked for where the configuration names it ----
+
+namespace {
+
+// A configuration of test.models (fx-models) whose input "models" reads `models` (the lines of
+// the mapping models, each indented six spaces); the first model is on line 9.
+std::string models_config(const std::string& models) {
+    return config("run: { ticks: 1 }\n"
+                  "inputs:\n"
+                  "  models:\n"
+                  "    source: model-files\n"
+                  "    models:\n" +
+                      models +
+                      "steps:\n"
+                      "  a: { module: { name: fx-models, version: \"0.1.0\" } }\n",
+                  "test.models");
+}
+
+} // namespace
+
+TEST(Validation, ModelFileMissing) {
+    ScratchDir dir;
+    write_text_file(dir.path() / "seir.ant", "model seir\nend\n");
+    const auto result = validate_text(dir.path(), models_config("      seir: seir.ant\n"
+                                                                "      sir: models/sir.xml\n"));
+    EXPECT_FALSE(result.workflow.has_value());
+    const auto errors = result.errors();
+    ASSERT_EQ(errors.size(), 1u) << result.report.to_text();
+    EXPECT_EQ(errors[0].code, ErrorCode::TARGET_DATA_UNAVAILABLE);
+    EXPECT_EQ(errors[0].location.pointer, "/inputs/models/models/sir");
+    EXPECT_EQ(errors[0].location.line, 10);
+    EXPECT_EQ(errors[0].location.file, path_to_utf8(dir.path() / "workflow.yaml"));
+    EXPECT_TRUE(contains(errors[0].message, "input 'models': the model file '" +
+                                                path_to_utf8(dir.path() / "models" / "sir.xml") +
+                                                "' does not exist"))
+        << errors[0].message;
+}
+
+TEST(Validation, ModelFileIsADirectory) {
+    ScratchDir dir;
+    fs::create_directories(dir.path() / "models" / "sir.xml");
+    const auto result = validate_text(dir.path(), models_config("      sir: models/sir.xml\n"));
+    const auto errors = result.errors();
+    ASSERT_EQ(errors.size(), 1u) << result.report.to_text();
+    EXPECT_EQ(errors[0].code, ErrorCode::TARGET_DATA_UNAVAILABLE);
+    EXPECT_EQ(errors[0].location.pointer, "/inputs/models/models/sir");
+    EXPECT_TRUE(contains(errors[0].message, "model file")) << errors[0].message;
+    EXPECT_TRUE(contains(errors[0].message, "is not a file")) << errors[0].message;
+}
+
+TEST(Validation, EveryModelFileThatCannotBeFoundIsReported) {
+    ScratchDir dir;
+    const auto result = validate_text(dir.path(), models_config("      a: a.xml\n"
+                                                                "      b: b.xml\n"));
+    const auto errors = result.errors();
+    ASSERT_EQ(errors.size(), 2u) << result.report.to_text();
+    EXPECT_EQ(errors[0].location.pointer, "/inputs/models/models/a");
+    EXPECT_EQ(errors[1].location.pointer, "/inputs/models/models/b");
+}
+
+TEST(Validation, ModelFileNameCannotBeAnHref) {
+#ifdef _WIN32
+    GTEST_SKIP() << "a file name cannot hold a backslash on Windows";
+#else
+    ScratchDir dir;
+    write_text_file(dir.path() / "a\\b.xml", "<sbml/>");
+    // 128 two-byte characters: 256 bytes, which few file systems allow in a name.
+    std::string long_name;
+    for (int i = 0; i < 128; ++i) {
+        long_name += "\xC3\xB6";
+    }
+    std::ofstream(dir.path() / praenora::test::utf8_path(long_name)).close();
+    // Not the throwing overload: where the name is too long, the query fails with ENAMETOOLONG.
+    std::error_code ec;
+    const bool long_names =
+        fs::is_regular_file(dir.path() / praenora::test::utf8_path(long_name), ec);
+    const auto result = validate_text(
+        dir.path(), models_config("      x: 'a\\b.xml'\n" +
+                                  (long_names ? "      y: " + long_name + "\n" : std::string())));
+    EXPECT_FALSE(result.workflow.has_value());
+    const auto errors = result.errors();
+    ASSERT_EQ(errors.size(), long_names ? 2u : 1u) << result.report.to_text();
+    EXPECT_EQ(errors[0].code, ErrorCode::INPUT_BINDING_INVALID);
+    EXPECT_EQ(errors[0].location.pointer, "/inputs/models/models/x");
+    EXPECT_EQ(errors[0].location.line, 9);
+    EXPECT_TRUE(
+        contains(errors[0].message, "the model file name 'a\\b.xml' cannot be part of an href"))
+        << errors[0].message;
+    if (long_names) {
+        EXPECT_EQ(errors[1].code, ErrorCode::INPUT_BINDING_INVALID);
+        EXPECT_EQ(errors[1].location.pointer, "/inputs/models/models/y");
+    }
+#endif
+}
+
+TEST(Validation, ModelFilesOnAnotherMessageType) {
+    ScratchDir dir;
+    write_text_file(dir.path() / "sir.xml", "<sbml/>");
+    const auto result = validate_text(dir.path(), config("run: { ticks: 1 }\n"
+                                                         "inputs:\n"
+                                                         "  source:\n"
+                                                         "    source: model-files\n"
+                                                         "    models: { sir: sir.xml }\n"
+                                                         "steps:\n"
+                                                         "  a: { module: { name: fx-echo, "
+                                                         "version: \"0.1.0\" } }\n"));
+    EXPECT_FALSE(result.workflow.has_value());
+    const auto errors = result.errors();
+    ASSERT_EQ(errors.size(), 1u) << result.report.to_text();
+    EXPECT_EQ(errors[0].code, ErrorCode::INPUT_BINDING_INVALID);
+    EXPECT_EQ(errors[0].location.pointer, "/inputs/source");
+    EXPECT_TRUE(contains(errors[0].message, "pmp.model-set@0.1.0, not test.blob@0.1.0"))
+        << errors[0].message;
+}
+
+TEST(Validation, ModelFilesValidate) {
+    ScratchDir dir;
+    write_text_file(dir.path() / "models" / "sir.xml", "<sbml/>");
+    const auto result = validate_text(dir.path(), models_config("      sir: models/sir.xml\n"));
+    ASSERT_TRUE(result.workflow.has_value()) << result.report.to_text();
+    EXPECT_TRUE(result.report.ok()) << result.report.to_text();
+    // A model-files input has no counts.
+    EXPECT_EQ(result.workflow->input_counts, json::object());
+}

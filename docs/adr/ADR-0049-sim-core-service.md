@@ -4,6 +4,8 @@
 - Date: 2026-12-14
 - Supersedes: none
 - Superseded by: none
+- Amended by: [ADR-0051](ADR-0051-python-modules-call-runtime-services.md) (Python modules get
+  the service through `praenora.sdk`)
 
 ## Context
 
@@ -19,11 +21,14 @@ engines. It also ships an HTTP service, `runtime_service`, that serves the same 
 The Python environment that praenora-runtime-pyenv builds
 ([ADR-0044](ADR-0044-python-modules-and-providers-through-an-embedded-environment.md),
 [ADR-0045](ADR-0045-python-environment-pinned-in-ci-and-installation.md)) holds the library. The
-release that `cmake/PraenoraRuntimePyenvPin.cmake` pins, 0.1.0, holds inflect-sim-core `9a10a27`
-(distribution `simulation-core` 0.0.0). A later commit, `3a5ef6c`, which a later release of the
-environment is to carry, differs in shape: it tells which kinds of model each engine runs and
+release that `cmake/PraenoraRuntimePyenvPin.cmake` pins, 0.3.1, holds inflect-sim-core `9a05cf5`
+(distribution `simulation-core` 0.0.0), in which every run is a process-bigraph Composite run. It
+has the newer shape that the commit `3a5ef6c` brought, which differs from the older shape of
+`9a10a27`, held by the environment 0.1.0: it tells which kinds of model each engine runs and
 refuses an engine that does not apply before it runs, records a failed cross-engine run in its
-notes instead of among its results, and reports whether a curated model reproduces its card.
+notes instead of among its results, and reports whether a curated model reproduces its card. The
+provider's adapter tells the two shapes apart by what each has, never by a version, and handles
+both.
 
 Native modules need that capability without linking an engine or Python. The existing services do
 not fit it: the simulation service ([ADR-0027](ADR-0027-simulation-service-v0.md)) hands out
@@ -43,8 +48,8 @@ Facts about the library that shape the decision:
 - It resolves a composite from a `workspace.yaml` in the process's working directory or in the
   directory that `WORKSPACE_DIR` names, and imports what that file lists.
 - Its result holds the wall-clock duration of the run (`wall_s`), a record of the request under a
-  name of its own, numbers that may be NaN or infinite and, in `9a10a27`, the error of a failed
-  cross-engine run among the results.
+  name of its own, numbers that may be NaN or infinite and, in the older shape (`9a10a27`), the
+  error of a failed cross-engine run among the results.
 - It simulates only the observables that a request names; for a curated model, the card names the
   observables of a request that names none.
 - The environment's lock records the library as a source from a path, without a commit, so the
@@ -147,10 +152,10 @@ Facts about the library that shape the decision:
   and the pinned library's own composites read model files that the environment does not hold.
   The service keeps the kind, which the fixture provider offers; `sim-core` may offer it once the
   library resolves composites without the working directory.
-- **The pin stays.** The environment stays at the release that its pin names, 0.1.0, until a
-  release with the next library is accepted under
+- **The pin stays.** The environment stays at the release that its pin names, 0.3.1, until a
+  release with a later library is accepted under
   [releasing.md](../releasing.md#raising-the-python-environment-pin). Where feature detection
-  covers the next library's shapes, it is used without a change to the provider's code; tests of
+  covers a later library's shapes, it is used without a change to the provider's code; tests of
   behavior that only the newer library has skip with a message that names the missing feature.
 - **Windows.** Windows has no module hosts in this version, so there a process uses one engine for
   SBML models, and a step that needs another one cannot run beside it.
@@ -294,8 +299,10 @@ Facts about the library that shape the decision:
   the environment has their database, with a choice of engine, without linking an engine or
   Python, through the same provider mechanism, search paths and fingerprint as the other services.
   The fixture provider lets the service, its checks and modules that use it run in every build.
-- Python modules do not get the service: `praenora.sdk` has no `get_service`. They may import the
-  environment's packages, the library among them.
+- Python modules get the service through `praenora.sdk`, `Host.get_service("praenora.sim-core", 0)`
+  ([ADR-0051](ADR-0051-python-modules-call-runtime-services.md)), with the timing and fingerprint
+  of a native module's calls. They may still import the environment's packages, the library among
+  them, but what they run so is not the service's: not timed as its calls, and without its checks.
 - A process that starts the provider pays the library's import once, in the runtime's process or
   in each module host that loads it.
 - A process runs one simulation at a time and uses one engine for SBML models; another engine, or a
@@ -312,8 +319,8 @@ Facts about the library that shape the decision:
   models), `reproduces_card` is `null` and `sbml_engines` comes from the library's table of
   runners. A later library within the shapes the adapter detects needs no change of the provider;
   one beyond them needs the adapter read again.
-- Open: composites from `sim-core`; the service for Python modules; Linux and Windows, where the
-  Python environment is not yet verified ([platforms.md](../platforms.md#verification-status)).
+- Open: composites from `sim-core`; Linux and Windows, where the Python environment is not yet
+  verified ([platforms.md](../platforms.md#verification-status)).
 
 ## References
 

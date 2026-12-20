@@ -6,7 +6,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(praenora_consumer_python_module VERSION 0.1.0 LANGUAGES CXX)
 
-find_package(Praenora 0.3 REQUIRED COMPONENTS ModuleSDK)
+find_package(Praenora 0.4 REQUIRED COMPONENTS ModuleSDK)
 # The ModuleSDK component loads only the SDK, praenora_add_python_module() included: it looks for
 # no other package, no Python and no Python environment among them.
 get_property(found_packages GLOBAL PROPERTY PACKAGES_FOUND)

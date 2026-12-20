@@ -24,8 +24,11 @@ __all__ = [
     "Error",
     "Host",
     "LogLevel",
+    "ModelConversion",
     "Module",
+    "SimCore",
     "Status",
+    "read_href",
 ]
 
 
@@ -102,7 +105,7 @@ class Cancelled(Error):
 
 class Host:
     """What a module may ask of the runtime. backend does the work: log(level, message),
-    log_enabled(level) and cancel_requested()."""
+    log_enabled(level), cancel_requested() and get_service(name, major)."""
 
     def __init__(self, backend):
         self._backend = backend
@@ -119,10 +122,33 @@ class Host:
         """True once the run asked the call to end: poll it in long loops and raise Cancelled."""
         return bool(self._backend.cancel_requested())
 
+    def get_service(self, name, major):
+        """The runtime service name@major that the module declares: a SimCore for
+        ("praenora.sim-core", 0), a ModelConversion for ("praenora.model-conversion", 0), or
+        None when the host has none (an optional service without a provider, one the module does
+        not declare, or one withdrawn from the instance). Any other pair raises
+        Error(Status.UNSUPPORTED), as does a table that cannot be used; a name that is not a str
+        or a major that is not an int (a bool is refused) raises TypeError, a negative major
+        ValueError.
+
+        Get the service in a call, once (in __init__), and keep it: on a thread that module code
+        starts no call runs, and get_service raises Error(Status.INVALID_STATE) there, as it does
+        during a call that has no module host (an object created without one, called without
+        one)."""
+        _services.check(name, major)
+        return self._backend.get_service(name, major)
+
 
 class CreateContext:
     """What a module's constructor gets: host (a Host) and document (the create document: the
-    step's name, its parameters and the run's identity, as a dict)."""
+    step's name, its parameters, the run's identity and the step's directories, as a dict).
+
+    document["directories"] is {"base", "work", "work_root"}, absolute paths: the module resolves
+    the relative paths of its parameters against "base", writes only below "work", its own work
+    directory, which exists, and reads the model that an input names by an "href" and a "sha256"
+    with read_href(href, sha256, document["directories"]["work_root"]), "work_root" holding the
+    work directory of every step.
+    """
 
     def __init__(self, host, document):
         self.host = host
@@ -167,3 +193,9 @@ class Module:
         from . import _adapter  # _adapter imports this module
 
         return _adapter.adapter_of(cls, args, host)
+
+
+# _services imports the names above.
+from . import _services  # noqa: E402
+from ._services import ModelConversion, SimCore  # noqa: E402
+from ._href import read_href  # noqa: E402

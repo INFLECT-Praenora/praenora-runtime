@@ -1029,6 +1029,99 @@ bool is_uuid_pattern_message(const std::string& text) {
            text.find(kUuidPattern) != std::string::npos;
 }
 
+// jsoncons quotes the offending value whole, between single quotes: a string that fails a
+// `pattern`, a format or an `enum` (a value of another type serialized), a property's name. So
+// that a message stays small whatever the size of the instance, each part of it between two
+// single quotes, or before the first or after the last, that is longer than kShownValueBytes is
+// cut to its first bytes and "...". The parts outside quotes are the library's words, all
+// shorter; a value that holds quotes is cut part by part, and one that holds so many that the
+// message stays long is caught by kMaxMessageBytes, beyond which the message itself is cut.
+// Every cut ends on a whole UTF-8 character: the runtime writes these messages as JSON.
+constexpr std::size_t kShownValueBytes = 256;
+constexpr std::size_t kMaxMessageBytes = 1024;
+constexpr std::string_view kCut = "...";
+
+std::string bounded_message(const std::string& text) {
+    std::string out;
+    std::size_t start = 0;
+    for (;;) {
+        const std::size_t quote = text.find('\'', start);
+        const std::string_view part = std::string_view(text).substr(
+            start, quote == std::string::npos ? std::string::npos : quote - start);
+        if (part.size() > kShownValueBytes) {
+            out += utf8_prefix(part, kShownValueBytes);
+            out += kCut;
+        } else {
+            out += part;
+        }
+        if (quote == std::string::npos || out.size() > kMaxMessageBytes) {
+            break; // the rest would be cut anyway
+        }
+        out += '\'';
+        start = quote + 1;
+    }
+    if (out.size() > kMaxMessageBytes) {
+        out = utf8_prefix(out, kMaxMessageBytes - kCut.size()) + std::string(kCut);
+    }
+    return out;
+}
+
+// A JSON pointer names a place in the instance, and a key of the instance can be as long as the
+// instance. A pointer is kept whole while each of its reference tokens has at most
+// kShownValueBytes bytes and the pointer at most kMaxPointerBytes. Otherwise it is cut back to the
+// deepest of its ancestors that has neither, so that it still names a place in the instance (the
+// one that holds the problem), whole tokens and escapes kept. The rest of it is named at the start
+// of the message, "at '<rest>': ", each token of the rest longer than kShownTokenBytes cut to its
+// first bytes, back to a whole UTF-8 character and to a whole escape, and "...", and the rest cut
+// the same way to at most kShownValueBytes, so that bounded_message() leaves it. The rest is left
+// out when it is the one property that the message names (`names_property`): "property 'k' is not
+// allowed" reported at the object that holds it, as ADR-0008's validator reported it.
+constexpr std::size_t kMaxPointerBytes = 1024;
+constexpr std::size_t kShownTokenBytes = 64;
+
+void bound_pointer(SchemaIssue& issue, bool names_property) {
+    const std::string& pointer = issue.pointer;
+    const auto token_end = [&](std::size_t slash) {
+        const std::size_t next = pointer.find('/', slash + 1);
+        return next == std::string::npos ? pointer.size() : next;
+    };
+    std::size_t kept = 0; // the ancestor kept is pointer.substr(0, kept)
+    while (kept < pointer.size()) {
+        const std::size_t end = token_end(kept);
+        if (end - kept - 1 > kShownValueBytes || end > kMaxPointerBytes) {
+            break;
+        }
+        kept = end;
+    }
+    if (kept == pointer.size()) {
+        return;
+    }
+    // The first `limit` bytes of `text`, back to a whole UTF-8 character and a whole escape.
+    const auto shortened = [](std::string_view text, std::size_t limit) {
+        std::string shown = utf8_prefix(text, limit);
+        if (!shown.empty() && shown.back() == '~') {
+            shown.pop_back(); // "~0" or "~1" cut in two
+        }
+        return shown + std::string(kCut);
+    };
+    if (!names_property || token_end(kept) != pointer.size()) {
+        std::string rest;
+        for (std::size_t slash = kept; slash < pointer.size() && rest.size() <= kShownValueBytes;
+             slash = token_end(slash)) {
+            const std::string_view token =
+                std::string_view(pointer).substr(slash + 1, token_end(slash) - slash - 1);
+            rest += '/';
+            rest += token.size() > kShownTokenBytes ? shortened(token, kShownTokenBytes)
+                                                    : std::string(token);
+        }
+        if (rest.size() > kShownValueBytes) {
+            rest = shortened(rest, kShownValueBytes - kCut.size());
+        }
+        issue.message = "at '" + rest + "': " + issue.message;
+    }
+    issue.pointer = pointer.substr(0, kept); // not erase(): the long pointer's memory goes too
+}
+
 void flatten(const jsch::validation_message& message, std::vector<FlatIssue>& out) {
     // The uuid format is checked by a pattern: report it as the format, and without the `allOf`
     // that wraps it beside a pattern of the schema's own.
@@ -1041,6 +1134,7 @@ void flatten(const jsch::validation_message& message, std::vector<FlatIssue>& ou
     constexpr std::string_view kNotAllowed = "' not allowed by schema.";
     constexpr std::string_view kInvalid = "' found but was invalid.";
     SchemaIssue issue{message.instance_location().to_string(), message.message()};
+    bool names_property = false; // the message names the property at the end of the pointer
     const std::string& text = message.message();
     const auto ends_with = [&](std::string_view tail) {
         return text.size() >= kOpen.size() + tail.size() &&
@@ -1051,16 +1145,20 @@ void flatten(const jsch::validation_message& message, std::vector<FlatIssue>& ou
             const std::string key =
                 text.substr(kOpen.size(), text.size() - kOpen.size() - kNotAllowed.size());
             issue.message = "property '" + key + "' is not allowed";
+            names_property = true;
         } else if (ends_with(kInvalid)) {
             const std::string key =
                 text.substr(kOpen.size(), text.size() - kOpen.size() - kInvalid.size());
             issue.pointer += "/" + json_pointer_escape(key);
             issue.message = "property '" + key + "' is invalid";
+            names_property = true;
         }
     }
     if (is_uuid_pattern_message(text)) {
         issue.message = text.substr(0, text.find(kNotMatchPattern)) + " is not a valid UUID";
     }
+    bound_pointer(issue, names_property);
+    issue.message = bounded_message(issue.message);
     out.push_back(FlatIssue{std::move(issue), message.details().empty(), message.keyword()});
     for (const auto& nested : message.details()) {
         flatten(nested, out);
@@ -1294,7 +1392,8 @@ nlohmann::json CompiledSchema::apply_defaults(const nlohmann::json& instance,
     } catch (const std::bad_alloc&) {
         throw;
     } catch (const std::exception& e) {
-        issues.push_back(SchemaIssue{"", std::string("cannot apply defaults: ") + e.what()});
+        issues.push_back(
+            SchemaIssue{"", bounded_message(std::string("cannot apply defaults: ") + e.what())});
         return instance;
     }
 }
@@ -1344,12 +1443,13 @@ void CompiledSchema::run(const nlohmann::json& instance, std::vector<SchemaIssue
         // A resource error, like running out of memory: not an issue of the instance.
         throw Error(ErrorCode::RESOURCE_EXHAUSTED, std::string("cannot validate: ") + e.what());
     } catch (const NestingTooDeep& e) {
-        flat.push_back(FlatIssue{SchemaIssue{"", e.what()}, true, ""});
+        flat.push_back(FlatIssue{SchemaIssue{"", bounded_message(e.what())}, true, ""});
     } catch (const std::bad_alloc&) {
         throw;
     } catch (const std::exception& e) {
-        flat.push_back(
-            FlatIssue{SchemaIssue{"", std::string("validation failed: ") + e.what()}, true, ""});
+        flat.push_back(FlatIssue{
+            SchemaIssue{"", bounded_message(std::string("validation failed: ") + e.what())}, true,
+            ""});
     }
     sort_flat(flat);
     issues.clear();

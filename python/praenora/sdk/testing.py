@@ -23,7 +23,12 @@ thread too, the instance's own, so what Python keeps per thread (context variabl
 error state, threading.local values) lasts from one call to the next in both.
 """
 
-from . import Error, Host, Status, _runtime
+import os
+import shutil
+import tempfile
+import weakref
+
+from . import Error, Host, Status, _runtime, _services
 
 # The largest document, in bytes of UTF-8, that the runtime takes from a module
 # (PRAENORA_PYTHON_MAX_DOCUMENT_SIZE of praenora/sdk/python.h).
@@ -31,18 +36,36 @@ MAX_DOCUMENT_SIZE = 16 * 1024 * 1024
 
 
 class FakeHost:
-    """A host that records the log records in logs, a list of (level, message), and reports
-    cancellation after cancel_after polls of cancel_requested (never, when None).
+    """A host that records the log records in logs, a list of (level, message), reports
+    cancellation after cancel_after polls of cancel_requested (never, when None) and serves the
+    fakes of services.
+
+    services maps "praenora.sim-core@0" and "praenora.model-conversion@0" (no other key) to fake
+    services, objects with the methods of SimCore or ModelConversion. Host.get_service returns a
+    SimCore or ModelConversion for a key that services holds, None for one it lacks, as for a
+    service without a provider. Each call goes to the fake as the runtime makes it: the request or
+    options document written as JSON and read back (a tuple arrives as a list), so a document
+    that JSON cannot hold fails with Error(Status.INVALID_ARGUMENT) before the fake is called; the
+    model or source as the bytes the provider gets (b"" for a model of None). The fake's results
+    are written as JSON and read back too (Error(Status.INTERNAL) when JSON cannot hold them;
+    convert returns (text, report), text a str or bytes of UTF-8), and an exception it raises
+    reaches the module as it is.
 
     In the runtime the host acts for the call that runs on the calling thread: on a thread that
-    module code starts (threading, concurrent.futures), log() records go to the provider's log and
-    cancel_requested() is always false. FakeHost answers alike on every thread, so a test cannot
-    tell: log and poll on the thread of the call."""
+    module code starts (threading, concurrent.futures), log() records go to the provider's log,
+    cancel_requested() is always false and get_service raises Error(Status.INVALID_STATE).
+    FakeHost answers alike on every thread, so a test cannot tell: log, poll and get the services
+    on the thread of the call."""
 
-    def __init__(self, cancel_after=None):
+    def __init__(self, cancel_after=None, services=None):
         self.logs = []
         self.cancel_after = cancel_after
         self.polls = 0
+        self.services = dict(services or {})
+        keys = ["%s@%d" % key for key in _services.SERVICES]
+        for key in self.services:
+            if key not in keys:
+                raise ValueError("FakeHost services: %r is not one of %s" % (key, ", ".join(keys)))
 
     def log(self, level, message):
         self.logs.append((level, message))
@@ -54,16 +77,53 @@ class FakeHost:
         self.polls += 1
         return self.cancel_after is not None and self.polls > self.cancel_after
 
+    def get_service(self, name, major):
+        fake = self.services.get("%s@%d" % (name, major))
+        if fake is None:
+            return None
+        return _services.SERVICES[(name, major)](_FakeNative(fake), None)
 
-def _exception_text(error):
-    """The exception as the runtime names it: "<Type>: <message>", the type's module before it
-    but for builtins."""
-    cls = type(error)
-    name = cls.__qualname__
-    if cls.__module__ not in ("builtins", "__main__"):
-        name = cls.__module__ + "." + name
-    message = str(error)
-    return "%s: %s" % (name, message) if message else name
+
+class _FakeNative:
+    """Stands for the core's native module before a fake service: the wrapper's bytes go to the
+    fake as the provider would read them, and its results come back as the provider would write
+    them."""
+
+    def __init__(self, fake):
+        self._fake = fake
+
+    @staticmethod
+    def _written(value, what):
+        try:
+            return _runtime.dump_document(value).encode("utf-8")
+        except (TypeError, ValueError, RecursionError) as error:
+            raise Error(Status.INTERNAL, "%s of the fake is not a JSON document: %s"
+                        % (what, _runtime.exception_text(error))) from error
+
+    @staticmethod
+    def _read(data):
+        return _runtime.load_document(data.decode("utf-8"))
+
+    def sim_core_describe(self, capsule):
+        return Status.OK, self._written(self._fake.describe(),
+                                        "the result of praenora.sim-core.describe")
+
+    def sim_core_simulate(self, capsule, request, model):
+        result = self._fake.simulate(self._read(request), model)
+        return Status.OK, self._written(result, "the result of praenora.sim-core.simulate"), b""
+
+    def model_conversion_describe(self, capsule):
+        return Status.OK, self._written(self._fake.describe(),
+                                        "the result of praenora.model-conversion.describe")
+
+    def model_conversion_convert(self, capsule, options, source):
+        text, report = self._fake.convert(self._read(options), source)
+        if isinstance(text, str):
+            text = text.encode("utf-8", "surrogatepass")  # a lone surrogate fails as not UTF-8
+        else:
+            text = memoryview(text).tobytes()
+        report = self._written(report, "the report of praenora.model-conversion.convert")
+        return Status.OK, text, report, b""
 
 
 def _sent(value, what):
@@ -83,7 +143,7 @@ def _received(value, what):
         text = _runtime.dump_document(value)
     except (TypeError, ValueError, RecursionError) as error:
         raise Error(Status.INVALID_ARGUMENT, "%s is not a JSON document: %s"
-                    % (what, _exception_text(error))) from error
+                    % (what, _runtime.exception_text(error))) from error
     size = len(text.encode("utf-8", "surrogatepass"))
     if size > MAX_DOCUMENT_SIZE:
         raise Error(Status.RESOURCE_EXHAUSTED,
@@ -106,12 +166,19 @@ class ModuleDriver:
     documents). capability, module and time can be given; the defaults are a capability
     "test.capability" 0.1.0, a module "test-module" 0.1.0 and a time base of unit "1", start 0.0
     and period 1.0.
+
+    The create document holds the step's directories, as in a run: directories is a dict with
+    "base", "work" and "work_root", used as it is (the driver makes and checks nothing). Without
+    it, the first use of driver.directories or of create_document() makes them: "base" is the
+    current directory, "work_root" a new temporary directory, "praenora-driver-*" in the system's,
+    which lasts as long as the driver and is removed with it, and "work" is "<work_root>/<step>",
+    made. driver.directories is the dict the create document holds.
     """
 
     PMP_VERSION = "0.1.0"
 
     def __init__(self, cls, parameters=None, step="s", seed=1, host=None, capability=None,
-                 module=None, time=None):
+                 module=None, time=None, directories=None):
         self.cls = cls
         self.parameters = {} if parameters is None else parameters
         self.step = step
@@ -120,6 +187,7 @@ class ModuleDriver:
         self.capability = capability or {"id": "test.capability", "version": "0.1.0"}
         self.module_identity = module or {"name": "test-module", "version": "0.1.0"}
         self.time = time or {"unit": "1", "start": 0.0, "period": 1.0}
+        self._directories = directories
         self.module = None
         self.adapter = None
         self.initialize_document = None
@@ -128,6 +196,19 @@ class ModuleDriver:
     def logs(self):
         return self.host.logs
 
+    @property
+    def directories(self):
+        """The step's directories, {"base", "work", "work_root"}, as the create document holds
+        them: the dict that was given, or the one made on the first use."""
+        if self._directories is None:
+            # Not a TemporaryDirectory object: its cleanup by the garbage collector warns.
+            work_root = tempfile.mkdtemp(prefix="praenora-driver-")
+            weakref.finalize(self, shutil.rmtree, work_root, True)
+            work = os.path.join(work_root, self.step)
+            os.makedirs(work, exist_ok=True)
+            self._directories = {"base": os.getcwd(), "work": work, "work_root": work_root}
+        return self._directories
+
     def create_document(self):
         return {
             "pmp_version": self.PMP_VERSION,
@@ -135,6 +216,7 @@ class ModuleDriver:
             "capability": self.capability,
             "module": self.module_identity,
             "parameters": self.parameters,
+            "directories": self.directories,
         }
 
     def _adapter(self, args):

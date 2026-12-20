@@ -209,6 +209,32 @@ the runtime today.
   covers. Very deep instances can also exhaust the stack in validation (untested here); documents
   are limited to 128 levels of nesting when they are read, which bounds the documents the runtime
   loads.
+- jsoncons quotes the offending value whole in its messages (a string that fails a `pattern` or a
+  format, a value outside an `enum`, serialized, a property's name), so a string of several MiB
+  would make a message of several MiB, and it would go into the log, the run record, the status
+  file, the control API and the OTLP export. The runtime bounds each issue's message where it
+  builds the issue, for every schema alike: each part of the message between single quotes (or
+  before the first, or after the last) longer than 256 bytes is cut to its first 256 bytes, back
+  to a whole UTF-8 character, and `...`; a message still longer than 1024 bytes (a value with many
+  quotes in it) is cut to its first 1021 bytes the same way and `...`. The issues the runtime
+  writes itself (defaults that cannot be applied, an instance nested too deep, a validation that
+  failed) are bounded alike. Cutting at the quotes needs no knowledge of each message's wording
+  and keeps the rule (a `pattern` follows the value), and the library's own words are all
+  shorter than the bound. The cut ends on a whole character because the runtime refuses invalid
+  UTF-8 in the JSON it writes; the SDK's `read_href` shortens an `href` the same way, to 64 bytes
+  ([ADR-0052](ADR-0052-model-hrefs-and-model-files.md)).
+- A key can be as long as the instance, so the issue's pointer is bounded where the message is:
+  one with a reference token longer than 256 bytes, or longer than 1024 bytes in all, is cut
+  back to its deepest ancestor that is not, and the message starts with the rest,
+  `at '<rest>': `, each token of the rest longer than 64 bytes cut to its first 64 (back to a
+  whole character and a whole `~0` or `~1` escape) and `...`, and the rest cut the same way to
+  at most 256 bytes. Cutting back keeps the pointer a place in the instance, which every caller
+  can still resolve (a configuration's diagnostic gets that value's line and column); shortening
+  the long token instead would name a property that does not exist, or another one. The rest is
+  left out when it is only the property the message names: a property that
+  `additionalProperties` refuses, or whose schema it fails, is then reported at the object that
+  holds it, as the validator of [ADR-0008](ADR-0008-json-schema-draft-07-embedded-schemas.md)
+  did, rather than at the property.
 - In an AddressSanitizer build the threads that the validator starts get twice the stack:
   AddressSanitizer enlarges every frame, and with AppleClang 17 the worst cases above need about
   1.5 times their Debug cost there, which leaves less than the margin the constants give.

@@ -51,14 +51,22 @@ TimingStates& timing_states() {
     return *states;
 }
 
+class Charge;
+
+// The calling thread's innermost Charge whose provider's function is running, or nullptr: the
+// enclosing call of a forwarded call made inside it on the same thread.
+thread_local Charge* open_charge = nullptr;
+
 // Who one call through a forwarding table is charged to, found as it starts (the rules of
-// service_timing.hpp), and when the provider's function was entered.
+// service_timing.hpp), and when the provider's function was entered. Charges nest on a thread:
+// one made while another's provider function runs is inside it, and its whole span is left out of
+// the time charged for the enclosing one (service_timing.hpp). Not copyable.
 class Charge {
 public:
     // `host`: the function's host argument, if it has one; `creator`: the timing state the handle
     // it works on was charged to, if it works on one.
     Charge(const praenora_host_api* host, TimingState* creator) noexcept
-        : state_(CurrentCall::current()) {
+        : state_(CurrentCall::current()), enclosing_(open_charge) {
         if (state_ == nullptr) {
             other_thread_ = true;
             if (host != nullptr) {
@@ -66,16 +74,37 @@ public:
             }
             state_ = named_ != nullptr ? named_.get() : creator;
         }
+        open_charge = this;
         start_ = Clock::now();
     }
-
-    // The provider's function has returned: the call is charged.
-    void done(TimedService service, const char* function) noexcept {
-        const Clock::time_point end = Clock::now();
-        if (state_ != nullptr) {
-            state_->add_call(service, function, start_, end, other_thread_);
+    // Unlinks the charge if done() never ran, so that the thread's link never names a charge gone.
+    ~Charge() {
+        if (open_) {
+            open_charge = enclosing_;
         }
     }
+    Charge(const Charge&) = delete;
+    Charge& operator=(const Charge&) = delete;
+
+    // The provider's function has returned: the call is charged its span less the spans of the
+    // calls made inside it on this thread (never below 0), and its whole span is left out of the
+    // enclosing call's; its event keeps the whole span.
+    void done(TimedService service, const char* function) noexcept {
+        const Clock::time_point end = Clock::now();
+        open_ = false;
+        open_charge = enclosing_;
+        const std::int64_t span = nanoseconds_between(start_, end);
+        if (enclosing_ != nullptr) {
+            enclosing_->nested_ns_ += span;
+        }
+        if (state_ != nullptr) {
+            state_->add_call(service, function, start_, end,
+                             std::max<std::int64_t>(span - nested_ns_, 0), other_thread_);
+        }
+    }
+
+    // Leaves `ns` more out of the time charged for this call: a lookup made inside it.
+    void leave_out(std::int64_t ns) noexcept { nested_ns_ += ns; }
 
     // The timing state charged, for a handle the call made; none when it is charged nowhere.
     std::shared_ptr<TimingState> charged() const noexcept {
@@ -89,6 +118,9 @@ private:
     TimingState* state_;
     std::shared_ptr<TimingState> named_; // held while the call runs
     bool other_thread_ = false;
+    Charge* enclosing_;          // the thread's open charge when this one was made
+    bool open_ = true;           // until done()
+    std::int64_t nested_ns_ = 0; // the spans of the calls made inside this one on its thread
     Clock::time_point start_;
 };
 
@@ -706,13 +738,14 @@ void TimingState::add_between_calls(const CallTiming& timing) noexcept {
 }
 
 void TimingState::add_call(TimedService service, const char* function, Clock::time_point start,
-                           Clock::time_point end, bool other_thread) noexcept {
+                           Clock::time_point end, std::int64_t charged_ns,
+                           bool other_thread) noexcept {
     if (retired_.load(std::memory_order_relaxed)) {
         return;
     }
     Totals& totals = totals_[index_of(service)];
     totals.calls.fetch_add(1, std::memory_order_relaxed);
-    totals.ns.fetch_add(nanoseconds_between(start, end), std::memory_order_relaxed);
+    totals.ns.fetch_add(std::max<std::int64_t>(charged_ns, 0), std::memory_order_relaxed);
     if (!events_.load(std::memory_order_relaxed)) {
         return;
     }
@@ -881,6 +914,12 @@ CurrentCall::CurrentCall(TimingState& state) noexcept : previous_(current_state)
 CurrentCall::~CurrentCall() { current_state = previous_; }
 
 TimingState* CurrentCall::current() noexcept { return current_state; }
+
+void leave_out_of_open_call(Clock::time_point start, Clock::time_point end) noexcept {
+    if (open_charge != nullptr) {
+        open_charge->leave_out(nanoseconds_between(start, end));
+    }
+}
 
 // The registry
 

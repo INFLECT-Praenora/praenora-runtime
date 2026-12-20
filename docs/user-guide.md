@@ -122,7 +122,7 @@ Each archive needs:
 
 | Archive | Needs |
 |---|---|
-| `macos-arm64` | macOS 14 or newer on Apple silicon: the deployment target of the `ci-macos-arm64-release` preset. |
+| `macos-arm64` | macOS 15 or newer on Apple silicon: the deployment target of the `ci-macos-arm64-release` preset, which the Python environment it holds needs. |
 | `linux-x86_64` | A glibc and a libstdc++ at least as new as those of Ubuntu 24.04, on which it is built (not yet verified). |
 | `windows-x86_64` | Windows 10 or newer and the Microsoft Visual C++ runtime of Visual Studio 2022 (the Visual C++ Redistributable for Visual Studio 2015–2022, x64), whose DLLs the runtime loads; the `debug` archive needs the debug runtime, which comes with Visual Studio, not with the Redistributable (not yet verified). |
 
@@ -338,7 +338,7 @@ model once between them: the provider of the first keeps the compiled model in a
 runtime's process, and the others load it from there
 ([configuration.md](configuration.md#shared-compiled-models)). On macOS, a step in a module host
 with `sandbox: restricted` keeps its module host's own process from the network, from starting
-programs and from writing files outside its own temporary directory
+programs and from writing files outside its own temporary directory and the step's work directory
 ([configuration.md](configuration.md#the-restricted-sandbox-profile)); it is no boundary against a
 module meant to do harm, and a runtime that itself runs in a sandbox cannot give a module host the
 profile. Each call costs a round trip to the module host;
@@ -429,8 +429,8 @@ provider path:
 ```
 
 ```text
-antimony    0.3.0  macos-arm64  praenora.model-conversion@0.0  .../build/dev-engines/lib/praenora/providers/antimony/antimony.provider.json      usable
-roadrunner  0.3.0  macos-arm64  praenora.simulation@0.0        .../build/dev-engines/lib/praenora/providers/roadrunner/roadrunner.provider.json  usable
+antimony    0.4.0  macos-arm64  praenora.model-conversion@0.0  .../build/dev-engines/lib/praenora/providers/antimony/antimony.provider.json      usable
+roadrunner  0.4.0  macos-arm64  praenora.simulation@0.0        .../build/dev-engines/lib/praenora/providers/roadrunner/roadrunner.provider.json  usable
 ```
 
 A build with `-DPRAENORA_WITH_PYTHON_ENVIRONMENT=ON` holds the provider `python` in its build tree
@@ -447,7 +447,7 @@ local preset `dev-python`:
 ```
 
 ```text
-python  0.3.0  macos-arm64  praenora.python@0.0  .../build/dev-python/lib/praenora/providers/python/python.provider.json  usable
+python  0.4.0  macos-arm64  praenora.python@0.0  .../build/dev-python/lib/praenora/providers/python/python.provider.json  usable
 ```
 
 The provider loads the environment's Python interpreter into the process when it starts, and a
@@ -484,10 +484,10 @@ others, here in a build with both providers too (the local preset `dev-python-en
 ```
 
 ```text
-antimony    0.3.0  macos-arm64  praenora.model-conversion@0.0  .../build/dev-python-engines/lib/praenora/providers/antimony/antimony.provider.json      usable
-python      0.3.0  macos-arm64  praenora.python@0.0            .../build/dev-python-engines/lib/praenora/providers/python/python.provider.json          usable
-roadrunner  0.3.0  macos-arm64  praenora.simulation@0.0        .../build/dev-python-engines/lib/praenora/providers/roadrunner/roadrunner.provider.json  usable
-sim-core    0.3.0  macos-arm64  praenora.sim-core@0.0          .../build/dev-python-engines/lib/praenora/providers/sim-core/sim-core.provider.json      usable
+antimony    0.4.0  macos-arm64  praenora.model-conversion@0.0  .../build/dev-python-engines/lib/praenora/providers/antimony/antimony.provider.json      usable
+python      0.4.0  macos-arm64  praenora.python@0.0            .../build/dev-python-engines/lib/praenora/providers/python/python.provider.json          usable
+roadrunner  0.4.0  macos-arm64  praenora.simulation@0.0        .../build/dev-python-engines/lib/praenora/providers/roadrunner/roadrunner.provider.json  usable
+sim-core    0.4.0  macos-arm64  praenora.sim-core@0.0          .../build/dev-python-engines/lib/praenora/providers/sim-core/sim-core.provider.json      usable
 ```
 
 **Python steps.** A step bound to a Python module
@@ -503,8 +503,8 @@ fails only its step, a call that never returns is ended at its deadline, and eac
 module's code in a process of its own, so two modules that ship a package of one name can share a
 run. A Python step that simulates with the environment's `roadrunner` package and a step that the
 roadrunner provider serves each bring a libRoadRunner and an LLVM of their own; they run in one
-process too (verified on macOS arm64, where the run loads the provider before the Python step
-imports the package; not yet verified on Linux and Windows), and module hosts keep them apart. In
+process too (verified on Linux x86-64, macOS arm64 and Windows x86-64, with the run loading the
+provider before the Python step imports the package), and module hosts keep them apart. In
 the runtime's process, a call that ignores its deadline is abandoned and keeps running until the
 process exits; `praenora run` exits all the same, at the deadline plus the
 cancellation grace, with `MODULE_UNRESPONSIVE`. A module's Python sources changed after it was built
@@ -549,8 +549,8 @@ cmake --install build/dev-python --prefix "${TMPDIR:-/tmp}/praenora-python"
 ```
 
 ```text
-python    0.3.0  macos-arm64  praenora.python@0.0    .../praenora-python/lib/praenora/providers/python/python.provider.json      usable
-sim-core  0.3.0  macos-arm64  praenora.sim-core@0.0  .../praenora-python/lib/praenora/providers/sim-core/sim-core.provider.json  usable
+python    0.4.0  macos-arm64  praenora.python@0.0    .../praenora-python/lib/praenora/providers/python/python.provider.json      usable
+sim-core  0.4.0  macos-arm64  praenora.sim-core@0.0  .../praenora-python/lib/praenora/providers/sim-core/sim-core.provider.json  usable
 ```
 
 An archive of such a build, made by the target `package`
@@ -571,7 +571,9 @@ policy "Enable Win32 long paths". Where they are not, install into a short direc
 ## What a run writes
 
 Without an output directory (`--output-dir`, or `outputs.directory` in the configuration) a run
-writes nothing to disk. With one, it writes:
+writes nothing but its steps' work directories, which are then in a private temporary directory
+(`praenora-run-XXXXXX`, in the system's temporary directory), removed once the run has ended. With
+one, it writes:
 
 | File | Content |
 |---|---|
@@ -579,10 +581,12 @@ writes nothing to disk. With one, it writes:
 | `outputs/<output>.jsonl` | One envelope per line for each recorded workflow output (`outputs.record`, by default all of them). |
 | `trace/messages.jsonl` | With `--trace` (or `outputs.trace_messages: true`): every envelope into and out of a step, as `{"tick", "step", "direction", "port", "envelope"}`, plus the result's `diagnostics` when it has them, and the runtime services each call into a step's module looked up, as `{"tick", "step", "phase", "service", "major", "provided", "count"}`. |
 | `trace/timings.json` | With `--trace-timings` (or `outputs.trace_timings: true`): the timing profile, where the run's time went, as a timeline ([Profiling a slow run](#profiling-a-slow-run)). The run record's `execution.timings` gives its SHA-256 and number of events. |
+| `work/<step>/` | The work directory of each step, made when the run starts and kept after it: the step's module may write files there, and a later step read them ([module-developer-guide.md](module-developer-guide.md#files-a-module-reads-and-writes)). What is in them is the modules'; it enters neither the fingerprint nor the run record. |
+| `work/inputs/` | The copies of the files of the `model-files` inputs, `work/inputs/<input>/<id>/<file name>`, written when the run starts from the bytes that validation read, after anything an earlier run left there is removed; the `href` of each model in the model set the input delivers names its copy ([configuration.md](configuration.md#model-files)). |
 | `status.json` | The status file, when it is configured inside the directory. |
 
-Every file is UTF-8 with `\n` line endings, and the outputs and the trace are byte-deterministic;
-the timing profile is not (it holds instants), and changes none of the others.
+Every file the runtime writes is UTF-8 with `\n` line endings, and the outputs and the trace are
+byte-deterministic; the timing profile is not (it holds instants), and changes none of the others.
 An envelope carries the data of one output and where it came from:
 
 ```bash
@@ -594,7 +598,7 @@ head -n 1 "$RUN/outputs/state.jsonl"
 {"data":{"estimates":[{"basis":"observation","series_id":"S01","time":0.0,"value":10.0,"variable_id":"population"},{"basis":"observation","series_id":"S02","time":0.54,"value":28.191,"variable_id":"population"}],"time_unit":"d"},"id":"<16 hex digits>:0:estimate.state","logical_time":1.0,"pmp_version":"0.1.0","source":"estimate.state","tick":0,"type":"example.state-estimate","type_version":"0.1.0"}
 ```
 
-An overwrite removes only these managed files (`run-record.json`, `outputs/`, `trace/`,
+An overwrite removes only these managed files (`run-record.json`, `outputs/`, `trace/`, `work/`,
 `status.json`); other contents of the directory stay. A log file must not lie among the managed
 files, because an overwrite would remove it (`CONFIG_INVALID`); `logs/praenora.log` inside the
 directory is fine. The formats are specified in
@@ -831,9 +835,9 @@ left when it opened the run (none for most runs), which it printed to standard e
 | `SERVICE_UNAVAILABLE`, exit 3 | No usable provider offers a service that a module requires, at the major and at least the minor it asks for. The diagnostic's details list the provider search paths and each provider that offers the service's name but cannot serve it, with the reason; add `--provider-path` or set `PRAENORA_PROVIDER_PATH`, and check with `praenora providers list`. |
 | `PARAMETERS_INVALID` | A step's parameter breaks the module's parameter schema; `praenora modules inspect <name>@<version>` shows the module, and its manifest holds the schema. |
 | `SCHEMA_VIOLATION` | A misspelled key or a value of the wrong type, at the JSON pointer given. |
-| `TARGET_DATA_INVALID` | The input data: the message names the file and line ([configuration.md](configuration.md#observation-csv)); with a target descriptor, also a row that the descriptor contradicts or a descriptor that is itself wrong ([configuration.md](configuration.md#target-descriptor)). With severity warning it is a finding about data that is still used, for example rows that are never delivered. |
-| `TARGET_DATA_UNAVAILABLE` | The input's `path` or `descriptor`, or the `data.href` of its descriptor: the file does not exist, is not a file or cannot be read. |
-| `IO_ERROR`, exit 74 | A missing or unreadable file or directory (the configuration, a manifest, a catalog directory), a file that cannot be written, or an output directory with an earlier run (add `--overwrite`). A missing data file is `TARGET_DATA_UNAVAILABLE` instead (exit 3). |
+| `TARGET_DATA_INVALID` | The input data: the message names the file and line ([configuration.md](configuration.md#observation-csv)); with a target descriptor, also a row that the descriptor contradicts or a descriptor that is itself wrong ([configuration.md](configuration.md#target-descriptor)); a model file of a `model-files` input beyond 64 MiB ([configuration.md](configuration.md#model-files)). With severity warning it is a finding about data that is still used, for example rows that are never delivered. |
+| `TARGET_DATA_UNAVAILABLE` | The input's `path` or `descriptor`, the `data.href` of its descriptor, or a model file of its `models`: the file does not exist, is not a file or cannot be read. |
+| `IO_ERROR`, exit 74 | A missing or unreadable file or directory (the configuration, a manifest, a catalog directory), a file that cannot be written or a directory that cannot be made (among them, when the run starts, a step's work directory and the copy of a model file of a `model-files` input in `work/inputs/`, or a `work/inputs/` that cannot be removed), or an output directory with an earlier run (add `--overwrite`). A missing data file is `TARGET_DATA_UNAVAILABLE` instead (exit 3). |
 | `LIBRARY_LOAD_FAILED`, exit 4 | The operating system could not load the module library, for example because a library it needs is missing; the message holds the system's text. For a service provider, located in its manifest, `details.reason` names the check that failed: `start` (the provider's own error in `details.cause`), `identity` (a stale provider manifest), `service`, `conflict` or `library`. |
 | `STEP_FAILED`, exit 1 | A module returned an error. Its own code and message are in the error's `cause`; its log records are on the logger `module.<step>`. |
 | `STEP_TIMEOUT`, `MODULE_UNRESPONSIVE`, exit 5 | A call ran past its deadline (`run.timeouts`, `steps.<step>.timeouts`); an unresponsive module ignored the cancellation and never returned. While such a call may still be running, the process refuses the calls and loads of its library that would have to wait for it (all of them for `features.concurrency: "module"`) with `MODULE_UNRESPONSIVE` too, naming the call in `details.abandoned_call`. |

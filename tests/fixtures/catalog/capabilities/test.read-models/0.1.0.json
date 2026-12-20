@@ -1,0 +1,22 @@
+{
+  "kind": "capability-definition",
+  "format_version": "0.1.0",
+  "id": "test.read-models",
+  "version": "0.1.0",
+  "status": "stable",
+  "summary": "Reads each model of input models through its href and reports it as a candidate (tests).",
+  "inputs": {
+    "models": {
+      "type": "pmp.model-set",
+      "type_version": "0.1.0",
+      "required": true
+    }
+  },
+  "outputs": {
+    "candidates": {
+      "type": "pmp.candidate-set",
+      "type_version": "0.1.0",
+      "required": true
+    }
+  }
+}

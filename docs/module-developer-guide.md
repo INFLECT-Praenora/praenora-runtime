@@ -43,6 +43,7 @@ needs only a C or C++ compiler: no runtime library and no third-party package.
 | `praenora/sdk/sim_core.h` | The table of the simulation core service `praenora.sim-core@0` (C99; [Using the simulation core service](#using-the-simulation-core-service)). |
 | `praenora/sdk/version.h` | The SDK and protocol versions the SDK was built with. |
 | `praenora/sdk/module.hpp` | The optional C++ adapter (header-only, C++17 standard library only). |
+| `praenora/sdk/href.hpp` | `read_href()` and `sha256_hex()`: what the `href` of a model names, checked against its `sha256` (header-only; [Files a module reads and writes](#files-a-module-reads-and-writes)). |
 | `praenora/sdk/testing.hpp` | The in-process test kit (header-only). |
 | `PraenoraModule.cmake` | `praenora_add_module()`, loaded by `find_package`. |
 | `praenora/sdk/python.h` | The table of the Python service `praenora.python@0` (C99; [C and C++ modules that use Python](#c-and-c-modules-that-use-python)). |
@@ -51,12 +52,22 @@ needs only a C or C++ compiler: no runtime library and no third-party package.
 | `PraenoraPythonModule.cmake` | `praenora_add_python_module()`, loaded by `find_package` ([Modules in Python](#praenora_add_python_module)). |
 
 ```cmake
-find_package(Praenora 0.3 REQUIRED COMPONENTS ModuleSDK)
+find_package(Praenora 0.4 REQUIRED COMPONENTS ModuleSDK)
 ```
 
 gives the target `Praenora::ModuleSDK`, `praenora_add_module()` and
-`praenora_add_python_module()`. The package accepts every 0.3.z installation (`SameMinorVersion`
-while the version is 0.x).
+`praenora_add_python_module()`. The package accepts every 0.4.z installation and no other
+(`SameMinorVersion`: while the version is 0.x, a change of the minor may break compatibility). To
+build against later runtimes too, request a version range (CMake 3.19 or later): its lower end is
+the earliest runtime the module works with, its upper end a bound the module chooses.
+
+```cmake
+find_package(Praenora 0.4...<1.0 REQUIRED COMPONENTS ModuleSDK)
+```
+
+accepts 0.4.0 and every later 0.y.z. Before 1.0 a later minor may still break the module, so its
+own tests against each runtime decide how far the range reaches. Wherever it is built, the runtime
+that loads the module checks it as [Versioning](#versioning) says.
 
 ## A first module
 
@@ -83,7 +94,7 @@ files.
 cmake_minimum_required(VERSION 3.24)
 project(last_value_estimator VERSION 0.1.0 LANGUAGES CXX)
 
-find_package(Praenora 0.3 REQUIRED COMPONENTS ModuleSDK)
+find_package(Praenora 0.4 REQUIRED COMPONENTS ModuleSDK)
 find_package(nlohmann_json 3.11 REQUIRED)
 
 praenora_add_module(last_value_estimator
@@ -344,7 +355,8 @@ other major it returns NULL. Both the entry point and `describe` must be thread-
 side effects.
 
 **Lifecycle.** For each step, the runtime calls `create` with the create document (step,
-capability, module and the validated parameters, defaults filled in), then `initialize` with the
+capability, module, the validated parameters, defaults filled in, and the step's directories:
+[Files a module reads and writes](#files-a-module-reads-and-writes)), then `initialize` with the
 initialize document (run fingerprint, the step's seed, the time base), `invoke` once per tick with
 the invocation document (tick, logical time, the inputs as envelopes; absent optional inputs left
 out), `finalize` once at the end if `initialize` succeeded, and `destroy` exactly once for every
@@ -418,7 +430,7 @@ and expand `PRAENORA_SDK_DEFINE_MODULE(ClassName)` once in the library, at names
 | Name | What it is |
 |---|---|
 | `Module` | The base class: `invoke(std::string_view invocation_json)` returns the result document (required); `initialize(const InitializeContext&)`, `finalize()` and `diagnostics()` have defaults. The constructor is `create`, the destructor `destroy`. |
-| `CreateContext` | `host` (valid until the instance is destroyed) and `create_json` (valid during the constructor). |
+| `CreateContext` | `host` (valid until the instance is destroyed) and `create_json` (valid during the constructor), the create document with the parameters and the step's directories. |
 | `InitializeContext` | `initialize_json`, which holds the run fingerprint, the step's seed and the time base. |
 | `Host` | `log()`, `log_enabled()`, `cancel_requested()` and `service()`; each checks the host's `struct_size` first. `api()` gives the host API itself, for service functions that take it. |
 | `LogLevel` | `trace`, `debug`, `info`, `warn`, `error`, `critical`. |
@@ -454,6 +466,117 @@ must report the same ones: when a later SDK raises the ABI minor (`PRAENORA_ABI_
 that writes its ABI version by hand must be updated, or it is refused when it is loaded. Update the
 `abi_minor` of its table's header with it (the C fixtures write `0u`; `PRAENORA_ABI_MINOR` keeps it
 current): the host does not compare it, so nothing refuses a stale one.
+
+## Files a module reads and writes
+
+The create document gives each step three directories in `directories`, each an absolute,
+lexically normal UTF-8 path ([specs/protocol.md](specs/protocol.md#create-document)):
+
+| Member | What it is |
+|---|---|
+| `base` | The directory against which the module resolves the relative paths in its parameters: in a run, the configuration file's directory, against which the runtime resolves the configuration's own relative paths ([configuration.md](configuration.md#paths)); in the contract checks, the directory of the test vectors file, or the manifest's without one. The runtime never reads parameters as paths. |
+| `work` | The step's own work directory, `<work_root>/<step>`, which exists when the instance is created. The module may write anything below it, and should write nowhere else: under the restricted sandbox profile it can write only there and in its module host's temporary directory ([In a module host](#in-a-module-host)). The runtime does not empty it. |
+| `work_root` | The directory that holds every step's work directory: `work/` in the run's output directory, kept after the run, or, without an output directory, a private temporary directory, removed once the run has ended. The contract checks use a private temporary directory too, removed when they end ([Contract checks](#contract-checks)). In a run with `model-files` inputs it also holds `inputs/`, the copies of the files of those inputs, which the `href`s of their model sets name ([configuration.md](configuration.md#model-files)): read them, and do not write them. |
+
+A module that hands a file to a later step writes it below its own work directory and names it in
+its output's data by an `href` relative to the work root, `<step>/<file>`: `a/session.rr` is the
+file `session.rr` that step `a` wrote. The receiving module reads `<work_root>/<href>`. An absolute
+path would make the outputs of two otherwise identical runs into different output directories
+differ; a relative `href` keeps them, and the trace, the same bytes. The runtime never resolves an
+`href`, and every step can read what another wrote.
+
+The `href` of a model, in a `pmp.model-set` or a `pmp.candidate-set`, takes one of two forms
+([protocol.md](specs/protocol.md#documents-and-schemas),
+[ADR-0052](adr/ADR-0052-model-hrefs-and-model-files.md)): such a path relative to the work root,
+in UTF-8 and not percent-encoded (`a/model 1.xml` names the file `model 1.xml`), or a `data:` URI
+that holds the model itself, in base64 (`data:;base64,PHNibWwvPg==`) or as text with percent
+escapes (`data:,model%20m`). A `data:` URI suits small models and test vectors, a file the others.
+The runtime refuses an `href` of another form where it validates message data. An `href` never
+names a remote resource: neither the runtime nor the SDK's helpers fetch one, and a module that
+needs a published model is given it as a file ([open-questions.md](open-questions.md), OQ-34).
+Beside the `href` is its `sha256`, the SHA-256 in lower-case hex of the bytes the `href` yields
+(for a `data:` URI, the decoded bytes). The writer computes it over the bytes it wrote; a module
+that reads the `href` computes it over the bytes it obtained and compares the two before it uses
+them, and fails the call with `PRAENORA_STATUS_DATA_INVALID` when they differ. A module that only
+passes an `href` on, as a curating step that keeps a candidate does, need not read it.
+
+The run fingerprint covers a parameter as a value, not the file it names: a run that reads a file
+named by its parameters has the same fingerprint when the file's content changes. Data whose every
+byte must count is a workflow input, which the runtime reads, checks and hashes
+([specs/reproducibility.md](specs/reproducibility.md#run-fingerprint)).
+
+The C++ adapter parses no JSON; a module reads the directories from `context.create_json`, here
+with nlohmann/json, as UTF-8 paths (`std::filesystem::u8path()` reads them as UTF-8 on every
+platform):
+
+```cpp
+#include <praenora/sdk/module.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <filesystem>
+#include <string>
+
+namespace fs = std::filesystem;
+
+struct Directories {
+    fs::path base, work, work_root;
+};
+
+Directories directories_of(const praenora::sdk::CreateContext& context) {
+    const auto create =
+        nlohmann::json::parse(context.create_json.begin(), context.create_json.end());
+    const auto& directories = create.at("directories");
+    const auto path = [&](const char* name) {
+        return fs::u8path(directories.at(name).get<std::string>());
+    };
+    return {path("base"), path("work"), path("work_root")};
+}
+```
+
+With them, `base / fs::u8path(text)` resolves a path from the parameters as the runtime resolves
+the configuration's own ([configuration.md](configuration.md#paths)): an absolute `text` replaces
+`base`, and on Windows a `text` such as `/data` that names no drive takes `base`'s drive.
+`fs::u8path()` reads `/` as a separator on every platform and `\` only on Windows, so a
+configuration's parameters are best written with `/`. A file the step writes is
+`work / "session.rr"`, with `href` `"<step>/session.rr"`.
+
+`praenora/sdk/href.hpp` (header-only, C++17 standard library only) reads what the `href` of a model
+names in one call. `praenora::sdk::read_href(href, sha256, work_root)` checks the form of the
+`href` and of the `sha256`, decodes the `data:` URI or reads the file `<work_root>/<href>` whole,
+and returns the bytes, in a `std::string`, once their SHA-256 is `sha256`. It throws
+`praenora::sdk::Error`, which the adapter turns into the call's status: `INVALID_ARGUMENT` for an
+`href` of neither form or a `sha256` that is not 64 lower-case hexadecimal digits, `DATA_INVALID`
+for a `data:` URI that does not decode or bytes of another digest, `RESOURCE_EXHAUSTED` for more
+bytes than its limit (64 MiB, `praenora::sdk::href_max_bytes`, or its fourth argument),
+`NOT_FOUND` for no such file and `IO_ERROR` for one that is not a regular file or cannot be read.
+It follows symbolic links: it checks the form of the path, not where the path leads.
+`praenora::sdk::sha256_hex(bytes)` gives the digest of a model the step writes. A Python module
+has the same helper, `praenora.sdk.read_href` ([Modules in Python](#modules-in-python)), and
+`hashlib.sha256(data).hexdigest()` gives the digest.
+
+```cpp
+#include <praenora/sdk/href.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+// The models of a pmp.model-set input, invocation.at("inputs").at(<port>).at("data"), each
+// checked against its sha256.
+std::vector<std::string> models_of(const nlohmann::json& model_set,
+                                   const std::filesystem::path& work_root) {
+    std::vector<std::string> models;
+    for (const auto& model : model_set.at("models")) {
+        models.push_back(praenora::sdk::read_href(model.at("href").get<std::string>(),
+                                                  model.at("sha256").get<std::string>(),
+                                                  work_root));
+    }
+    return models;
+}
+```
 
 ## The manifest
 
@@ -964,6 +1087,17 @@ class Estimator(sdk.Module):
 
 Documents are the PMP documents as dicts of JSON values ([protocol.md](specs/protocol.md)); the
 input of port `x` is an envelope, and its payload is `document["inputs"]["x"]["data"]`.
+The step's directories are in the create document, `context.document["directories"]`, a dict with
+`base`, `work` and `work_root`
+([Files a module reads and writes](#files-a-module-reads-and-writes)):
+`os.path.join(directories["base"], path)` resolves a path of the parameters as `base / text` does
+in C++ (an absolute `path` replaces the base; `\` separates only on Windows),
+`directories["work"]` is where the module writes, and
+`sdk.read_href(href, sha256, directories["work_root"])` returns the bytes of a model that an
+input's data names by an `href` and its `sha256`: the file `os.path.join(directories["work_root"],
+href)` read whole, or the `data:` URI decoded, once their SHA-256 is `sha256`, with the rules and
+status codes of the C++ `read_href`
+([python-service.md](specs/python-service.md#the-python-package-praenorasdk)).
 `diagnostics()` returns `{}` unless you override it. Raise
 `sdk.Error(sdk.Status.INVALID_ARGUMENT, "message", {"detail": 1})` to fail a call with a status
 code and details; any other exception fails it with `INTERNAL`, the message `"<Type>: <message>"`
@@ -979,9 +1113,10 @@ next, as in a Python program: a context variable, numpy's error state (`numpy.se
 `decimal`'s context or a `threading.local` value set in `__init__` or `initialize` holds in each
 `invoke`. `host` acts for the call that runs on the calling thread. On a thread that the module
 starts (`threading`, `concurrent.futures.ThreadPoolExecutor`), `host.log()` records go to the
-provider's log rather than the step's, `host.cancel_requested()` is always false, and the thread
-has context variables of its own: log and poll on the thread of the call, and have workers report
-back to it. The test kit's `FakeHost` answers alike on every thread, so a test cannot show this.
+provider's log rather than the step's, `host.cancel_requested()` is always false,
+`host.get_service()` raises `sdk.Error` `INVALID_STATE`, and the thread has context variables of
+its own: log, poll and get services on the thread of the call, and have workers report back to
+it. The test kit's `FakeHost` answers alike on every thread, so a test cannot show this.
 
 ### A complete Python module
 
@@ -995,7 +1130,7 @@ module's directory, for example `${TMPDIR:-/tmp}/last-value-py`, with these file
 cmake_minimum_required(VERSION 3.24)
 project(last_value_py VERSION 0.1.0 LANGUAGES CXX)
 
-find_package(Praenora 0.3 REQUIRED COMPONENTS ModuleSDK)
+find_package(Praenora 0.4 REQUIRED COMPONENTS ModuleSDK)
 
 praenora_add_python_module(last_value_py
     NAME last-value-py
@@ -1160,8 +1295,10 @@ mean what they mean there. The others:
   configured template that is not JSON. Without `SELF_TEST` the table has no `self_test`, and the
   contract checks skip it.
 - The manifest requires `praenora.python@0.0`, first in `requires.services`;
-  `REQUIRES_SERVICES` and `OPTIONAL_SERVICES` add others but must not name `praenora.python`. A
-  module's Python code reaches no other runtime service in this version.
+  `REQUIRES_SERVICES` and `OPTIONAL_SERVICES` add others but must not name `praenora.python`. Of
+  those, the module's Python code can call only `praenora.sim-core@0` and
+  `praenora.model-conversion@0`, through `Host.get_service`
+  ([Runtime services from Python](#runtime-services-from-python)).
 
 The layout, in the output directory (`<current binary dir>/<name>` by default):
 
@@ -1196,6 +1333,125 @@ process. Two modules that ship a top-level package of the same name cannot run i
 package of the environment: give each module's package a name of its own, or run the steps in
 module hosts. The runtime checks the location of that one package; `praenora_add_python_module()`
 keeps every other name off the import path, since the sources hold nothing beside the package.
+
+### Runtime services from Python
+
+A Python module calls two runtime services through its host: the simulation core service
+`praenora.sim-core@0` ([Using the simulation core service](#using-the-simulation-core-service)) and
+the model conversion service `praenora.model-conversion@0`
+([Using the model conversion service](#using-the-model-conversion-service)), with documents as dicts
+and models as text. No other service is reachable from Python
+([specs/python-service.md](specs/python-service.md#the-python-package-praenorasdk)). Declare each
+service as a native module does ([Requiring services](#requiring-services)), with
+`REQUIRES_SERVICES` or `OPTIONAL_SERVICES`:
+
+```cmake
+praenora_add_python_module(simulating_module
+    NAME simulating-module VERSION 0.1.0 CAPABILITIES example.estimate@0.1.0
+    CLASS simulating.module:Simulating PYTHON_SOURCES simulating
+    REQUIRES_SERVICES praenora.sim-core@0.0
+    OPTIONAL_SERVICES praenora.model-conversion@0.0)
+```
+
+Get each service once, in `__init__`, and keep it on `self`:
+
+```python
+from praenora import sdk
+
+REQUEST = {"model": {"kind": "sbml"}, "duration": 600, "interval": 60,
+           "observables": ["S1"], "bounds": {"S1": [0, None]}}
+
+class Simulating(sdk.Module):
+    def __init__(self, context):
+        super().__init__(context)
+        self.model = context.document["parameters"]["model"]     # the SBML text
+        self.sim_core = context.host.get_service("praenora.sim-core", 0)
+        self.conversion = context.host.get_service("praenora.model-conversion", 0)  # or None
+
+    def invoke(self, document):
+        result = self.sim_core.simulate(REQUEST, self.model)     # a dict in, a dict out
+        if not result["verification"]["passed"]:
+            raise sdk.Error(sdk.Status.DATA_INVALID, "the simulation did not pass its checks",
+                            {"verification": result["verification"]})
+        series = result["results"]
+        state = {"time_unit": "s", "estimates": [      # the port state of example.estimate@0.1.0
+            {"series_id": "S1", "variable_id": "S1", "time": series["time"][-1],
+             "value": series["S1"][-1], "basis": "prior"}]}
+        return {"outputs": {"state": {"data": state}}}
+```
+
+- **`get_service(name, major)`** returns a `sdk.SimCore` for `("praenora.sim-core", 0)` and a
+  `sdk.ModelConversion` for `("praenora.model-conversion", 0)`. It returns `None` when the host has
+  no table for the service: an optional service that did not resolve for the run, a service the
+  manifest does not declare, or one withdrawn from the instance; check an optional service for
+  `None` before you use it. Another name or major raises `sdk.Error` `UNSUPPORTED`, as does a table
+  that cannot be used (its reason in the message); a `name` that is not a `str`, or a `major` that
+  is not an `int` (a `bool` included), raises `TypeError`, a negative `major` `ValueError`.
+- **The calls.** `SimCore.describe()` and `ModelConversion.describe()` return the service's
+  description. `simulate(request, model=None)` takes the request as a dict and the model's text as
+  a `str` (written as UTF-8) or a bytes-like object (passed as it is), or `None` for the kinds
+  `composite` and `curated`, and returns the result document. `convert(options, source)` takes the
+  options as a dict (`{"from": "antimony", "to": "sbml"}`) and the source as a `str` or a
+  bytes-like object, and returns `(text, report)`: the translated text, a `str`, and the report, a
+  dict. The documents mean what they mean for a native module.
+- **Errors.** A call the service fails raises `sdk.Error` with the service's code, message and
+  details (`details.service` names the service), or `sdk.Cancelled` when the run cancelled the call.
+  Let it propagate unless you handle a refusal you expect: the step then fails with the service's
+  code, message and details as its module's error, as when a native module returns them. Before
+  the call, a request or options that JSON cannot hold (NaN, a numpy integer, a set), or a `str`
+  with a lone surrogate, raises `sdk.Error` `INVALID_ARGUMENT`, and a model or source of another
+  type `TypeError`.
+- **Threads.** Each call acts for the call that runs on its thread: the provider's records become
+  the step's, and its polls of the cancel flag are that call's. Get the service on the thread of a
+  call, as `__init__` above does; on a thread that the module starts, `get_service` raises
+  `sdk.Error` `INVALID_STATE`. A service got earlier may be called there, but the call then
+  has no host: its records do not reach the step and nothing cancels it. A provider may run one
+  simulation at a time (`sim-core` does), so calls from several threads wait for each other. A
+  service object never pickles (`TypeError`), so it does not reach a child process; hand it to no
+  other module's code.
+- **Time and reproducibility.** The calls are timed as the service's, in the status and the timing
+  profile, and the run record names the service with its provider and engine, as for a native
+  module; the time of a call inside the module's call counts once
+  ([specs/runtime-services.md](specs/runtime-services.md#timing)). The provider `sim-core` runs in
+  the interpreter of the module's process, on the module's thread; run the step in a module host,
+  as [Using the simulation core service](#using-the-simulation-core-service) advises.
+- **Testing.** The test kit's `FakeHost(services=...)` serves fakes of the services, by the keys
+  `"praenora.sim-core@0"` and `"praenora.model-conversion@0"` (another key raises `ValueError`):
+  objects with the methods the module calls. `get_service` returns `None` for a key the dict lacks,
+  as for a service that did not resolve. Each call reaches the fake as the runtime makes it: the
+  request or options written as JSON and read back, and the model or source as the bytes the
+  provider gets (`b""` for a model of `None`); the fake's results go through JSON too, and an
+  exception it raises, an `sdk.Error` among them, reaches the module as it is.
+
+```python
+import unittest
+from praenora.sdk import testing
+
+class FakeSimCore:
+    def __init__(self):
+        self.calls = []
+
+    def simulate(self, request, model):          # model: the bytes the provider gets
+        self.calls.append((request, model))
+        return {"engine": "fake", "results": {"time": [0.0, 600.0], "S1": [1.0, 0.5]},
+                "settings": {}, "verification": {"passed": True}}
+
+class SimulatingTest(unittest.TestCase):
+    def test_simulates(self):
+        sim_core = FakeSimCore()
+        host = testing.FakeHost(services={"praenora.sim-core@0": sim_core})
+        driver = testing.ModuleDriver(Simulating, {"model": "<sbml/>"}, host=host)
+        driver.create()
+        driver.initialize()
+        result = driver.invoke({})
+        estimate = result["outputs"]["state"]["data"]["estimates"][0]
+        self.assertEqual((estimate["time"], estimate["value"]), (600.0, 0.5))
+        self.assertEqual(sim_core.calls[0][1], b"<sbml/>")
+```
+
+The repository's fixture `fx-py-service`
+([`fx_py_service.py`](../tests/fixtures/modules/python/fx-py-service/fx_py_service.py)) calls both
+services in runs.
 
 ### Determinism and seeds
 
@@ -1280,7 +1536,7 @@ Under the restricted sandbox profile (macOS, `sandbox: restricted`,
 [In a module host](#in-a-module-host)) a module host may read files and load libraries, and the
 interpreter runs; but it may start no process, so a `multiprocessing` pool fails (a Python
 exception, which fails the step as any exception does), and it may write only below its own
-temporary directory (a `PermissionError` elsewhere).
+temporary directory and below the step's work directory (a `PermissionError` elsewhere).
 
 ### The Python test kit
 
@@ -1302,7 +1558,14 @@ class EstimatorTest(unittest.TestCase):
 ```
 
 The driver builds the create, initialize and invocation documents with the fields the runtime sends;
-pass `capability=`, `module=` or `time=` to change the defaults. It drives the class as the runtime
+pass `capability=`, `module=` or `time=` to change the defaults. The create document holds the
+step's `directories`, as in a run: unless you pass `directories=`, a dict of `base`, `work` and
+`work_root`, which the driver then uses as it is, it makes them when the create document is first
+built, with `base` the current directory, `work_root` a new temporary directory (`praenora-driver-*`
+in the system's) that lasts as long as the driver and is removed with it, and `work` its
+subdirectory named for the step, which it creates. `driver.directories` gives the dict in use, for a
+test that looks in the work directory or puts a file in `base` or `work_root` before `create()`.
+The driver drives the class as the runtime
 does: it creates the module through the class method that `sdk.Module` defines (a class of its own
 fails here as it fails `create` in a run), and it writes every document and every result as JSON
 and reads it back, as the runtime does. A result that the runtime cannot write fails the call here
@@ -1314,8 +1577,10 @@ passes, as does the `bool` of `values.size > 0`.) Convert the others first (`flo
 `driver.diagnostics()` returns the diagnostics document and `driver.self_test()` runs the class's
 self test as the runtime runs it, on the class alone. `FakeHost(cancel_after=N)` reports
 cancellation after `N` polls, and records every log record in `logs`; pass it as `host=` to the
-driver to inspect or to cancel. The driver makes every call on the test's thread; the runtime makes
-an instance's calls on one thread too ([The class](#the-class)).
+driver to inspect or to cancel. `FakeHost(services={...})` serves fakes of the runtime services
+([Runtime services from Python](#runtime-services-from-python)). The driver makes every call on
+the test's thread; the runtime makes an instance's calls on one thread too
+([The class](#the-class)).
 
 ### C and C++ modules that use Python
 
@@ -1354,6 +1619,15 @@ gives the `data` of each input port, from which the checks build the envelopes, 
 `expect`ed `outputs` object with a `tolerance` (`relative`, `absolute`, both 0 by default). Numbers
 match when `|a - b| <= max(absolute, relative * max(|a|, |b|))`; everything else must be equal, and
 the expected and actual outputs must have the same ports.
+
+A relative path in a case's `parameters` resolves against the directory of the vectors file, the
+`base` that the checked instance's create document gives
+([Files a module reads and writes](#files-a-module-reads-and-writes)): ship the files a case reads
+beside the vectors, and write such a path relative to them.
+
+The contract checks have no configuration, so no `model-files` input copies model files into their
+work root: a case gives a model set's models as `data:` URIs, each with the `sha256` of its decoded
+bytes ([Files a module reads and writes](#files-a-module-reads-and-writes)).
 
 Good vectors come from real runs: the example modules' vectors are the envelopes they received and
 produced in the first two ticks of the example workflow, taken from its message trace
@@ -1394,6 +1668,15 @@ Without test vectors the lifecycle checks use the first capability and the param
 defaults, and the checks that need inputs are skipped, so a module should ship vectors. The checks
 and their order are specified in [ADR-0024](adr/ADR-0024-contract-checks-and-test-vectors.md).
 
+Each instance the checks create gets its `directories` in the create document, as a step of a run
+does ([Files a module reads and writes](#files-a-module-reads-and-writes)). `base` is the directory
+of the test vectors file in use, or of the manifest without one. `work_root` is a private temporary
+directory that the checks make and remove when they end, and `work` is `check` in it, which the
+checks remove and make again before they create each instance: an instance never finds what an
+earlier one wrote, and a module that writes a file in it can be checked, though the checks create
+several instances of a case (the lifecycle checks, then two runs of its ticks). When the temporary
+directory cannot be made, the checks that create an instance fail with the reason.
+
 **The acceptance gate.** Before this project adopts a module version, the module's own test suite
 passes, `praenora modules check` passes on its manifest, and its test vectors are part of the module
 ([testing.md](testing.md#the-module-acceptance-gate)).
@@ -1426,16 +1709,19 @@ results are the same. What a module can meet there:
   static initializers included, may not use the network, may not start processes (`fork`, `exec`,
   `posix_spawn`, `system()`, nor through launchd, LaunchServices or Apple events), and may not
   write files anywhere but below its temporary directory (`TMPDIR`,
-  `std::filesystem::temp_directory_path()`), which is its module host's own, and to `/dev/null`.
-  Links do not get around it: a hard link to a file outside cannot be made there, and a symbolic
-  link to one cannot be written through. Write to standard output and error through descriptors
+  `std::filesystem::temp_directory_path()`), which is its module host's own, below the step's work
+  directory (`directories.work` of the create document,
+  [Files a module reads and writes](#files-a-module-reads-and-writes)), and to `/dev/null`; not in
+  the work root itself, nor in another step's work directory, which it may read. Links do not get
+  around it: a hard link to a file outside cannot be made there, and a symbolic link to one cannot
+  be written through. Write to standard output and error through descriptors
   1 and 2 (`stdout`, `stderr`, `std::cerr`): opening `/dev/stdout`, `/dev/stderr`, `/dev/tty` or
   `/dev/fd/<n>` by its path for writing is refused. What it may not do fails with `EPERM`
   ("Operation not permitted"): return an error then (`PRAENORA_STATUS_UNSUPPORTED` or
   `PRAENORA_STATUS_FAILED`, with a message that says what was refused). Reading files, loading
   libraries, threads, and generating code at run time work. A module that keeps the rules below
-  (no file I/O in algorithm code, everything through its documents) needs nothing the profile
-  refuses.
+  (files only through the step's directories and the `href`s of its inputs) needs nothing the
+  profile refuses.
 - The temporary directory is removed when the module host ends, with everything in it; leave
   nothing there that cannot be removed (the runtime warns about what is left). Do not rely on it
   between runs.
@@ -1451,10 +1737,14 @@ check tests in part:
 
 - **No global mutable state.** Keep all state in the instance: two instances of a module, in one
   run or in two, must not influence each other. Statics are for constant data only.
-- **No file I/O in algorithm code.** Everything a module computes from comes through its documents:
-  parameters, inputs and the initialize document. Data a step needs is a workflow input, which the
-  runtime reads, checks and covers with the fingerprint. Report through outputs, diagnostics and the
-  log callback, not files.
+- **Files only through the step's directories and the `href`s of its inputs.** Everything a module
+  computes from comes through its documents (parameters, inputs and the initialize document) and
+  the files they name: those its parameters name, relative to `base`, and those an input's `href`
+  names, relative to `work_root`, read and checked against their `sha256`. Data a step needs is
+  best a workflow input, which the runtime reads, checks and covers with the fingerprint; the files
+  that parameters name are not hashed. Write only below the step's `work` directory, and report
+  through outputs, diagnostics and the log callback
+  ([Files a module reads and writes](#files-a-module-reads-and-writes)).
 - **No wall-clock time.** Use the tick's `logical_time` and the time base; never the system clock,
   timers or the process id.
 - **Randomness only from the seed.** Seed every generator from the step's seed in the initialize
@@ -1468,14 +1758,17 @@ check tests in part:
 - **Floating point.** Results agree across platforms only within a tolerance. Compile with
   `-ffp-contract=off` (GCC and Clang) to stop fused multiply-adds from changing results, as the
   example modules do, and parse and format numbers without the process's locale.
-- **Text and paths.** Every document is UTF-8 JSON. A module receives no paths; if it must name a
-  file in its outputs, use UTF-8.
+- **Text and paths.** Every document is UTF-8 JSON, the paths in it included: the step's
+  directories, which are absolute, and the paths in its parameters. A file a module names in its
+  outputs is named by an `href` relative to `work_root`, in UTF-8 with `/` between its segments,
+  never by an absolute path; a model may instead be embedded as a `data:` URI.
 
 ## Versioning
 
 | Version | Rule |
 |---|---|
 | The module's (`VERSION`) | Semantic versioning: before 1.0, a change of the minor may break users and a change of the patch must not. Configurations pin an exact version, so a new version is adopted by editing configurations. |
+| The runtime's (`find_package(Praenora ...)`) | Decides which installations a module builds against, not which runtimes load it: one version, such as `0.4`, accepts that major and minor alone, and a range, such as `0.4...<1.0`, every version in it ([The SDK](#the-sdk)). |
 | ABI (`abi`) | The module's ABI major must equal the runtime's; any minor is accepted. A module built with this SDK declares ABI 0.0. The manifest and `describe()` must report the same major and minor. |
 | PMP (`pmp_version`) | Must be in the runtime's compatibility class (0.1.x) and not newer than the runtime's. The manifest and `describe()` must report the same version (build metadata aside). |
 | SDK (`sdk_version`) | Decides no compatibility. The manifest and `describe()` must report the same version (build metadata aside), or the module is refused when it is loaded; the run record holds the manifest's. |

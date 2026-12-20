@@ -1,6 +1,6 @@
 # Process isolation of module instances
 
-- **Version:** runtime 0.3.0; module ABI 0.0, which does not change
+- **Version:** runtime 0.4.0; module ABI 0.0, which does not change
 - **Status:** Normative. That a step's module instance can run in a module host of its own,
   chosen per step and with its providers, where its crash fails only that step and a call that
   never returns is killed, is Accepted
@@ -169,7 +169,7 @@ internal; this section says what flows over it, not how it is laid out.
 | From | What |
 |---|---|
 | runtime | The handshake (the channel protocol and the runtime's version). |
-| runtime | A load: the module's manifest path and SHA-256, and the library SHA-256 it expects; for each provider of the module's services, its manifest path and SHA-256, its library path and the SHA-256 validation computed, the services the module gets from it, and the lowest log level the runtime records of it; whether the step shares compiled models; the sandbox profile, with the module host's temporary directory for the restricted one; and whether to send the timed events of each call ([Timing reports](#timing-reports)). |
+| runtime | A load: the module's manifest path and SHA-256, and the library SHA-256 it expects; for each provider of the module's services, its manifest path and SHA-256, its library path and the SHA-256 validation computed, the services the module gets from it, and the lowest log level the runtime records of it; whether the step shares compiled models; the sandbox profile, with the module host's temporary directory for the restricted one; the step's work directory (`work_directory`, its real path, or null), below which the restricted profile allows writes too; and whether to send the timed events of each call ([Timing reports](#timing-reports)). |
 | runtime | Each call, `create`, `initialize`, `invoke`, `finalize`, `destroy` and `diagnostics`, with its document, the limits of its sinks, the lowest log level the runtime records, and whether a stop was requested before it started. |
 | runtime | A cancellation of a call, and the request to exit. |
 | runtime | The answer to a request of the shared compiled models: whether the store holds the key, and its entry. |
@@ -512,22 +512,25 @@ compiling it again. A step takes part with `share_compiled_models: true`, and on
 
 A step in mode `process` with `sandbox: "restricted"` has its module host apply the restricted
 sandbox profile to itself, for good, before it loads any provider or module library (macOS only in
-this version). The runtime sends the module host the profile's name and its temporary directory;
-the module host makes the profile's text with the runtime's own code and applies it with
-`sandbox_init()`.
+this version). The runtime sends the module host the profile's name, its temporary directory and
+the step's work directory ([protocol.md](protocol.md#create-document)); the module host makes the
+profile's text with the runtime's own code and applies it with `sandbox_init()`.
 
 - **Refused**, with `EPERM`: the network (`network*`: connecting, listening, sending to an
   address); new processes (`process-fork`, `process-exec`: `fork()`, `posix_spawn()`, `exec*()`),
   and the system's other ways to start one for the process (`job-creation`: a launchd job;
   `lsopen`: LaunchServices opening an application; `appleevent-send`: scripting another
   application); and writing files (`file-write*`: creating, changing, renaming or removing)
-  anywhere but below the module host's temporary directory and to `/dev/null`. A file outside is
-  not written through a link either: a hard link to it cannot be made in the directory, and a
-  symbolic link to it can be made there but not written through. Opening `/dev/stdout`,
+  anywhere but below the module host's temporary directory, below the step's work directory and to
+  `/dev/null`: the profile's last rule is `(allow file-write* (subpath "<tmp>") (subpath "<work>")
+  (literal "/dev/null"))`, both directories real paths, symlinks resolved. Not below the work root
+  itself, nor in another step's work directory. A file outside is not written through a link
+  either: a hard link to it cannot be made in either directory, and a symbolic link to it can be
+  made there but not written through. Opening `/dev/stdout`,
   `/dev/stderr`, `/dev/tty` or `/dev/fd/<n>` by its path for writing is refused too.
 - **Allowed**, as without a profile: reading files, loading libraries (`dlopen()`), threads, memory
   mapped for code generation (`MAP_JIT`) and memory made executable with `mprotect()` (a JIT's code,
-  such as LLVM's MCJit in the provider `roadrunner`), links of every kind within the directory,
+  such as LLVM's MCJit in the provider `roadrunner`), links of every kind within either directory,
   and the descriptors the module host already has: its channel (so its records, outputs, lookups
   and the shared compiled models travel as without a profile), and the runtime's standard output
   and error, written through descriptors 1 and 2.

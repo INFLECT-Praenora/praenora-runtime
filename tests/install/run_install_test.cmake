@@ -3,6 +3,7 @@
 # (lists are ;-lists; the settings may be empty):
 #
 #   BUILD_DIR, SOURCE_DIR       the build tree to install and its source tree
+#   VERSION                     the build's version, <major>.<minor>.<patch> (PROJECT_VERSION)
 #   WORK_DIR                    scratch directory, emptied first: the installation goes to
 #                               <WORK_DIR>/prefix, the consumers build in <WORK_DIR>/<consumer>
 #   TEST_DIR                    tests/install, which holds the consumer projects
@@ -82,9 +83,9 @@
 #      which holds the files of the source tree's src/providers/sim-core/python (but __pycache__),
 #      byte for byte.
 #   2. consumer-module, consumer-python-module and consumer-app are configured, with uninitialized
-#      variables reported (one read in the installed PraenoraConfig.cmake, PraenoraModule.cmake,
-#      PraenoraPythonModule.cmake or PraenoraPythonDigest.cmake fails; each configuration's output
-#      is kept in
+#      variables reported (one read in the installed PraenoraConfig.cmake,
+#      PraenoraConfigVersion.cmake, PraenoraModule.cmake, PraenoraPythonModule.cmake or
+#      PraenoraPythonDigest.cmake fails; each configuration's output is kept in
 #      <WORK_DIR>/<consumer>-configure.log), and built, each against <prefix>;<PREFIX_PATH>; each
 #      must have found Praenora in <prefix>. consumer-python-module builds a Python module with
 #      the installed praenora_add_python_module(), finding no other package, whether or not the
@@ -92,10 +93,13 @@
 #      to configure, with a reason that names it, also when the component is named like a CMake
 #      false constant (Off, Frobnicator-NOTFOUND); one that names an unknown optional component
 #      must find Praenora, with the components it requires and no other, and one that names no
-#      component must get both. consumer-module then installs its module into
-#      <WORK_DIR>/module-prefix through the installed praenora_add_module() (INSTALL_DESTINATION):
-#      manifest and library side by side; consumer-python-module its module into
-#      <WORK_DIR>/python-module-prefix: manifest, library and its Python sources
+#      component must get both. A project that requests the version range <major>.0...<<major+1>.0
+#      of VERSION must find Praenora at VERSION, and one that requests the next minor alone,
+#      <major>.<minor+1>, must not (tests/cmake/check_package_version.cmake tries every form of
+#      request against the build tree's version files). consumer-module then installs its module
+#      into <WORK_DIR>/module-prefix through the installed praenora_add_module()
+#      (INSTALL_DESTINATION): manifest and library side by side; consumer-python-module its module
+#      into <WORK_DIR>/python-module-prefix: manifest, library and its Python sources
 #      (consumer-python-echo.python/, byte for byte) side by side.
 #   3. consumer-app runs with the installed module's directory and CATALOG_DIR: exit 0, and
 #      consumer-echo's describe document on standard output. With PYTHON_ENVIRONMENT, on POSIX
@@ -148,8 +152,8 @@ cmake_minimum_required(VERSION 3.24)
 include("${CMAKE_CURRENT_LIST_DIR}/../support/run_command.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/example_readme.cmake")
 
-foreach(variable IN ITEMS BUILD_DIR SOURCE_DIR WORK_DIR TEST_DIR CATALOG_DIR GENERATOR BINDIR
-                          LIBDIR INCLUDEDIR DATADIR)
+foreach(variable IN ITEMS BUILD_DIR SOURCE_DIR VERSION WORK_DIR TEST_DIR CATALOG_DIR GENERATOR
+                          BINDIR LIBDIR INCLUDEDIR DATADIR)
     if(NOT DEFINED ${variable} OR "${${variable}}" STREQUAL "")
         message(FATAL_ERROR "run_install_test.cmake: ${variable} is required")
     endif()
@@ -900,7 +904,8 @@ function(_check_tool root step)
     list(JOIN example_modules ", " checked_examples)
     message(STATUS "${step}: the contract checks of ${checked_examples} pass from the installation")
     if(NOT PYTHON_ENVIRONMENT STREQUAL "")
-        set(biogears_manifest "${modules_dir}/circle-biogears-python/circle-biogears-python.pmm.json")
+        set(biogears_manifest
+            "${modules_dir}/circle-biogears-python/circle-biogears-python.pmm.json")
         _run(BIOGEARS_CHECK "${step}: praenora modules check (circle-biogears-python)"
             "${tool}" modules check "${biogears_manifest}"
             --catalog-path "${SOURCE_DIR}/examples/modules/biogears-python/catalog" --json)
@@ -949,8 +954,9 @@ foreach(kind IN ITEMS schemas catalog)
 endforeach()
 _expect_licenses("${prefix}" "step 1")
 set(package_dir "${prefix}/${LIBDIR}/cmake/Praenora")
-foreach(file IN ITEMS PraenoraConfig.cmake PraenoraConfigVersion.cmake PraenoraModule.cmake
-                      PraenoraPythonModule.cmake PraenoraPythonDigest.cmake
+foreach(file IN ITEMS PraenoraConfig.cmake PraenoraConfigVersion.cmake
+                      PraenoraConfigVersionSameMinor.cmake PraenoraConfigVersionRange.cmake
+                      PraenoraModule.cmake PraenoraPythonModule.cmake PraenoraPythonDigest.cmake
                       PraenoraRuntimeTargets.cmake PraenoraModuleSDKTargets.cmake)
     if(NOT EXISTS "${package_dir}/${file}")
         message(FATAL_ERROR "step 1: ${package_dir}/${file} was not installed")
@@ -1154,8 +1160,9 @@ foreach(consumer IN ITEMS consumer-module consumer-python-module consumer-app)
     string(REGEX MATCHALL "CMake Warning \\([a-z]+\\) (at|in) [^\n]*\n +uninitialized variable"
         uninitialized "${CONFIGURE_OUT}${CONFIGURE_ERR}")
     foreach(warning IN LISTS uninitialized)
-        foreach(file IN ITEMS PraenoraConfig.cmake PraenoraModule.cmake
-                              PraenoraPythonModule.cmake PraenoraPythonDigest.cmake)
+        foreach(file IN ITEMS PraenoraConfig.cmake PraenoraConfigVersion.cmake
+                              PraenoraModule.cmake PraenoraPythonModule.cmake
+                              PraenoraPythonDigest.cmake)
             string(FIND "${warning}" "${package_dir}/${file}:" position)
             if(NOT position EQUAL -1)
                 message(FATAL_ERROR "step 2: configuring ${consumer} reads an uninitialized "
@@ -1190,7 +1197,7 @@ foreach(components IN ITEMS "Runtime Frobnicator" "Off" "Runtime Frobnicator-NOT
     set(unknown_dir "${WORK_DIR}/unknown-component-${unknown}")
     file(WRITE "${unknown_dir}/CMakeLists.txt" "cmake_minimum_required(VERSION 3.24)\n"
         "project(praenora_unknown_component LANGUAGES NONE)\n"
-        "find_package(Praenora 0.3 REQUIRED COMPONENTS ${components})\n")
+        "find_package(Praenora 0.4 REQUIRED COMPONENTS ${components})\n")
     # The command is run and, on a failure, shown from this one list.
     set(unknown_command "${CMAKE_COMMAND}" -S "${unknown_dir}" -B "${unknown_dir}/build"
         -C "${settings_file}" "-DPraenora_DIR=${package_dir}" ${generator_args})
@@ -1219,7 +1226,7 @@ endforeach()
 set(optional_dir "${WORK_DIR}/unknown-optional-component")
 file(WRITE "${optional_dir}/CMakeLists.txt" "cmake_minimum_required(VERSION 3.24)\n"
     "project(praenora_unknown_optional_component LANGUAGES NONE)\n"
-    "find_package(Praenora 0.3 REQUIRED COMPONENTS Runtime\n"
+    "find_package(Praenora 0.4 REQUIRED COMPONENTS Runtime\n"
     "    OPTIONAL_COMPONENTS Frobnicator-NOTFOUND)\n"
     "if(NOT TARGET Praenora::Runtime OR TARGET Praenora::ModuleSDK\n"
     "   OR Praenora_Frobnicator-NOTFOUND_FOUND)\n"
@@ -1234,7 +1241,7 @@ message(STATUS "step 2: requiring Runtime, with the optional component Frobnicat
 set(none_dir "${WORK_DIR}/no-component")
 file(WRITE "${none_dir}/CMakeLists.txt" "cmake_minimum_required(VERSION 3.24)\n"
     "project(praenora_no_component LANGUAGES NONE)\n"
-    "find_package(Praenora 0.3 REQUIRED)\n"
+    "find_package(Praenora 0.4 REQUIRED)\n"
     "if(NOT TARGET Praenora::Runtime OR NOT TARGET Praenora::ModuleSDK)\n"
     "    message(FATAL_ERROR \"expected Praenora::Runtime and Praenora::ModuleSDK\")\n"
     "endif()\n")
@@ -1242,6 +1249,42 @@ _run(NONE "step 2: no component"
     "${CMAKE_COMMAND}" -S "${none_dir}" -B "${none_dir}/build" -C "${settings_file}"
     "-DPraenora_DIR=${package_dir}" ${generator_args})
 message(STATUS "step 2: naming no component gives Praenora::Runtime and Praenora::ModuleSDK")
+# A project that requests the next minor alone does not find Praenora, and one that requests the
+# version range <major>.0...<<major+1>.0 finds it, at VERSION, with both components. Each looks only
+# in the installation's package directory.
+if(NOT VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.[0-9]+$")
+    message(FATAL_ERROR "run_install_test.cmake: VERSION '${VERSION}' is not "
+        "<major>.<minor>.<patch>")
+endif()
+set(version_major "${CMAKE_MATCH_1}")
+math(EXPR version_next_major "${CMAKE_MATCH_1} + 1")
+math(EXPR version_next_minor "${CMAKE_MATCH_2} + 1")
+set(next_minor_request "${version_major}.${version_next_minor}")
+set(range_request "${version_major}.0...<${version_next_major}.0")
+set(range_dir "${WORK_DIR}/version-range")
+file(WRITE "${range_dir}/CMakeLists.txt" "cmake_minimum_required(VERSION 3.24)\n"
+    "project(praenora_version_range LANGUAGES NONE)\n"
+    "find_package(Praenora ${next_minor_request} CONFIG QUIET PATHS \"\${PACKAGE_DIR}\"\n"
+    "    NO_DEFAULT_PATH)\n"
+    "if(Praenora_FOUND)\n"
+    "    message(FATAL_ERROR \"find_package(Praenora ${next_minor_request}) found version \"\n"
+    "        \"\${Praenora_VERSION}\")\n"
+    "endif()\n"
+    "unset(Praenora_DIR CACHE)\n"
+    "find_package(Praenora ${range_request} REQUIRED CONFIG PATHS \"\${PACKAGE_DIR}\"\n"
+    "    NO_DEFAULT_PATH)\n"
+    "if(NOT Praenora_VERSION STREQUAL \"${VERSION}\")\n"
+    "    message(FATAL_ERROR \"find_package(Praenora ${range_request}) found version \"\n"
+    "        \"\${Praenora_VERSION}, not ${VERSION}\")\n"
+    "endif()\n"
+    "if(NOT TARGET Praenora::Runtime OR NOT TARGET Praenora::ModuleSDK)\n"
+    "    message(FATAL_ERROR \"expected Praenora::Runtime and Praenora::ModuleSDK\")\n"
+    "endif()\n")
+_run(RANGE "step 2: version requests"
+    "${CMAKE_COMMAND}" -S "${range_dir}" -B "${range_dir}/build" -C "${settings_file}"
+    "-DPACKAGE_DIR=${package_dir}" ${generator_args})
+message(STATUS "step 2: find_package(Praenora ${next_minor_request}) does not find Praenora, and "
+    "find_package(Praenora ${range_request}) finds it at ${VERSION}")
 # consumer-module installs its module with the installed praenora_add_module()
 # (INSTALL_DESTINATION), into a prefix of its own: its manifest and library, side by side.
 set(module_prefix "${WORK_DIR}/module-prefix")

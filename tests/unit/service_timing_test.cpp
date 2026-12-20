@@ -21,6 +21,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
@@ -36,6 +37,7 @@ using praenora::detail::forget_timing_state;
 using praenora::detail::kMaxLookupKeys;
 using praenora::detail::kMaxLookupNameBytes;
 using praenora::detail::kMaxTimedEventsPerCall;
+using praenora::detail::leave_out_of_open_call;
 using praenora::detail::register_timing_state;
 using praenora::detail::reported_name_bytes;
 using praenora::detail::timed_service_table;
@@ -291,7 +293,7 @@ struct FakeConversion {
     std::vector<praenora_sink*> sinks;
 };
 
-// A fake simulation core provider, as FakeSimulation.
+// A fake simulation core provider, as FakeSimulation. `sleep`: how long simulate() takes.
 struct FakeSimCore {
     FakeSimCore() {
         table.header.abi_major = PRAENORA_SIM_CORE_SERVICE_MAJOR;
@@ -320,6 +322,9 @@ struct FakeSimCore {
         fake->host = host;
         fake->data = {request.data, model.data};
         fake->sinks = {result_json, error_json};
+        if (fake->sleep.count() > 0) {
+            std::this_thread::sleep_for(fake->sleep);
+        }
         return kStatus + 2;
     }
 
@@ -328,9 +333,10 @@ struct FakeSimCore {
     const praenora_host_api* host = nullptr;
     std::vector<const char*> data;
     std::vector<praenora_sink*> sinks;
+    std::chrono::nanoseconds sleep{0};
 };
 
-// A fake Python provider, as FakeSimulation.
+// A fake Python provider, as FakeSimulation. `during_call`: what call() does besides, if set.
 struct FakePython {
     FakePython() {
         table.header.abi_major = PRAENORA_PYTHON_SERVICE_MAJOR;
@@ -382,6 +388,9 @@ struct FakePython {
         fake->handle = object;
         fake->data = {method.data, args.data};
         fake->sinks = {result_json, error_json};
+        if (fake->during_call) {
+            fake->during_call();
+        }
         return kStatus + 3;
     }
     static void PRAENORA_CALL release_object(praenora_python_object* object) {
@@ -397,6 +406,7 @@ struct FakePython {
     const praenora_host_api* host = nullptr;
     std::vector<const char*> data;
     std::vector<praenora_sink*> sinks;
+    std::function<void()> during_call;
 };
 
 const praenora_simulation_v0* simulation_table(FakeSimulation& fake) {
@@ -693,6 +703,140 @@ TEST(ServiceTiming, ForwardsEveryPythonFunction) {
     EXPECT_EQ(event_names(timing),
               (std::vector<std::string>{"praenora.python.describe", "praenora.python.create_object",
                                         "praenora.python.call", "praenora.python.release_object"}));
+}
+
+TEST(ServiceTiming, NestedCallCountsOnce) {
+    // A forwarded call made inside another on the same thread (a Python module's
+    // praenora.python.call that calls praenora.sim-core.simulate): each service's total holds its
+    // own time, the inner call's left out of the outer one's, so that the totals together are not
+    // above the outer call; both calls are counted, and both events keep their whole spans, the
+    // inner one's inside the outer one's.
+    using praenora::detail::Clock;
+    static FakeSimCore sim_core;
+    static FakePython python;
+    const auto* sim_core_table = static_cast<const praenora_sim_core_v0*>(
+        timed_service_table(PRAENORA_SIM_CORE_SERVICE, 0, &sim_core.table));
+    const auto* python_table = static_cast<const praenora_python_v0*>(
+        timed_service_table(PRAENORA_PYTHON_SERVICE, 0, &python.table));
+    ASSERT_NE(sim_core_table, &sim_core.table);
+    ASSERT_NE(python_table, &python.table);
+    sim_core.sleep = std::chrono::milliseconds(20);
+    python.during_call = [sim_core_table] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        TextSink result, error;
+        const std::string request = "{}", model = "<sbml/>";
+        EXPECT_EQ(sim_core_table->simulate(sim_core_table->context, nullptr, bytes(request),
+                                           bytes(model), result.get(), error.get()),
+                  kStatus + 2);
+    };
+
+    // The object is made outside every instance's call: charged nowhere.
+    const std::string path = "/p", digest = "d", name = "m:C", args = "{}", method = "go";
+    TextSink out, error;
+    praenora_python_object* object = nullptr;
+    ASSERT_EQ(python_table->create_object(python_table->context, nullptr, bytes(path),
+                                          bytes(digest), bytes(name), bytes(args), &object,
+                                          error.get()),
+              PRAENORA_STATUS_OK);
+
+    const auto state = std::make_shared<TimingState>();
+    state->begin_call(true);
+    Clock::time_point before, after;
+    {
+        const CurrentCall current(*state);
+        before = Clock::now();
+        EXPECT_EQ(python_table->call(object, bytes(method), bytes(args), out.get(), error.get()),
+                  kStatus + 3);
+        after = Clock::now();
+    }
+    const CallTiming timing = state->end_call();
+    python_table->release_object(object);
+    python.during_call = nullptr;
+    EXPECT_EQ(sim_core.simulates, 1);
+
+    const ServiceTimings python_used = services_of(timing, "praenora.python@0");
+    const ServiceTimings sim_core_used = services_of(timing, "praenora.sim-core@0");
+    EXPECT_EQ(python_used.calls, 1u);
+    EXPECT_EQ(sim_core_used.calls, 1u);
+    // Only lower bounds on the sleeps' times: a loaded machine can oversleep either one.
+    EXPECT_GE(sim_core_used.total_ns,
+              std::chrono::nanoseconds(std::chrono::milliseconds(20)).count());
+    EXPECT_LE(python_used.total_ns + sim_core_used.total_ns,
+              std::chrono::duration_cast<std::chrono::nanoseconds>(after - before).count());
+
+    // The events in the order they ended, the inner one first, with their whole spans.
+    ASSERT_EQ(event_names(timing),
+              (std::vector<std::string>{"praenora.sim-core.simulate", "praenora.python.call"}));
+    const auto& inner = timing.events[0];
+    const auto& outer = timing.events[1];
+    EXPECT_LE(outer.start, inner.start);
+    EXPECT_LE(inner.end, outer.end);
+    const auto span = [](const TimedEvent& event) {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(event.end - event.start)
+            .count();
+    };
+    EXPECT_EQ(sim_core_used.total_ns, span(inner));
+    EXPECT_EQ(python_used.total_ns, span(outer) - span(inner));
+    EXPECT_GE(python_used.total_ns, std::chrono::nanoseconds(std::chrono::milliseconds(5)).count());
+}
+
+TEST(ServiceTiming, LookupInsideACallIsLeftOut) {
+    // A lookup through get_service made inside a forwarded call on the same thread (a Python
+    // module's code, inside praenora.python.call), timed as the host APIs time it: left out of the
+    // call's time, so that it stays in the module's own; still counted as a lookup, with its time.
+    using praenora::detail::Clock;
+    static FakePython python;
+    const auto* table = static_cast<const praenora_python_v0*>(
+        timed_service_table(PRAENORA_PYTHON_SERVICE, 0, &python.table));
+    ASSERT_NE(table, &python.table);
+    const std::string path = "/p", digest = "d", name = "m:C", args = "{}", method = "go";
+    TextSink out, error;
+    praenora_python_object* object = nullptr;
+    ASSERT_EQ(table->create_object(table->context, nullptr, bytes(path), bytes(digest), bytes(name),
+                                   bytes(args), &object, error.get()),
+              PRAENORA_STATUS_OK);
+
+    const auto state = std::make_shared<TimingState>();
+    Clock::time_point lookup_start, lookup_end;
+    python.during_call = [&state, &lookup_start, &lookup_end] {
+        lookup_start = Clock::now();
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        lookup_end = Clock::now();
+        leave_out_of_open_call(lookup_start, lookup_end);
+        state->add_lookup("praenora.sim-core", 0, lookup_start, lookup_end, true, false);
+    };
+    state->begin_call(true);
+    {
+        const CurrentCall current(*state);
+        EXPECT_EQ(table->call(object, bytes(method), bytes(args), out.get(), error.get()),
+                  kStatus + 3);
+    }
+    const CallTiming timing = state->end_call();
+    python.during_call = nullptr;
+    table->release_object(object);
+    // Outside every forwarded call, a lookup leaves out nothing (and changes nothing).
+    leave_out_of_open_call(lookup_start, lookup_end);
+
+    const auto lookup_ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(lookup_end - lookup_start).count();
+    const ServiceTimings python_used = services_of(timing, "praenora.python@0");
+    const ServiceTimings sim_core_used = services_of(timing, "praenora.sim-core@0");
+    EXPECT_EQ(python_used.calls, 1u);
+    EXPECT_EQ(python_used.lookups, 0u);
+    EXPECT_EQ(sim_core_used.calls, 0u);
+    EXPECT_EQ(sim_core_used.lookups, 1u);
+    EXPECT_EQ(sim_core_used.lookup_ns, lookup_ns);
+    EXPECT_GE(lookup_ns, std::chrono::nanoseconds(std::chrono::milliseconds(20)).count());
+
+    // The lookup's event and the call's, whose span keeps the lookup's time.
+    ASSERT_EQ(event_names(timing),
+              (std::vector<std::string>{"service.lookup", "praenora.python.call"}));
+    const auto& call = timing.events[1];
+    EXPECT_LE(call.start, lookup_start);
+    EXPECT_LE(lookup_end, call.end);
+    EXPECT_EQ(python_used.total_ns,
+              std::chrono::duration_cast<std::chrono::nanoseconds>(call.end - call.start).count() -
+                  lookup_ns);
 }
 
 // A NULL handle is refused by the forwarding table itself, without calling the provider and

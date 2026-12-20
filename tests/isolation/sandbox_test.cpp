@@ -118,14 +118,21 @@ private:
 // connecting to `port`; with `keep`, it leaves an immutable file in its temporary directory. With
 // `standard_error`, the module host starts with that file as its standard error (this process's
 // descriptor 2 points at it only while the module host starts), and the probe writes
-// kStandardErrorLine through its descriptor 2. The module host has ended, and its temporary
+// kStandardErrorLine through its descriptor 2. The step's directories are those of a scratch
+// directory of its own, `work/a` the step's work directory: the module host is given its real path,
+// the create document its path and that of `work`. The module host has ended, and its temporary
 // directory has been removed, when this returns.
 void probe(SandboxProfile profile, const fs::path& outside, const fs::path& read, int port,
            Probed& probed, bool keep = false, const fs::path* standard_error = nullptr) {
     const praenora::test::ScopedEnvironment at_load("PRAENORA_TEST_SANDBOX_PROBE_AT_LOAD",
                                                     utf8(outside));
+    const ScratchDir directories;
+    const fs::path work_root = directories.path() / "work";
+    const fs::path work = work_root / "a";
+    fs::create_directories(work);
     ChildSettings settings = praenora::test::child_settings(probed.logs);
     settings.sandbox = profile;
+    settings.work_directory = utf8(fs::canonical(work));
     std::optional<StandardErrorTo> redirect;
     if (standard_error != nullptr) {
         redirect.emplace(*standard_error);
@@ -141,7 +148,11 @@ void probe(SandboxProfile profile, const fs::path& outside, const fs::path& read
                              {"read", utf8(read)},
                              {"connect_port", port},
                              {"keep", keep},
-                             {"write_stderr", standard_error != nullptr}}));
+                             {"write_stderr", standard_error != nullptr}},
+        "s",
+        {{"base", utf8(directories.path())},
+         {"work", utf8(work)},
+         {"work_root", utf8(work_root)}}));
     ASSERT_EQ(created.outcome, CallOutcome::succeeded) << created.error_json;
     ASSERT_EQ(instance.initialize(praenora::test::initialize_document()).outcome,
               CallOutcome::succeeded);
@@ -212,6 +223,8 @@ TEST(Isolation, AModuleHostWithoutASandboxMayDoWhatTheRuntimesProcessMay) {
     EXPECT_EQ(probed.data.at("write_outside"), 0) << probed.data;
     EXPECT_EQ(probed.data.at("at_load"), 0) << probed.data;
     EXPECT_EQ(probed.data.at("write_temp"), 0) << probed.data;
+    EXPECT_EQ(probed.data.at("write_work"), 0) << probed.data;
+    EXPECT_EQ(probed.data.at("write_work_root"), 0) << probed.data;
     EXPECT_EQ(probed.data.at("read"), 0) << probed.data;
     EXPECT_EQ(probed.data.at("link_outside"), 0) << probed.data;
     EXPECT_EQ(probed.data.at("write_through_symlink"), 0) << probed.data;
@@ -253,6 +266,8 @@ TEST(Isolation, TheRestrictedProfileRefusesTheNetworkProcessesAndWritesOutsideIt
     EXPECT_EQ(probed.data.at("write_outside"), EPERM) << probed.data;
     EXPECT_EQ(probed.data.at("at_load"), EPERM) << probed.data;
     EXPECT_EQ(probed.data.at("write_temp"), 0) << probed.data;
+    EXPECT_EQ(probed.data.at("write_work"), 0) << probed.data;
+    EXPECT_EQ(probed.data.at("write_work_root"), EPERM) << probed.data;
     EXPECT_EQ(probed.data.at("read"), 0) << probed.data;
     EXPECT_EQ(probed.data.at("link_outside"), EPERM) << probed.data;
     EXPECT_EQ(probed.data.at("write_through_symlink"), EPERM) << probed.data;

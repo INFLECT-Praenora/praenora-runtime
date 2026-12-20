@@ -2,11 +2,16 @@
 // them: that header defines the function-like macros min and max. The standard headers come
 // first, as they would be already, then the macros, then the SDK headers.
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <exception>
+#include <filesystem>
+#include <fstream>
+#include <ios>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -14,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -23,6 +29,7 @@
 #define min(a, b) (((a) < (b)) ? (a) : (b))
 #define max(a, b) (((a) > (b)) ? (a) : (b))
 
+#include <praenora/sdk/href.hpp>
 #include <praenora/sdk/module.hpp>
 #include <praenora/sdk/testing.hpp>
 
@@ -50,4 +57,10 @@ TEST(Adapter, CompilesWithWindowsMinAndMaxMacros) {
     writer.append(text);
     EXPECT_EQ(writer.finish(), PRAENORA_STATUS_OK);
     EXPECT_EQ(out.text, "ab" + text);
+}
+
+TEST(SdkHref, CompilesWithWindowsMinAndMaxMacros) {
+    // Compiling href.hpp after the macros is the test: read_href() caps its limit for a file with
+    // std::min and std::numeric_limits<>::max. A data: URI needs no file.
+    EXPECT_EQ(praenora::sdk::read_href("data:,x", praenora::sdk::sha256_hex("x"), {}), "x");
 }

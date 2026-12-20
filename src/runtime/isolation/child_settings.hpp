@@ -76,6 +76,10 @@ struct ChildSettings {
     // cannot be made or applied (off macOS, or in a process that runs in a sandbox already) fails
     // the load with MODULE_HOST_UNAVAILABLE, details.reason "sandbox", with the system's text.
     SandboxProfile sandbox = SandboxProfile::none;
+    // The step's work directory (docs/specs/protocol.md#create-document), its real path with
+    // symlinks resolved, UTF-8; empty: none. The load request sends it to the module host, whose
+    // restricted profile also allows writes below it.
+    std::string work_directory;
     // How long the reader waits for a sharing module host to take the answer to one of its store
     // requests (it may be up to 128 MiB): a module host that does not, because it stopped reading
     // its channel, breaks the channel's protocol, and is killed.

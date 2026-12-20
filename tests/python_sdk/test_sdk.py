@@ -4,17 +4,23 @@ The package is imported from the directory that PRAENORA_SDK_PYTHON_DIR names (t
 isolated, which ignores PYTHONPATH), and status.h is read from PRAENORA_STATUS_HEADER.
 """
 
+import gc
+import hashlib
+import json
 import multiprocessing
 import os
+import pathlib
 import pickle
 import re
+import shutil
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.environ["PRAENORA_SDK_PYTHON_DIR"])
 
 from praenora import sdk  # noqa: E402
-from praenora.sdk import _adapter, _runtime, testing  # noqa: E402
+from praenora.sdk import _adapter, _href, _runtime, testing  # noqa: E402
 
 
 class Gain(sdk.Module):
@@ -196,7 +202,7 @@ class TestingTest(unittest.TestCase):
         for field in ("pmp_version", "id", "type", "type_version", "logical_time"):
             self.assertIn(field, envelope)
         create = driver.module.context.document
-        for field in ("pmp_version", "step", "capability", "module", "parameters"):
+        for field in ("pmp_version", "step", "capability", "module", "parameters", "directories"):
             self.assertIn(field, create)
         self.assertEqual(driver.initialize_document["time"],
                          {"unit": "1", "start": 0.0, "period": 1.0})
@@ -292,6 +298,57 @@ class TestingTest(unittest.TestCase):
         with self.assertRaises(sdk.Error) as caught:
             testing.ModuleDriver(Poller).self_test()
         self.assertEqual(caught.exception.code, sdk.Status.UNSUPPORTED)
+
+
+class KeepsDirectories(sdk.Module):
+    """A module of the tests that keeps the directories of its create document."""
+
+    def __init__(self, context):
+        super().__init__(context)
+        self.directories = context.document["directories"]
+
+
+class DriverDirectoriesTest(unittest.TestCase):
+    def test_create_document_has_directories(self):
+        driver = testing.ModuleDriver(KeepsDirectories, step="a")
+        module = driver.create()
+        directories = module.directories
+        self.assertEqual(set(directories), {"base", "work", "work_root"})
+        self.assertEqual(directories["base"], os.getcwd())
+        self.assertEqual(directories["work"], os.path.join(directories["work_root"], "a"))
+        self.assertTrue(os.path.isabs(directories["work_root"]))
+        self.assertTrue(os.path.isdir(directories["work"]))
+        self.assertEqual(directories, driver.directories)
+        self.assertEqual(driver.create_document()["directories"], directories)
+
+    def test_directories_before_create_agree_with_the_create_document(self):
+        driver = testing.ModuleDriver(KeepsDirectories)
+        directories = driver.directories
+        self.assertEqual(driver.create_document()["directories"], directories)
+        self.assertEqual(driver.create().directories, directories)
+        self.assertEqual(directories["work"], os.path.join(directories["work_root"], "s"))
+
+    def test_the_work_root_lasts_as_long_as_the_driver(self):
+        driver = testing.ModuleDriver(KeepsDirectories)
+        work_root = driver.create().directories["work_root"]
+        self.assertTrue(os.path.basename(work_root).startswith("praenora-driver-"))
+        self.assertTrue(os.path.isdir(work_root))
+        driver.create()
+        self.assertTrue(os.path.isdir(work_root))
+        self.assertEqual(driver.directories["work_root"], work_root)
+        del driver
+        gc.collect()
+        self.assertFalse(os.path.exists(work_root))
+
+    def test_given_directories_are_used(self):
+        parent = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, parent, True)
+        work_root = os.path.join(parent, "missing")
+        given = {"base": "/b", "work": os.path.join(work_root, "s"), "work_root": work_root}
+        driver = testing.ModuleDriver(KeepsDirectories, directories=given)
+        self.assertEqual(driver.create().directories, given)
+        self.assertEqual(driver.directories, given)
+        self.assertFalse(os.path.exists(work_root))
 
 
 class RuntimeHooksTest(unittest.TestCase):
@@ -449,6 +506,554 @@ class CoreHooksTest(unittest.TestCase):
             importlib.util.find_spec = saved_find_spec
             main.__spec__ = saved_spec
         self.assertIn("praenora.sdk._child_main", str(raised.exception))
+
+
+SIM_CORE = "praenora.sim-core"
+MODEL_CONVERSION = "praenora.model-conversion"
+
+
+class FakeServiceNative(FakeNative):
+    """Stands for the core's native module with its service functions: records each call and
+    returns what the test set in lookup and results."""
+
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+        self.lookup = (3, "capsule")
+        self.results = {
+            "sim_core_describe": (0, b'{"service":"praenora.sim-core"}'),
+            "sim_core_simulate": (0, b'{"results":{}}', b""),
+            "model_conversion_describe": (0, b'{"service":"praenora.model-conversion"}'),
+            "model_conversion_convert": (0, b"text", b'{"warnings":[]}', b""),
+        }
+
+    def get_service(self, name, major):
+        self.calls.append(("get_service", name, major))
+        return self.lookup
+
+    def _call(self, function, *arguments):
+        self.calls.append((function,) + arguments)
+        return self.results[function]
+
+    def sim_core_describe(self, capsule):
+        return self._call("sim_core_describe", capsule)
+
+    def sim_core_simulate(self, capsule, request, model):
+        return self._call("sim_core_simulate", capsule, request, model)
+
+    def model_conversion_describe(self, capsule):
+        return self._call("model_conversion_describe", capsule)
+
+    def model_conversion_convert(self, capsule, options, source):
+        return self._call("model_conversion_convert", capsule, options, source)
+
+
+class ServicesTest(unittest.TestCase):
+    """Host.get_service, SimCore and ModelConversion inside the core, with a fake native
+    module."""
+
+    def setUp(self):
+        self.native = FakeServiceNative()
+        self.saved = _runtime._native
+        _runtime._native = self.native
+        self.host = sdk.Host(_runtime.backend())
+
+    def tearDown(self):
+        _runtime._native = self.saved
+
+    def assert_error(self, code, call, *arguments):
+        with self.assertRaises(sdk.Error) as caught:
+            call(*arguments)
+        self.assertEqual(caught.exception.code, code)
+        return caught.exception
+
+    def sim_core(self):
+        return self.host.get_service(SIM_CORE, 0)
+
+    def model_conversion(self):
+        return self.host.get_service(MODEL_CONVERSION, 0)
+
+    def test_exported(self):
+        self.assertIn("SimCore", sdk.__all__)
+        self.assertIn("ModelConversion", sdk.__all__)
+
+    def test_unsupported_pairs(self):
+        for name, major in (("praenora.python", 0), ("praenora.simulation", 0), (SIM_CORE, 1),
+                            ("x", 0)):
+            error = self.assert_error(sdk.Status.UNSUPPORTED, self.host.get_service, name, major)
+            self.assertIn("%s@%d" % (name, major), error.message)
+            self.assertIn("praenora.sim-core@0", error.message)
+            self.assertIn("praenora.model-conversion@0", error.message)
+        self.assertEqual(self.native.calls, [])
+
+    def test_argument_types(self):
+        with self.assertRaises(TypeError):
+            self.host.get_service(SIM_CORE.encode(), 0)
+        for major in (True, 0.0, "0", None):
+            with self.assertRaises(TypeError):
+                self.host.get_service(SIM_CORE, major)
+        with self.assertRaises(ValueError):
+            self.host.get_service(SIM_CORE, -1)
+        self.assertEqual(self.native.calls, [])
+
+    def test_kinds(self):
+        self.native.lookup = (0, None)
+        error = self.assert_error(sdk.Status.INVALID_STATE, self.sim_core)
+        self.assertIn(SIM_CORE, error.message)
+        self.assertIn("no call with a module host runs on this thread", error.message)
+        self.native.lookup = (1, None)
+        self.assertIsNone(self.sim_core())
+        self.native.lookup = (2, "the table's abi_major is 1")
+        error = self.assert_error(sdk.Status.UNSUPPORTED, self.model_conversion)
+        self.assertIn("the table's abi_major is 1", error.message)
+        self.native.lookup = (3, "capsule")
+        self.assertIsInstance(self.sim_core(), sdk.SimCore)
+        self.assertIsInstance(self.model_conversion(), sdk.ModelConversion)
+        self.assertEqual(self.native.calls, [("get_service", SIM_CORE, 0)] * 2
+                         + [("get_service", MODEL_CONVERSION, 0), ("get_service", SIM_CORE, 0),
+                            ("get_service", MODEL_CONVERSION, 0)])
+
+    def test_simulate_encoding(self):
+        sim_core = self.sim_core()
+        request = {"model": {"kind": "sbml"}}
+        for model, sent in (("\u00e9", "\u00e9".encode()), (b"\xff", b"\xff"), (None, b""),
+                            (bytearray(b"ab"), b"ab"), (memoryview(b"cd"), b"cd")):
+            self.assertEqual(sim_core.simulate(request, model), {"results": {}})
+            call = self.native.calls[-1]
+            self.assertEqual(call, ("sim_core_simulate", "capsule",
+                                    b'{"model":{"kind":"sbml"}}', sent))
+            self.assertIs(type(call[3]), bytes)
+        self.assertEqual(sim_core.simulate({"t": "caf\u00e9"})["results"], {})
+        self.assertEqual(self.native.calls[-1][2:], ('{"t":"caf\u00e9"}'.encode(), b""))
+        self.assertEqual(sim_core.describe(), {"service": SIM_CORE})
+        self.assertEqual(self.native.calls[-1], ("sim_core_describe", "capsule"))
+
+    def test_errors(self):
+        sim_core = self.sim_core()
+        document = b'{"code":12,"message":"m","details":{"service":"praenora.sim-core"}}'
+        self.native.results["sim_core_simulate"] = (12, b"", document)
+        error = self.assert_error(sdk.Status.DATA_INVALID, sim_core.simulate, {})
+        self.assertIs(type(error), sdk.Error)
+        self.assertEqual((error.message, error.details), ("m", {"service": SIM_CORE}))
+        # The returned status is the code, whatever the document says.
+        self.native.results["sim_core_simulate"] = (5, b"", document)
+        self.assertEqual(self.assert_error(sdk.Status.UNSUPPORTED, sim_core.simulate, {}).message,
+                         "m")
+        self.native.results["sim_core_simulate"] = (
+            7, b"", b'{"code":7,"message":"stopped","details":{"service":"praenora.sim-core"}}')
+        with self.assertRaises(sdk.Cancelled) as caught:
+            sim_core.simulate({})
+        self.assertEqual((caught.exception.code, caught.exception.message),
+                         (sdk.Status.CANCELLED, "stopped"))
+        self.assertEqual(caught.exception.details, {"service": SIM_CORE})
+        # Details that are not an object are dropped.
+        self.native.results["sim_core_simulate"] = (
+            12, b"", b'{"code":12,"message":"m","details":[1]}')
+        self.assertIsNone(self.assert_error(12, sim_core.simulate, {}).details)
+        for unreadable in (b"not json", b"", b"\xff", b"[1]", b'{"details":{"a":1}}'):
+            self.native.results["sim_core_simulate"] = (9, b"", unreadable)
+            error = self.assert_error(sdk.Status.IO_ERROR, sim_core.simulate, {})
+            self.assertIn("praenora.sim-core.simulate", error.message)
+            self.assertIn("9", error.message)
+            if unreadable != b'{"details":{"a":1}}':
+                self.assertIsNone(error.details)
+        # describe has no error document.
+        self.native.results["sim_core_describe"] = (10, b"")
+        error = self.assert_error(sdk.Status.INTERNAL, sim_core.describe)
+        self.assertIn("praenora.sim-core.describe", error.message)
+        conversion = self.model_conversion()
+        self.native.results["model_conversion_convert"] = (
+            12, b"", b"", b'{"code":12,"message":"bad source","details":{"line":3}}')
+        error = self.assert_error(sdk.Status.DATA_INVALID, conversion.convert, {}, "x")
+        self.assertEqual((error.message, error.details), ("bad source", {"line": 3}))
+        self.native.results["model_conversion_describe"] = (6, b"")
+        error = self.assert_error(sdk.Status.RESOURCE_EXHAUSTED, conversion.describe)
+        self.assertIn("praenora.model-conversion.describe", error.message)
+
+    def test_bad_arguments(self):
+        sim_core = self.sim_core()
+        for request in ({"x": float("nan")}, {"x": {1, 2}}, {"x": "\ud800"}, {"x": Opaque()}):
+            self.assert_error(sdk.Status.INVALID_ARGUMENT, sim_core.simulate, request)
+        error = self.assert_error(sdk.Status.INVALID_ARGUMENT, sim_core.simulate, {}, "\ud800")
+        self.assertIn("model", error.message)
+        for model in (5, {"kind": "sbml"}):
+            with self.assertRaises(TypeError):
+                sim_core.simulate({}, model)
+        conversion = self.model_conversion()
+        self.assert_error(sdk.Status.INVALID_ARGUMENT, conversion.convert, {"x": float("inf")},
+                          "")
+        error = self.assert_error(sdk.Status.INVALID_ARGUMENT, conversion.convert, {}, "\udfff")
+        self.assertIn("source", error.message)
+        with self.assertRaises(TypeError):
+            conversion.convert({}, None)
+        self.assertEqual([call[0] for call in self.native.calls], ["get_service"] * 2)
+
+    def test_bad_results(self):
+        sim_core = self.sim_core()
+        self.native.results["sim_core_simulate"] = (0, b"{", b"")
+        error = self.assert_error(sdk.Status.INTERNAL, sim_core.simulate, {})
+        self.assertIn("praenora.sim-core.simulate", error.message)
+        self.native.results["sim_core_describe"] = (0, b"\xff")
+        self.assert_error(sdk.Status.INTERNAL, sim_core.describe)
+        self.native.results["sim_core_simulate"] = (0, b'{"x":NaN}', b"")
+        self.assert_error(sdk.Status.INTERNAL, sim_core.simulate, {})
+        conversion = self.model_conversion()
+        self.native.results["model_conversion_convert"] = (0, b"\xff", b"{}", b"")
+        error = self.assert_error(sdk.Status.INTERNAL, conversion.convert, {}, "")
+        self.assertIn("praenora.model-conversion.convert", error.message)
+        self.native.results["model_conversion_convert"] = (0, b"text", b"[", b"")
+        self.assert_error(sdk.Status.INTERNAL, conversion.convert, {}, "")
+
+    def test_convert(self):
+        conversion = self.model_conversion()
+        options = {"from": "sbml", "to": "antimony"}
+        self.assertEqual(conversion.convert(options, "<sbml/>"), ("text", {"warnings": []}))
+        self.assertEqual(self.native.calls[-1],
+                         ("model_conversion_convert", "capsule",
+                          b'{"from":"sbml","to":"antimony"}', b"<sbml/>"))
+        self.native.results["model_conversion_convert"] = (
+            0, "caf\u00e9".encode(), b'{"warnings":["w"]}', b"")
+        self.assertEqual(conversion.convert(options, b"\xff"),
+                         ("caf\u00e9", {"warnings": ["w"]}))
+        self.assertEqual(self.native.calls[-1][3], b"\xff")
+        self.assertEqual(conversion.describe(), {"service": MODEL_CONVERSION})
+
+    def test_not_picklable(self):
+        for service in (self.sim_core(), self.model_conversion()):
+            with self.assertRaises(TypeError):
+                pickle.dumps(service)
+
+
+class NullBackendServicesTest(unittest.TestCase):
+    def test_null_backend_has_none(self):
+        self.assertIsNone(_runtime.native())
+        host = sdk.Host(_runtime.backend())
+        self.assertIsNone(host.get_service(SIM_CORE, 0))
+        self.assertIsNone(host.get_service(MODEL_CONVERSION, 0))
+        with self.assertRaises(sdk.Error) as caught:
+            host.get_service("praenora.simulation", 0)
+        self.assertEqual(caught.exception.code, sdk.Status.UNSUPPORTED)
+
+
+class FakeSimCore:
+    """A fake of praenora.sim-core@0 for the test kit: keeps what it is given."""
+
+    def __init__(self):
+        self.calls = []
+        self.error = None
+
+    def describe(self):
+        return {"service": SIM_CORE, "model_kinds": ("sbml",)}
+
+    def simulate(self, request, model=None):
+        self.calls.append((request, model))
+        if self.error is not None:
+            raise self.error
+        return {"results": {"t": (0.0, 1.0)}}
+
+
+class FakeModelConversion:
+    def describe(self):
+        return {"service": MODEL_CONVERSION}
+
+    def convert(self, options, source):
+        return "converted " + source.decode(), {"warnings": (), "options": options}
+
+
+class UsesSimCore(sdk.Module):
+    """A module of the tests that gets the service once and calls it in invoke."""
+
+    def __init__(self, context):
+        super().__init__(context)
+        self.sim_core = context.host.get_service(SIM_CORE, 0)
+        self.conversion = context.host.get_service(MODEL_CONVERSION, 0)
+
+    def invoke(self, document):
+        result = self.sim_core.simulate({"duration": document["inputs"]["d"]["data"]}, "model")
+        return {"outputs": {"y": {"data": result["results"]}},
+                "conversion": self.conversion is None}
+
+
+class FakeHostServicesTest(unittest.TestCase):
+    def test_fake_services(self):
+        fake = FakeSimCore()
+        host = testing.FakeHost(services={"praenora.sim-core@0": fake})
+        sim_core = sdk.Host(host).get_service(SIM_CORE, 0)
+        self.assertIsInstance(sim_core, sdk.SimCore)
+        result = sim_core.simulate({"times": (1, 2)}, "\u00e9")
+        self.assertEqual(result, {"results": {"t": [0.0, 1.0]}})
+        self.assertEqual(fake.calls, [({"times": [1, 2]}, "\u00e9".encode())])
+        sim_core.simulate({})
+        self.assertEqual(fake.calls[-1], ({}, b""))
+        self.assertEqual(sim_core.describe(), {"service": SIM_CORE, "model_kinds": ["sbml"]})
+        # The fake's errors pass through as they are.
+        for error in (sdk.Error(sdk.Status.DATA_INVALID, "bad", {"service": SIM_CORE}),
+                      sdk.Cancelled()):
+            fake.error = error
+            with self.assertRaises(sdk.Error) as caught:
+                sim_core.simulate({})
+            self.assertIs(caught.exception, error)
+        fake.error = None
+        # A request that JSON cannot hold fails as in a run, before the fake is called.
+        calls = len(fake.calls)
+        with self.assertRaises(sdk.Error) as caught:
+            sim_core.simulate({"x": {1, 2}})
+        self.assertEqual(caught.exception.code, sdk.Status.INVALID_ARGUMENT)
+        self.assertEqual(len(fake.calls), calls)
+        # A key the host lacks: None, as for a service without a provider.
+        self.assertIsNone(sdk.Host(host).get_service(MODEL_CONVERSION, 0))
+        with self.assertRaises(TypeError):
+            pickle.dumps(sim_core)
+
+    def test_fake_conversion_and_results(self):
+        host = testing.FakeHost(services={"praenora.model-conversion@0": FakeModelConversion()})
+        conversion = sdk.Host(host).get_service(MODEL_CONVERSION, 0)
+        self.assertIsInstance(conversion, sdk.ModelConversion)
+        self.assertEqual(conversion.convert({"to": ("antimony",)}, "x"),
+                         ("converted x", {"warnings": [], "options": {"to": ["antimony"]}}))
+        self.assertEqual(conversion.describe(), {"service": MODEL_CONVERSION})
+        self.assertIsNone(sdk.Host(host).get_service(SIM_CORE, 0))
+
+        class BadResult(FakeSimCore):
+            def simulate(self, request, model=None):
+                return {"x": float("nan")}
+
+        sim_core = sdk.Host(testing.FakeHost(services={"praenora.sim-core@0": BadResult()}))
+        with self.assertRaises(sdk.Error) as caught:
+            sim_core.get_service(SIM_CORE, 0).simulate({})
+        self.assertEqual(caught.exception.code, sdk.Status.INTERNAL)
+
+    def test_keys_are_the_two_services(self):
+        self.assertIsNone(sdk.Host(testing.FakeHost()).get_service(SIM_CORE, 0))
+        for key in ("praenora.simulation@0", "praenora.sim-core@1", "praenora.sim-core"):
+            with self.assertRaises(ValueError):
+                testing.FakeHost(services={key: FakeSimCore()})
+
+    def test_driver_hands_the_services_to_the_module(self):
+        fake = FakeSimCore()
+        host = testing.FakeHost(services={"praenora.sim-core@0": fake})
+        driver = testing.ModuleDriver(UsesSimCore, host=host)
+        driver.create()
+        driver.initialize()
+        result = driver.invoke({"d": 2.0})
+        self.assertEqual(result["outputs"]["y"]["data"], {"t": [0.0, 1.0]})
+        self.assertTrue(result["conversion"])
+        self.assertEqual(fake.calls, [({"duration": 2.0}, b"model")])
+
+
+HREF_CASES = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "fixtures",
+                          "hrefs", "cases.json")
+ZEROS = "0" * 64
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def path_of(characters, character="a"):
+    """A relative path of that many code points: segments of 99 characters and a "/"."""
+    text = ((character * 99 + "/") * (characters // 100 + 1))[:characters]
+    assert not text.endswith("/")
+    return text
+
+
+class HrefTest(unittest.TestCase):
+    """praenora.sdk.read_href over the cases that the C++ helper (praenora/sdk/href.hpp) is tested
+    against too, tests/fixtures/hrefs/cases.json, and what is Python's own."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="praenora-href-")
+        self.addCleanup(directory.cleanup)
+        self.scratch = directory.name
+        self.work_root = os.path.join(self.scratch, "work")
+        os.mkdir(self.work_root)
+
+    def write(self, relative, data, root=None):
+        path = os.path.join(root or self.work_root, *relative.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as file:
+            file.write(data)
+        return path
+
+    def assert_status(self, status, *args, **kwargs):
+        with self.assertRaises(sdk.Error) as caught:
+            sdk.read_href(*args, **kwargs)
+        self.assertEqual(caught.exception.code, status, caught.exception.message)
+        self.assertTrue(caught.exception.message.startswith("read_href: "),
+                        caught.exception.message)
+        return caught.exception
+
+    def test_exported(self):
+        self.assertIn("read_href", sdk.__all__)
+
+    def test_shared_cases(self):
+        with open(HREF_CASES, encoding="utf-8") as file:
+            cases = json.load(file)["cases"]
+        self.assertTrue(cases)
+        for case in cases:
+            with self.subTest(case["name"]), tempfile.TemporaryDirectory() as scratch:
+                work_root = os.path.join(scratch, "work")
+                os.mkdir(work_root)
+                for relative, text in case.get("files", {}).items():
+                    self.write(relative, text.encode("utf-8"), work_root)
+                expect = case["expect"]
+                sha256 = case.get("sha256")
+                if sha256 is None:
+                    sha256 = digest(expect["text"].encode("utf-8")) if "text" in expect else ZEROS
+                arguments = (case["href"], sha256, work_root)
+                if "max_bytes" in case:
+                    arguments += (case["max_bytes"],)
+                if "text" in expect:
+                    try:
+                        data = sdk.read_href(*arguments)
+                    except sdk.Error as error:
+                        self.fail("%s: %s" % (error.code.name, error.message))
+                    self.assertEqual(data, expect["text"].encode("utf-8"))
+                else:
+                    error = self.assert_status(sdk.Status[expect["status"]], *arguments)
+                    self.assertIsNone(error.details)
+
+    def test_max_bytes_is_64_mib(self):
+        self.assertEqual(_href.MAX_BYTES, 67108864)
+        # A sparse file one byte beyond the default limit, refused by its size before a read.
+        with open(self.write("a/big.bin", b""), "r+b") as file:
+            file.truncate(67108865)
+        error = self.assert_status(sdk.Status.RESOURCE_EXHAUSTED, "a/big.bin", ZEROS,
+                                   self.work_root)
+        self.assertIn("67108865 bytes, more than the limit of 67108864", error.message)
+
+    def test_returns_bytes(self):
+        self.write("a/m.xml", b"<sbml/>")
+        for href in ("a/m.xml", "data:;base64,PHNibWwvPg==", "data:,%3Csbml/%3E", "data:,<sbml/>"):
+            with self.subTest(href):
+                data = sdk.read_href(href, digest(b"<sbml/>"), self.work_root)
+                self.assertIs(type(data), bytes)
+                self.assertEqual(data, b"<sbml/>")
+
+    def test_work_root_path_like(self):
+        self.write("a/m.xml", b"<sbml/>")
+        self.assertEqual(sdk.read_href("a/m.xml", digest(b"<sbml/>"),
+                                       pathlib.Path(self.work_root)), b"<sbml/>")
+
+    @unittest.skipUnless(hasattr(os, "symlink") and os.name != "nt",
+                         "symbolic links need a privilege on Windows")
+    def test_symlink_followed(self):
+        outside = self.write("store/m.xml", b"<sbml/>", self.scratch)
+        os.makedirs(os.path.join(self.work_root, "a"))
+        os.symlink(outside, os.path.join(self.work_root, "a", "link.xml"))
+        self.assertEqual(sdk.read_href("a/link.xml", digest(b"<sbml/>"), self.work_root),
+                         b"<sbml/>")
+        os.symlink(os.path.join(self.scratch, "none.xml"),
+                   os.path.join(self.work_root, "a", "dangling.xml"))
+        self.assert_status(sdk.Status.NOT_FOUND, "a/dangling.xml", ZEROS, self.work_root)
+
+    def test_file_size_limit_is_inclusive(self):
+        self.write("a/m.bin", b"m" * 1024)
+        self.assertEqual(len(sdk.read_href("a/m.bin", digest(b"m" * 1024), self.work_root, 1024)),
+                         1024)
+        error = self.assert_status(sdk.Status.RESOURCE_EXHAUSTED, "a/m.bin", digest(b"m" * 1024),
+                                   self.work_root, 1023)
+        self.assertEqual(error.message,
+                         "read_href: 1024 bytes, more than the limit of 1023: 'a/m.bin'")
+
+    def test_a_file_on_the_path_is_not_found(self):
+        self.write("a/m.xml", b"x")
+        self.assert_status(sdk.Status.NOT_FOUND, "a/m.xml/n.xml", ZEROS, self.work_root)
+
+    def test_message_names_the_href(self):
+        error = self.assert_status(sdk.Status.NOT_FOUND, "a/none.xml", ZEROS, self.work_root)
+        self.assertEqual(error.message, "read_href: no such file: 'a/none.xml'")
+        error = self.assert_status(sdk.Status.DATA_INVALID, "data:,x", ZEROS, self.work_root)
+        self.assertEqual(error.message, "read_href: the SHA-256 of its bytes is %s, not the sha256 "
+                         "%s: 'data:,x'" % (digest(b"x"), ZEROS))
+        error = self.assert_status(sdk.Status.INVALID_ARGUMENT, "../m.xml", ZEROS, self.work_root)
+        self.assertEqual(error.message, "read_href: not a relative path or a data: URI (a segment "
+                         "'.' or '..'): '../m.xml'")
+
+    def test_message_shortens_long_href(self):
+        # "data:," and 57 "x" are 63 bytes, so the two bytes of the "\u00e4" are the 64th and the
+        # 65th: the first 64 bytes would cut it, and the message shows the 63 before it, as the
+        # C++ helper does.
+        shown = "data:," + "x" * 57
+        href = shown + "\u00e4" + "y" * 50
+        error = self.assert_status(sdk.Status.DATA_INVALID, href, ZEROS, self.work_root)
+        self.assertTrue(error.message.endswith(" '" + shown + "...'"), error.message)
+        self.assertNotIn("\u00e4", error.message)
+        self.assertNotIn("yy", error.message)
+        # 64 bytes are shown whole; 65 bytes, though fewer characters, are shortened.
+        whole = "data:," + "\u00e4" * 29
+        self.assertEqual(len(whole.encode("utf-8")), 64)
+        error = self.assert_status(sdk.Status.DATA_INVALID, whole, ZEROS, self.work_root)
+        self.assertTrue(error.message.endswith(" '" + whole + "'"), error.message)
+        error = self.assert_status(sdk.Status.DATA_INVALID, whole + "z", ZEROS, self.work_root)
+        self.assertTrue(error.message.endswith(" '" + whole + "...'"), error.message)
+        error = self.assert_status(sdk.Status.DATA_INVALID, "data:,x" + "\u00e4" * 29, ZEROS,
+                                   self.work_root)
+        self.assertTrue(error.message.endswith(" 'data:,x" + "\u00e4" * 28 + "...'"),
+                        error.message)
+
+    def test_message_shows_control_characters_as_question_marks(self):
+        # U+0000 to U+001F and U+007F are shown as "?", one byte each, as the C++ helper shows
+        # them. An href with a line break is of neither form.
+        cases = [
+            ("data:,a\x00b\nc\x1fd\x7fe", sdk.Status.INVALID_ARGUMENT, "'data:,a?b?c?d?e'"),
+            ("a/b\x00c", sdk.Status.INVALID_ARGUMENT, "'a/b?c'"),
+            # The 64th byte is a line feed: shown as "?" within the first 64 bytes.
+            ("data:," + "x" * 57 + "\n" + "y" * 50, sdk.Status.INVALID_ARGUMENT,
+             "'data:," + "x" * 57 + "?...'"),
+        ]
+        for href, status, shown in cases:
+            with self.subTest(href=href[:16]):
+                error = self.assert_status(status, href, ZEROS, self.work_root)
+                self.assertTrue(error.message.endswith(" " + shown), error.message)
+
+    def test_segment_length_in_utf8_bytes(self):
+        self.assertIsNone(_href._form_error("a/" + "a" * 255))
+        self.assertIsNone(_href._form_error("\u00e4" * 127 + "a"))
+        self.assertEqual(_href._form_error("a/" + "a" * 256), "a segment longer than 255 bytes")
+        self.assertEqual(_href._form_error("\u00e4" * 128), "a segment longer than 255 bytes")
+
+    def test_path_length_in_code_points(self):
+        for character in ("a", "\u00e4"):
+            with self.subTest(character):
+                self.assertIsNone(_href._form_error(path_of(4096, character)))
+                self.assertEqual(_href._form_error(path_of(4097, character)),
+                                 "a path longer than 4096 characters")
+
+    def test_data_media_length_in_utf8_bytes(self):
+        self.assertIsNone(_href._form_error("data:" + "\u00e4" * 128 + ",x"))
+        self.assertEqual(_href._form_error("data:" + "\u00e4" * 128 + "x,x"),
+                         "the media type and parameters of a data: URI are longer than 256 bytes")
+
+    def test_lone_surrogate_refused(self):
+        for href in ("a/\ud800.xml", "data:,\udc80", "data:\ud800,x", "data:;base64,\udc80AAA"):
+            with self.subTest(href):
+                self.assert_status(sdk.Status.INVALID_ARGUMENT, href, ZEROS, self.work_root)
+
+    def test_form_checked_before_sha256(self):
+        error = self.assert_status(sdk.Status.INVALID_ARGUMENT, "/m.xml", "ABC", self.work_root)
+        self.assertIn("an absolute path", error.message)
+        error = self.assert_status(sdk.Status.INVALID_ARGUMENT, "data:,x", "ABC", self.work_root)
+        self.assertIn("the sha256 is not 64 lower-case hexadecimal digits", error.message)
+
+    def test_sha256_digits_are_ascii(self):
+        # Digits of other scripts are not hexadecimal digits.
+        self.assert_status(sdk.Status.INVALID_ARGUMENT, "data:,x", "\u0661" * 64,
+                           self.work_root)
+
+    def test_type_errors(self):
+        for href, sha256 in ((b"a", ZEROS), (None, ZEROS), ("data:,x", ZEROS.encode()),
+                             ("data:,x", None)):
+            with self.subTest(href=href, sha256=sha256), self.assertRaises(TypeError):
+                sdk.read_href(href, sha256, self.work_root)
+        for work_root in (None, 1, self.work_root.encode()):
+            with self.subTest(work_root=work_root), self.assertRaises(TypeError):
+                sdk.read_href("data:,x", digest(b"x"), work_root)
+        for max_bytes in (True, 1.0, "1", None):
+            with self.subTest(max_bytes=max_bytes), self.assertRaises(TypeError):
+                sdk.read_href("data:,x", digest(b"x"), self.work_root, max_bytes)
+        with self.assertRaises(ValueError):
+            sdk.read_href("data:,x", digest(b"x"), self.work_root, -1)
 
 
 class ErrorTest(unittest.TestCase):

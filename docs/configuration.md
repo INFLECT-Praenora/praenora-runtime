@@ -66,8 +66,8 @@ is read as a subset that maps exactly onto JSON:
   values that must stay strings.
 - A file whose name ends in `.json` is read as strict JSON.
 - Limits: 16 MiB per document and a nesting depth of 128. The data files of the inputs have
-  limits of their own: 256 MiB for an `observation-csv` file, and those of a document for a
-  `json-document` ([`inputs`](#inputs)).
+  limits of their own: 256 MiB for an `observation-csv` file, those of a document for a
+  `json-document`, and 64 MiB for each file of a `model-files` input ([`inputs`](#inputs)).
 - Unknown keys are errors, except top-level keys that start with `x-`, which are ignored.
 - A configuration is data: nothing in it is evaluated, and no variable or shell syntax is expanded,
   so `${...}` is plain text and a tag such as `!!python/object` is refused (`PARSE_ERROR`); paths are
@@ -129,14 +129,15 @@ bound, or a binding for an input the definition does not declare, is `INPUT_BIND
 
 | Key | Type | Content |
 |---|---|---|
-| `source` | `observation-csv` or `json-document` | The kind of data source. |
-| `path` | path | The data file, relative to the configuration file's directory. Required, unless an `observation-csv` input has a `descriptor`. |
+| `source` | `observation-csv`, `json-document` or `model-files` | The kind of data source. |
+| `path` | path | The data file, relative to the configuration file's directory. Required, unless an `observation-csv` input has a `descriptor`; not allowed for `model-files`. |
 | `descriptor` | path | `observation-csv` only: an `ode-uq-spec` target descriptor, relative to the configuration file's directory ([below](#target-descriptor)). |
 | `columns` | map of strings | `observation-csv` only: observation column name to the CSV header it is read from, for example `{ time: t, value: y }`. |
+| `models` | map of paths | `model-files` only, and required there: model id to model file, each relative to the configuration file's directory ([below](#model-files)). |
 
 The input's message type, from the definition, decides what the data must hold; for the example's
-`observations` input it is `pmp.observation-batch`. Each source's file is read and checked during
-validation, and its SHA-256 is part of the run fingerprint.
+`observations` input it is `pmp.observation-batch`. Each source's files are read and checked during
+validation, and their SHA-256 digests are part of the run fingerprint.
 
 #### `observation-csv`
 
@@ -241,6 +242,67 @@ validated once against the input's message type (`INPUT_BINDING_INVALID` with ev
 details). It never replays: a configuration whose inputs are all `json-document` must set
 `run.ticks`.
 
+#### `model-files`
+
+The source delivers a model set built from model files, for a workflow input of message type
+`pmp.model-set@0.1.0` ([specs/protocol.md](specs/protocol.md#documents-and-schemas)); bound to an
+input of another message type it is `INPUT_BINDING_INVALID`. It suits models that a team provides
+as files, which the steps then read through the `href` of each model:
+
+```yaml
+inputs:
+  model_set:
+    source: model-files
+    models:
+      sir: models/sir.xml          # relative to the configuration file's directory
+      seir: models/seir.ant
+```
+
+- **Models.** `models` maps a model id to a file, with at least one entry. An id matches
+  `^[a-z0-9][a-z0-9_-]*$` and is at most 255 bytes long: lower case, so that two ids cannot name
+  one directory on a file system that ignores case, since ids become directory names. A path is
+  relative to the configuration file's directory, or absolute as written. A URL is not fetched:
+  it is read as such a relative path, so `https://example.org/sir.xml` is a file that does not
+  exist (`TARGET_DATA_UNAVAILABLE`); remote model sources are open
+  ([open-questions.md](open-questions.md), OQ-34). Two ids may name one file. `path`, `columns`
+  and `descriptor` are not allowed with this source (`CONFIG_INVALID`).
+- **Reading.** Each file is read once, whole, when the source is built (by validation, so by
+  `praenora validate`, by every run and when a `Workflow` is opened), and kept in memory. A file
+  that does not exist, is not a regular file or whose status cannot be read is
+  `TARGET_DATA_UNAVAILABLE`, located at `/inputs/<input>/models/<id>`; one that cannot be opened or
+  read is located at the file. A file is at most 64 MiB (67108864 bytes), the simulation service's
+  limit on a model's text: a larger one is refused before it is read, and again after
+  (`TARGET_DATA_INVALID`, naming the file). A symbolic link is followed: the bytes are those of the
+  file it names.
+- **Delivered data.** Every tick the source delivers the same message, `{"models": [...]}`, its
+  models in the byte order of their ids, each `{"id", "href", "sha256"}`. The runtime computes the
+  `href`, `inputs/<input>/<id>/<file name>`, and the `sha256`, the digest of the file's bytes.
+  `<file name>` is the last component of the path as the configuration writes it (a symbolic link's
+  own name, not its target's), so `models/sir.xml` of input `model_set` gives
+  `inputs/model_set/sir/sir.xml`. A file name that cannot be a segment of an `href`, one that holds
+  `\` or a line break or is longer than 255 bytes of UTF-8, is `INPUT_BINDING_INVALID` at
+  `/inputs/<input>/models/<id>`.
+- **Static.** The source never replays: a configuration whose inputs are all `json-document` or
+  `model-files` must set `run.ticks`.
+- **Copies.** Every run, with `model-files` inputs or without, removes `<work_root>/inputs/` with
+  what an earlier run left there when it starts, after the work root and the steps' work
+  directories are made and before any provider or module is loaded (`inputs` is never a step id;
+  a symbolic link of that name is removed, not followed). Only a run with `model-files` inputs
+  writes `inputs/` again: a copy of each model file at
+  `<work_root>/inputs/<input>/<id>/<file name>`, the path its `href` names relative to the work
+  root ([specs/protocol.md](specs/protocol.md#create-document)), from the bytes it read during
+  validation, so the copies are exactly what the fingerprint covers. An `inputs/` that cannot be
+  removed or a copy that cannot be written fails the start with `IO_ERROR` naming the path. With
+  an output directory the copies stay in `work/inputs/` after the run
+  ([specs/reproducibility.md](specs/reproducibility.md#output-files)); without one they go with the
+  temporary work root. Under the restricted sandbox profile a step can read the copies and cannot
+  write them; without it, the `sha256` that a reading module checks catches a copy that a step
+  altered.
+- **Fingerprint.** The input's entry is `{"source": "model-files", "digest"}`, where `digest` is the
+  SHA-256 of the canonical JSON of the delivered model set. It covers each id, each file name and
+  each file's bytes, not the directory the files are in: moving the files, under the same names,
+  does not change the fingerprint. The run record's `execution.inputs` has no entry for the input.
+
 ### `steps`
 
 One entry per step of the definition, under the step's id: no more and no fewer
@@ -328,9 +390,9 @@ On macOS, a step in process mode with `sandbox: restricted` has its module host 
 profile to itself before it loads any library: the module and its providers may not use the
 network, may not start processes (`fork`, `exec`, `posix_spawn`, nor through launchd,
 LaunchServices or Apple events), and may not write files anywhere but in the module host's own
-temporary directory (which `TMPDIR` names) and to `/dev/null`. They may read files, load
-libraries and generate code (the provider `roadrunner` compiles its models as usual), and their
-records and outputs reach the run as without the profile
+temporary directory (which `TMPDIR` names), below the step's work directory and to `/dev/null`.
+They may read files, load libraries and generate code (the provider `roadrunner` compiles its
+models as usual), and their records and outputs reach the run as without the profile
 ([specs/process-isolation.md](specs/process-isolation.md#the-restricted-profile)). The results do
 not change, for a module that does nothing the profile refuses.
 
@@ -363,7 +425,7 @@ steps:
 
 | Key | Type | Default | Content |
 |---|---|---|---|
-| `directory` | path or `null` | `null` | Where the run writes its run record, outputs and trace; `null` writes nothing. `--output-dir` (or `WorkflowOptions::output_dir`) wins. A directory that already holds a run record is refused unless overwrite is requested. |
+| `directory` | path or `null` | `null` | Where the run writes its run record, outputs and trace, and keeps the steps' work directories (`work/<step>`); `null` writes none of them, and the work directories are then in a temporary directory, removed once the run has ended. `--output-dir` (or `WorkflowOptions::output_dir`) wins. A directory that already holds a run record is refused unless overwrite is requested. |
 | `record` | list of workflow output names | every output | The workflow outputs written to `outputs/<output>.jsonl`; an empty list records none, an unknown name is `CONFIG_INVALID`. |
 | `trace_messages` | boolean | `false` | Write every envelope into and out of a step, and the runtime services each call into a step's module looked up, to `trace/messages.jsonl`. `--trace` turns it on. Without an output directory nothing is traced, and a warning says so. |
 | `trace_timings` | boolean | `false` | Write the run's timing profile, where its time went, to `trace/timings.json`: a timeline in the Chrome trace event format, which Perfetto opens ([observability.md](specs/observability.md#timing-profile)). `--trace-timings` turns it on. Without an output directory no profile is written, and a warning says so; the status's timings are kept either way. It changes no output and not the fingerprint. |
@@ -391,10 +453,31 @@ is not a whole number of nanoseconds, such as `1.5ns`, or that does not fit in 6
 ## Paths
 
 Paths are UTF-8 and may contain spaces and other characters; they are never expanded by a shell.
-Relative paths in the file (input paths, `modules.search_paths`, `outputs.directory`, `log_file`,
-`status_file`) resolve against the configuration file's directory; paths given on the command line
-or through the API resolve against the current directory. The run fingerprint does not depend on
-paths, so a configuration and its data moved elsewhere run with the same fingerprint.
+Relative paths in the file (input paths, descriptors and model files, `modules.search_paths`,
+`outputs.directory`, `log_file`, `status_file`) resolve against the configuration file's
+directory; paths given on the command line or through the API resolve against the current
+directory. The run fingerprint does not depend on paths, but for the file names of a
+`model-files` input, which its `href`s carry, so a configuration and its data moved elsewhere run
+with the same fingerprint.
+
+The configuration file's directory is also the `base` of every step's directories, which the
+create document gives its module ([specs/protocol.md](specs/protocol.md#create-document)): a module
+resolves the relative paths in its parameters against it, as the runtime resolves the file's own,
+whatever the current directory. The runtime never reads parameters as paths, so the content of a
+file that a parameter names does not enter the run fingerprint; only the parameter's value does.
+
+Write `/` as the separator, in the file's paths and in parameters that name paths. Windows reads
+`/` and `\` alike, while on Linux and macOS `\` is a character of a file name, so `data\obs.csv`
+names one file in the base directory there. `/` also needs no escaping, where `\` starts an escape
+in a double-quoted YAML string (`"data\new.csv"` holds a line feed) and is written `\\` in JSON.
+The runtime rewrites no separator. An absolute path stays as it is; on Windows a path that starts
+with `/` but names no drive, such as `/data`, is on the drive of the directory it resolves against.
+
+Each step has a work directory named by its id, `work/<step>` in the output directory (or in a
+temporary directory without one), which the runtime makes when the run starts. On Windows, which
+reserves the names of devices, a step id such as `con`, `prn`, `aux`, `nul`, `com1` or `lpt1` may
+name no directory that can be made: the start then fails with `IO_ERROR`, naming the path. The
+runtime does not rename a work directory to avoid them.
 
 ## Overrides and precedence
 
@@ -458,11 +541,13 @@ The fingerprint covers the semantic configuration: the workflow definition, the 
 uses, the seed, the tick count, the time base, the timeouts, each step's module (manifest and
 library digests), resolved parameters, seed and the runtime services it may use, the service
 providers that serve those services (each provider's identity, manifest and library digests and
-engine), and each input's source kind, column mapping and file digest. The `outputs` and
-`observability` sections, step log levels, the steps' isolation and every path are left out. A
-Python module's library carries the digest of its Python sources, and the engine of the Python
-service names the Python environment and its lock, so both enter the fingerprint too. The full
-list is in [specs/reproducibility.md](specs/reproducibility.md#run-fingerprint).
+engine), and each input's source kind, column mapping and file digest (for a `model-files` input,
+the digest of the model set it delivers, which holds its model ids and file names). The `outputs`
+and `observability` sections, step log levels, the steps' isolation and every path, but for those
+file names, are left out. A Python module's library carries the digest of its Python sources, and
+the engine of the Python service names the Python environment and its lock, so both enter the
+fingerprint too. The full list is in
+[specs/reproducibility.md](specs/reproducibility.md#run-fingerprint).
 
 ## Validation
 

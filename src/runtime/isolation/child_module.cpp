@@ -401,6 +401,9 @@ ChildModule::Loaded ChildModule::load(const ModuleManifest& manifest) {
                     {"sandbox", std::string(sandbox_profile_name(settings_.sandbox))},
                     {"temporary_directory",
                      temporary_directory_ ? json(temporary_directory_->path()) : json(nullptr)},
+                    {"work_directory", settings_.work_directory.empty()
+                                           ? json(nullptr)
+                                           : json(settings_.work_directory)},
                     {"timing_events", settings_.timing_events}};
     std::unique_lock<std::mutex> lock(mutex_);
     pending_ = Pending{};

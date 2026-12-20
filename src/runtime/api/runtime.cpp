@@ -445,12 +445,12 @@ struct Runtime::Impl {
 
     // CONFIG_INVALID when a log file lies at or under a path that the run's output directory `dir`
     // manages (outputs/, trace/ (the message trace and the timing profile, trace/timings.json),
-    // status.json, run-record.json): an overwrite would remove it while it is open, and log files
-    // are kept across runs; and the run would write its own file over one there. Checks the run's
-    // log file (`run`, from the overrides, the configuration or RuntimeOptions::logging) and the
-    // runtime's own, before anything is created or removed: by their resolved absolute paths, and,
-    // where the paths exist, by asking the file system whether they are the same objects
-    // (lies_in()).
+    // work/ (the steps' work directories), status.json, run-record.json): an overwrite would remove
+    // it while it is open, and log files are kept across runs; and the run would write its own
+    // file over one there. Checks the run's log file (`run`, from the overrides, the configuration
+    // or RuntimeOptions::logging) and the runtime's own, before anything is created or removed: by
+    // their resolved absolute paths, and, where the paths exist, by asking the file system whether
+    // they are the same objects (lies_in()).
     void refuse_managed_log_files(const fs::path& dir, const detail::WorkflowConfig& config,
                                   const WorkflowOptions& overrides, const LogOptions& run) const {
         struct LogFile {

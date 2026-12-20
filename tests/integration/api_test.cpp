@@ -682,7 +682,7 @@ TEST(Api, FailedOpenLeavesTheEarlierRunAlone) {
     EXPECT_EQ(read_text(out / "outputs" / "result.jsonl"), outputs);
 
     // A log file at or under a path the run manages in its output directory (outputs/, trace/,
-    // status.json, run-record.json) would be removed by an overwrite while it is open: it is
+    // work/, status.json, run-record.json) would be removed by an overwrite while it is open: it is
     // refused, given for the run or by the configuration, before anything is created or removed.
     WorkflowOptions inside = overwrite;
     inside.log_file = utf8(out / "outputs" / "run.log");
@@ -692,6 +692,13 @@ TEST(Api, FailedOpenLeavesTheEarlierRunAlone) {
     EXPECT_FALSE(fs::exists(out / "outputs" / "run.log"));
     EXPECT_EQ(read_text(out / "run-record.json"), record);
     EXPECT_EQ(read_text(out / "outputs" / "result.jsonl"), outputs);
+    // A step's work directory is the run's too.
+    inside.log_file = utf8(out / "work" / "a" / "run.log");
+    managed = error_of([&] { runtime.open(file, inside); });
+    EXPECT_EQ(managed.code(), ErrorCode::CONFIG_INVALID) << managed.to_json();
+    EXPECT_TRUE(contains(managed.what(), *inside.log_file)) << managed.what();
+    EXPECT_FALSE(fs::exists(out / "work" / "a" / "run.log"));
+    EXPECT_EQ(read_text(out / "run-record.json"), record);
     const std::string configured = write_config(
         dir.path() / "configured", "test.single", "run: { ticks: 1 }\n", step("a", "fx-echo"),
         "outputs: { directory: ../out }\n"

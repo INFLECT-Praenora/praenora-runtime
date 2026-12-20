@@ -4,14 +4,17 @@
 // as an installation's providers are found. Its start imports inflect-sim-core into the process's
 // one embedded interpreter, in the runtime's process or in the step's module host. A run in each
 // gives the same outputs, message trace and fingerprint, and the run record names the provider and
-// its engine object, which holds the library's commit. Built with PRAENORA_WITH_PYTHON_ENVIRONMENT
-// only; each test imports the library, which takes seconds.
+// its engine object, which holds the library's commit. And the Python fixture module
+// fx-py-service (tests/fixtures/modules/python) simulating decay.xml through the provider, in the
+// runtime's process and in a module host, with the provider antimony hidden. Built with
+// PRAENORA_WITH_PYTHON_ENVIRONMENT only; each test imports the library, which takes seconds.
 #include <praenora/runtime/options.hpp>
 #include <praenora/runtime/runtime.hpp>
 #include <praenora/runtime/status.hpp>
 #include <praenora/runtime/workflow.hpp>
 
 #include "module_fixtures.hpp"
+#include "provider_fixtures.hpp"
 #include "temp_dir.hpp"
 #include "test_support.hpp"
 
@@ -26,6 +29,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace fs = std::filesystem;
 using nlohmann::json;
@@ -61,15 +65,23 @@ RuntimeOptions sim_core_options() {
     return options;
 }
 
-// test.single with step a bound to sim-core-module, simulating decay.xml (its text in the step's
-// parameters, a JSON flow mapping) with the observables x and y, for `ticks` ticks, its outputs
-// and message trace written to out/ below `dir`; returns the configuration's path.
-std::string write_config(const fs::path& dir, int ticks) {
+// The parameters of sim-core-module that simulate decay.xml (its text in the parameters) with the
+// observables x and y.
+std::string decay_parameters() {
     const json parameters = {
         {"model",
          {{"kind", "sbml"},
           {"text", read_text(praenora::test::fixture_path("models/sbml/decay.xml"))}}},
         {"observables", json::array({"x", "y"})}};
+    return parameters.dump();
+}
+
+// test.single with step a bound to `module` with `parameters` (a JSON flow mapping; by default
+// sim-core-module simulating decay.xml), for `ticks` ticks, its outputs and message trace written
+// to out/ below `dir`; returns the configuration's path.
+std::string write_config(const fs::path& dir, int ticks,
+                         const std::string& module = "sim-core-module",
+                         const std::string& parameters = decay_parameters()) {
     write_text_file(dir / "source.json", "{\"value\": 42}");
     const fs::path file = dir / "workflow.yaml";
     write_text_file(file, "kind: workflow-config\n"
@@ -82,9 +94,11 @@ std::string write_config(const fs::path& dir, int ticks) {
                               "  source: { source: json-document, path: source.json }\n"
                               "steps:\n"
                               "  a:\n"
-                              "    module: { name: sim-core-module, version: \"0.1.0\" }\n"
+                              "    module: { name: " +
+                              module +
+                              ", version: \"0.1.0\" }\n"
                               "    parameters: " +
-                              parameters.dump() +
+                              parameters +
                               "\n"
                               "outputs: { directory: out, trace_messages: true }\n");
     return utf8(file);
@@ -217,4 +231,61 @@ TEST(SimCoreRun, FingerprintHasTheCommit) {
     EXPECT_EQ(found.at("file"), "sim-core/sim-core.provider.json") << found.dump();
     const std::string fingerprint = completed.record.at("fingerprint").get<std::string>();
     EXPECT_EQ(fingerprint.size(), 64u) << fingerprint;
+}
+
+TEST(SimCoreRun, PythonModuleWithTheProviderSimCore) {
+    // The Python module fx-py-service simulates decay.xml through the provider sim-core, whose
+    // table is implemented in Python too: the module's call into the service re-enters the one
+    // interpreter. In the runtime's process and in a module host, each tick gives the results of
+    // sim-core-module's runs, both modes the same outputs and fingerprint, and the run record names
+    // the provider for the step's services. fx-py-service also declares praenora.model-conversion@0
+    // optional, which a build with the provider antimony would resolve, loading antimony beside
+    // sim-core in one process, a pairing this test is not about: a provider path first holds a copy
+    // of test-echo named antimony, which shadows the installation's antimony (the first manifest of
+    // a provider name and platform wins) and offers test.echo@0 only, so that the service stays
+    // unresolved in every build and the step's services are python and sim-core alone.
+    const json parameters = {
+        {"action", "simulate"},
+        {"request",
+         {{"model", {{"kind", "sbml"}}},
+          {"duration", 10},
+          {"interval", 1},
+          {"observables", json::array({"x", "y"})}}},
+        {"model", read_text(praenora::test::fixture_path("models/sbml/decay.xml"))}};
+    ScratchDir providers;
+    praenora::test::copy_fixture_provider(
+        "test-echo", providers.path() / "antimony",
+        [](json& manifest) { manifest["provider"]["name"] = "antimony"; });
+    RuntimeOptions options = sim_core_options();
+    options.module_paths = {PRAENORA_TEST_PYTHON_MODULES_DIR};
+    options.provider_paths = {utf8(providers.path())};
+    const Runtime runtime(options);
+    std::vector<Completed> runs;
+    std::vector<praenora::IsolationMode> modes = {praenora::IsolationMode::in_process};
+#ifndef _WIN32
+    modes.push_back(praenora::IsolationMode::process);
+#endif
+    for (const praenora::IsolationMode mode : modes) {
+        const bool in_process = mode == praenora::IsolationMode::in_process;
+        SCOPED_TRACE(in_process ? "in-process" : "process");
+        ScratchDir dir;
+        const std::string config = write_config(dir.path(), 2, "fx-py-service", parameters.dump());
+        const Completed completed = run_completed(runtime, config, dir.path() / "out", mode);
+        expect_decay_result(completed.data);
+        const json& reproducibility = completed.record.at("reproducibility");
+        EXPECT_EQ(
+            reproducibility.at("services").at("praenora.sim-core@0").at("provider").at("name"),
+            "sim-core");
+        EXPECT_EQ(reproducibility.at("steps").at("a").at("services"),
+                  json::array({"praenora.python@0", "praenora.sim-core@0"}));
+        EXPECT_FALSE(reproducibility.at("services").contains("praenora.model-conversion@0"));
+        EXPECT_EQ(completed.record.at("execution").at("isolation").at("a").at("mode"),
+                  in_process ? "in-process" : "process");
+        runs.push_back(completed);
+    }
+    for (std::size_t i = 1; i < runs.size(); ++i) {
+        EXPECT_FALSE(runs[i].result_file.empty());
+        EXPECT_EQ(runs[i].result_file, runs[0].result_file);
+        EXPECT_EQ(runs[i].record.at("fingerprint"), runs[0].record.at("fingerprint"));
+    }
 }

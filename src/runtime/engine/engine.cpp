@@ -24,6 +24,7 @@
 #include <exception>
 #include <mutex>
 #include <new>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -38,6 +39,11 @@ namespace {
 constexpr std::size_t kMaxCauseBytes = 64 * 1024;
 // Diagnostics longer than this are not embedded whole in an error's details.
 constexpr std::size_t kMaxDiagnosticsBytes = 64 * 1024;
+
+// The work directory of step `step` in work root `work_root`: <work_root>/<step>.
+fs::path work_directory(const fs::path& work_root, const std::string& step) {
+    return work_root / path_from_utf8(step);
+}
 
 bool is_terminal(WorkflowState state) {
     return state == WorkflowState::completed || state == WorkflowState::stopped ||
@@ -533,6 +539,8 @@ void Engine::open_output(std::int64_t started_at) {
     if (dir) {
         prepare_output_dir(*dir, false); // never replaces an earlier run
     }
+    base_dir_ = workflow_.config.file.parent_path();
+    make_work_directories();
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         record_.emplace(dir ? *dir : fs::path(), workflow_.reproducibility, workflow_.fingerprint,
@@ -561,6 +569,69 @@ void Engine::open_output(std::int64_t started_at) {
                 {{"praenora.event", "trace.skipped"}, {"praenora.trace", "timings"}});
         }
     }
+}
+
+void Engine::make_work_directories() {
+    const std::optional<fs::path>& dir = workflow_.config.output_dir;
+    if (dir) {
+        work_root_ = (*dir / "work").lexically_normal();
+    } else {
+        std::string problem;
+        temporary_work_root_ = PrivateTemporaryDirectory::make(problem, "praenora-run");
+        if (!temporary_work_root_) {
+            throw Error(ErrorCode::IO_ERROR, "cannot make the run's work directory: " + problem);
+        }
+        work_root_ = path_from_utf8(temporary_work_root_->path());
+    }
+    // Every step's, before any provider or module is loaded; one that exists already is used as it
+    // is.
+    for (const Step& step : steps_) {
+        const fs::path work = work_directory(work_root_, step.resolved->id);
+        std::error_code ec;
+        fs::create_directories(work, ec);
+        if (ec) {
+            SourceLocation location;
+            location.file = path_to_utf8(work);
+            throw Error(ErrorCode::IO_ERROR,
+                        "cannot create directory '" + path_to_utf8(work) + "': " + ec.message(),
+                        std::move(location));
+        }
+    }
+    // Then the copies of the model-files inputs, in inputs/ of the work root (no step id is
+    // "inputs"), written from the bytes validation read and digested. What an earlier run left
+    // there goes first; a symbolic link named inputs is removed, not followed.
+    const fs::path inputs = work_root_ / "inputs";
+    std::error_code ec;
+    fs::remove_all(inputs, ec);
+    if (ec) {
+        SourceLocation location;
+        location.file = path_to_utf8(inputs);
+        throw Error(ErrorCode::IO_ERROR,
+                    "cannot remove directory '" + path_to_utf8(inputs) + "': " + ec.message(),
+                    std::move(location));
+    }
+    for (const auto& entry : workflow_.sources) { // std::map: in the order of the inputs
+        entry.second->write_files(work_root_);
+    }
+}
+
+void Engine::remove_temporary_work_root() noexcept {
+    if (!temporary_work_root_) {
+        return;
+    }
+    // What a module made that cannot be removed (an immutable file, say) is left, and said, so
+    // that nothing stays in the system's temporary directory unnoticed.
+    try {
+        const std::string path = temporary_work_root_->path();
+        if (const std::optional<std::string> left = temporary_work_root_->remove()) {
+            log(LogLevel::warn,
+                "the run's work directory could not be removed completely: " + *left,
+                {{"praenora.event", "run.work_directory_left"}, {"praenora.path", path}});
+        }
+    } catch (...) {
+        // Out of memory while building the warning; what is left stays all the same.
+    }
+    temporary_work_root_.reset();
 }
 
 void Engine::open_timings(const fs::path& dir) {
@@ -795,6 +866,15 @@ bool Engine::start_step(Step& step) {
         child.share_compiled_models = resolved.isolation.share_compiled_models;
         // The sandbox profile it applies before it loads any library.
         child.sandbox = resolved.isolation.sandbox;
+        // The step's work directory, made when the run started, as a real path: the restricted
+        // profile allows writes below it too, and names it with symlinks resolved. Should it no
+        // longer resolve, the path as it is.
+        {
+            const fs::path work = work_directory(work_root_, resolved.id);
+            std::error_code ec;
+            const fs::path real = fs::canonical(work, ec);
+            child.work_directory = path_to_utf8(ec ? work : real);
+        }
         // The timed events of its calls' service calls and lookups, with a timing profile.
         child.timing_events = timings_ != nullptr;
         try {
@@ -861,7 +941,11 @@ bool Engine::start_step(Step& step) {
         {"capability",
          {{"id", resolved.capability->id}, {"version", to_string(resolved.capability->version)}}},
         {"module", {{"name", manifest.name}, {"version", to_string(manifest.version)}}},
-        {"parameters", resolved.parameters}};
+        {"parameters", resolved.parameters},
+        {"directories",
+         {{"base", path_to_utf8(base_dir_)},
+          {"work", path_to_utf8(work_directory(work_root_, resolved.id))},
+          {"work_root", path_to_utf8(work_root_)}}}};
     const TimeBase& time = workflow_.config.time;
     const json initialize = {
         {"pmp_version", kPmpVersion},
@@ -1398,6 +1482,7 @@ std::optional<Error> Engine::finish(WorkflowState final_state, std::optional<Err
         }
         const Clock::time_point tearing_down = Clock::now();
         teardown();
+        remove_temporary_work_root();
         const Clock::time_point torn_down = Clock::now();
         metrics_.set_run_part(RunPart::teardown, to_nanoseconds(torn_down - tearing_down));
         trace_span("run", "teardown", tearing_down, torn_down);

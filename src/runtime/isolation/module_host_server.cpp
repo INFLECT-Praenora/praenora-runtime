@@ -193,7 +193,9 @@ const void* PRAENORA_CALL host_get_service(void*, const char* name, std::size_t 
         // The lookup goes unreported.
     }
     // Timed with its report to the runtime, which the module waits for.
-    state.timing->add_lookup(service, major, start, Clock::now(), table != nullptr,
+    const Clock::time_point end = Clock::now();
+    leave_out_of_open_call(start, end);
+    state.timing->add_lookup(service, major, start, end, table != nullptr,
                              CurrentCall::current() != state.timing.get());
     return table;
 }
@@ -457,7 +459,9 @@ private:
     bool quiet_ = false;
 };
 
-void apply_sandbox(const ModuleManifest& manifest, const std::string& directory) {
+// `work_directory`: the step's work directory, below which writes are allowed too; empty: none.
+void apply_sandbox(const ModuleManifest& manifest, const std::string& directory,
+                   const std::string& work_directory) {
     const auto unavailable = [&manifest](const std::string& what, const std::string& system) {
         SourceLocation location;
         location.file = path_to_utf8(manifest.manifest_path);
@@ -475,7 +479,7 @@ void apply_sandbox(const ModuleManifest& manifest, const std::string& directory)
     std::optional<std::string> problem;
     {
         const QuietStandardError quiet;
-        problem = apply_restricted_profile(directory);
+        problem = apply_restricted_profile(directory, work_directory);
     }
     if (problem) {
         throw unavailable("apply the restricted sandbox profile", *problem);
@@ -509,7 +513,9 @@ void serve_load(const Frame& frame) {
         // The sandbox profile first, before any provider or module library is loaded, so that
         // their static initializers run under it too.
         if (request.at("sandbox").get<std::string>() == "restricted") {
-            apply_sandbox(manifest, request.at("temporary_directory").get<std::string>());
+            const json& work = request.at("work_directory");
+            apply_sandbox(manifest, request.at("temporary_directory").get<std::string>(),
+                          work.is_string() ? work.get<std::string>() : std::string());
         }
         std::optional<std::string> expected;
         if (request.at("library_sha256").is_string()) {
