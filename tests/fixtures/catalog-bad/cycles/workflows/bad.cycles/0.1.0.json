@@ -1,0 +1,87 @@
+{
+  "kind": "workflow-definition",
+  "format_version": "0.1.0",
+  "name": "bad.cycles",
+  "version": "0.1.0",
+  "status": "stable",
+  "summary": "Four cycles: two that share the steps a and b, one entered from outside (e), and a step that feeds itself.",
+  "steps": {
+    "a": {
+      "capability": "test.join",
+      "capability_version": "0.1.0"
+    },
+    "b": {
+      "capability": "test.join",
+      "capability_version": "0.1.0"
+    },
+    "c": {
+      "capability": "test.join",
+      "capability_version": "0.1.0"
+    },
+    "e": {
+      "capability": "test.join",
+      "capability_version": "0.1.0"
+    },
+    "f": {
+      "capability": "test.join",
+      "capability_version": "0.1.0"
+    },
+    "g": {
+      "capability": "test.join",
+      "capability_version": "0.1.0"
+    },
+    "h": {
+      "capability": "test.join",
+      "capability_version": "0.1.0"
+    }
+  },
+  "connections": [
+    {
+      "from": "a.out",
+      "to": "b.in_a"
+    },
+    {
+      "from": "b.out",
+      "to": "a.in_a"
+    },
+    {
+      "from": "b.out",
+      "to": "c.in_a"
+    },
+    {
+      "from": "c.out",
+      "to": "a.in_b"
+    },
+    {
+      "from": "e.out",
+      "to": "g.in_a"
+    },
+    {
+      "from": "g.out",
+      "to": "f.in_a"
+    },
+    {
+      "from": "f.out",
+      "to": "g.in_b"
+    },
+    {
+      "from": "f.out",
+      "to": "e.in_a",
+      "delay": 1
+    },
+    {
+      "from": "h.out",
+      "to": "h.in_a"
+    },
+    {
+      "from": "c.out",
+      "to": "outputs.result"
+    }
+  ],
+  "outputs": {
+    "result": {
+      "type": "test.blob",
+      "type_version": "0.1.0"
+    }
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "kind": "workflow-definition",
+  "format_version": "0.1.0",
+  "name": "bad.unknown-capability",
+  "version": "0.1.0",
+  "status": "stable",
+  "summary": "The catalog lacks the capability of step u; the rules that do not depend on its ports are broken too.",
+  "inputs": {
+    "source": {
+      "type": "test.blob",
+      "type_version": "0.1.0"
+    },
+    "other": {
+      "type": "pmp.observation-batch",
+      "type_version": "0.1.0"
+    }
+  },
+  "steps": {
+    "k": {
+      "capability": "test.echo",
+      "capability_version": "0.1.0"
+    },
+    "m": {
+      "capability": "test.echo",
+      "capability_version": "0.1.0"
+    },
+    "r": {
+      "capability": "test.require",
+      "capability_version": "0.1.0"
+    },
+    "u": {
+      "capability": "test.nothing",
+      "capability_version": "0.1.0"
+    }
+  },
+  "connections": [
+    {
+      "from": "inputs.source",
+      "to": "u.in"
+    },
+    {
+      "from": "inputs.other",
+      "to": "u.in"
+    },
+    {
+      "from": "u.out",
+      "to": "r.in",
+      "delay": 1
+    },
+    {
+      "from": "u.out",
+      "to": "outputs.result",
+      "delay": 1
+    },
+    {
+      "from": "u.aux",
+      "to": "k.input"
+    },
+    {
+      "from": "k.out",
+      "to": "u.more"
+    },
+    {
+      "from": "r.out",
+      "to": "u.prior",
+      "delay": 1
+    },
+    {
+      "from": "u.side",
+      "to": "m.in"
+    },
+    {
+      "from": "m.in",
+      "to": "u.back"
+    }
+  ],
+  "outputs": {
+    "result": {
+      "type": "test.blob",
+      "type_version": "0.1.0"
+    }
+  }
+}
