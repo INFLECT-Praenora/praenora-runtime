@@ -4,7 +4,7 @@
   "module": {
     "name": "@PRAENORA_MODULE_NAME@",
     "version": "@PRAENORA_MODULE_VERSION@",
-    "summary": "Test fixture: blocks (in invoke, finalize or destroy) until test.gate opens."
+    "summary": "Test fixture: blocks, in the call that hang names, until test.gate opens."
   },
   "abi": { "major": @PRAENORA_ABI_MAJOR@, "minor": @PRAENORA_ABI_MINOR@ },
   "pmp_version": "@PRAENORA_PMP_VERSION@",
@@ -16,7 +16,10 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
-      "hang": { "enum": ["invoke", "finalize", "destroy", "none"], "default": "invoke" },
+      "hang": {
+        "enum": ["initialize", "invoke", "finalize", "destroy", "none"],
+        "default": "invoke"
+      },
       "without_gate": { "enum": ["fail", "block"], "default": "fail" }
     },
     "additionalProperties": false

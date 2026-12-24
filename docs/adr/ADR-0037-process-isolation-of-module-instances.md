@@ -347,10 +347,13 @@ The specification is [process-isolation.md](../specs/process-isolation.md).
   timeout, which bounds `create` and `initialize` too, made a step fail in `create`. The fixture
   module `converting-module` gets the parameter `convert_in` (`initialize`, the default, or
   `invoke`), so that the test of a long `antimony` translation runs it in the first invoke, under
-  a short invoke deadline, while the lifecycle timeout keeps its default; the test of a module host
-  that does not exit after `destroy` waits 1 s instead of 200 ms; and the margins of the tests of
-  a crash as the grace ends (a grace of 1.5 s, with the crash's record held 4 s) and of stops and
-  deadlines (5 s, with the module sleeping 20 s) are wider.
+  a short invoke deadline, while the lifecycle timeout keeps its default. The exceptions are the
+  tests, in a module host, of an `initialize` and of a `finalize` or `destroy` that never returns
+  (`fx-hang`): only the lifecycle timeout can end those calls, so they set it to 3 s and to 1 s,
+  long enough for `create`. The test of a module host that does not exit after `destroy` waits 1 s
+  instead of 200 ms; and the margins of the tests of a crash as the grace ends (a grace of 1.5 s,
+  with the crash's record held 4 s) and of stops and deadlines (5 s, with the module sleeping 20 s)
+  are wider.
 - Later: [ADR-0043](ADR-0043-otlp-export-of-metrics-and-logs.md) gives the attribute keys of the
   logs the prefix `praenora.`; a provider's records cross the channel with the keys its module
   host's provider host wrote (`praenora.provider`, and for `provider.loaded` `praenora.event` and

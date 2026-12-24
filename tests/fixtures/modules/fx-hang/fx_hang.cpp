@@ -1,15 +1,16 @@
 // fx-hang: blocks, ignoring cancellation, until the test-only service test.gate (major 0) reports
-// open. Its parameter `hang` says where it blocks: in "invoke" (the default), which then returns
-// {"outputs":{"out":{"data":{}}}}; in "finalize"; in "destroy" (the instance's destructor); or
-// "none", which never blocks. Without that service invoke fails with UNSUPPORTED when it would
-// block, and finalize and destroy return at once; with the parameter `without_gate` "block"
-// (default "fail") they block for good instead, never looking at cancellation (a module host offers
-// no test.gate). Lifecycle and engine tests use it to make an instance unresponsive and then
-// release its thread. Its manifest declares diagnostics (the adapter's default, {}), so tests can
-// check that nobody asks an unresponsive instance for them, and the default concurrency "module",
-// which it checks: an invoke or finalize that starts while another invoke, finalize or destroy of
-// the library is running fails with FAILED ("entered while another call into the library was
-// running"), so tests see calls that overlap.
+// open. Its parameter `hang` says where it blocks: in "initialize"; in "invoke" (the default),
+// which then returns {"outputs":{"out":{"data":{}}}}; in "finalize"; in "destroy" (the instance's
+// destructor); or "none", which never blocks. Without that service initialize and invoke fail with
+// UNSUPPORTED when they would block, and finalize and destroy return at once; with the parameter
+// `without_gate` "block" (default "fail") they block for good instead, never looking at
+// cancellation (a module host offers no test.gate). Lifecycle and engine tests use it to make an
+// instance unresponsive and then release its thread. Its manifest declares diagnostics (the
+// adapter's default, {}), so tests can check that nobody asks an unresponsive instance for them,
+// and the default concurrency "module", which it checks: an initialize, invoke or finalize that
+// starts while another initialize, invoke, finalize or destroy of the library is running fails
+// with FAILED ("entered while another call into the library was running"), so tests see calls that
+// overlap.
 #include <praenora/sdk/module.hpp>
 
 #include "test_gate.h"
@@ -65,13 +66,19 @@ public:
         }
     }
 
+    void initialize(const sdk::InitializeContext&) override {
+        const Running running;
+        running.check("initialize");
+        if (hang_ == "initialize") {
+            wait_or_fail();
+        }
+    }
+
     std::string invoke(std::string_view) override {
         const Running running;
         running.check("invoke");
-        if (hang_ == "invoke" && !wait_for_gate()) {
-            block_without_gate();
-            throw sdk::Error(PRAENORA_STATUS_UNSUPPORTED,
-                             "fx-hang: the host offers no test.gate service (major 0)");
+        if (hang_ == "invoke") {
+            wait_or_fail();
         }
         return R"({"outputs":{"out":{"data":{}}}})";
     }
@@ -89,6 +96,16 @@ private:
     void block_without_gate() const {
         while (block_without_gate_) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+
+    // Blocks until the gate is open; without a gate it blocks for good or fails the call, as
+    // without_gate says.
+    void wait_or_fail() const {
+        if (!wait_for_gate()) {
+            block_without_gate();
+            throw sdk::Error(PRAENORA_STATUS_UNSUPPORTED,
+                             "fx-hang: the host offers no test.gate service (major 0)");
         }
     }
 
@@ -133,10 +150,10 @@ private:
             return;
         }
         const nlohmann::json& hang = parameters->at("hang");
-        if (!hang.is_string() ||
-            (hang != "invoke" && hang != "finalize" && hang != "destroy" && hang != "none")) {
+        if (!hang.is_string() || (hang != "initialize" && hang != "invoke" && hang != "finalize" &&
+                                  hang != "destroy" && hang != "none")) {
             throw sdk::Error(PRAENORA_STATUS_INVALID_ARGUMENT,
-                             "fx-hang: hang must be invoke, finalize, destroy or none");
+                             "fx-hang: hang must be initialize, invoke, finalize, destroy or none");
         }
         hang_ = hang.get<std::string>();
     }

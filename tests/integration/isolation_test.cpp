@@ -3,13 +3,14 @@
 // fixture modules and the test catalog: the outputs, message trace and run-record reproducibility
 // section of the runtime's process; a module host of its own for each step; a crash mid-run that
 // fails its step while the other steps end normally; a crash at load; a call that never returns,
-// whose module host is killed and whose library runs again at once; a finalize or destroy of the
-// teardown that never returns, killed the same way and its step's last error; a stop during a
-// call and during a load, which end the run as stopped; a Ctrl+C that reaches the runtime only;
-// `validate --load` in a module host, with the codes and locations of the runtime's process; the
-// copies of a model-files input, which a step in a module host reads, under the restricted profile
-// too; and the run record's isolation, the override, and the status's crashed state. Each test
-// that starts module hosts checks that none is left.
+// whose module host is killed and whose library runs again at once; an initialize that never
+// returns, killed the same way; a finalize or destroy of the teardown that never returns, killed
+// the same way and its step's last error; a stop during a call and during a load, which end the
+// run as stopped; a Ctrl+C that reaches the runtime only; `validate --load` in a module host, with
+// the codes and locations of the runtime's process; the copies of a model-files input, which a
+// step in a module host reads, under the restricted profile too; and the run record's isolation,
+// the override, and the status's crashed state. Each test that starts module hosts checks that
+// none is left.
 #include <praenora/runtime/error.hpp>
 #include <praenora/runtime/options.hpp>
 #include <praenora/runtime/runtime.hpp>
@@ -727,6 +728,57 @@ TEST(IsolationRun, ACallThatNeverReturnsIsKilledAndItsLibraryRunsAgainAtOnce) {
         EXPECT_LT(Clock::now() - start, std::chrono::seconds(10));
     }
     first->close();
+    expect_module_hosts_gone(log);
+}
+
+// An initialize that never returns and never polls is killed with its module host too, and the
+// error names that call: MODULE_UNRESPONSIVE, phase initialize, with the lifecycle timeout, the one
+// that the call was given. That timeout bounds create as well, which a sanitizer or a loaded
+// machine makes take longer, so it is seconds; the hang never ends, so nothing but the kill ends
+// the run.
+TEST(IsolationRun, AnInitializeThatNeverReturnsIsKilled) {
+    ScratchDir dir;
+    const fs::path log = dir.path() / "run.log";
+    const Runtime runtime(options_logging_to(log));
+    const std::string config =
+        write_config(dir.path(), "test.single",
+                     "run:\n  ticks: 1\n  timeouts: { lifecycle: 3s, cancel_grace: 200ms }\n"
+                     "  isolation: { mode: process }\n",
+                     step("a", "fx-hang", "{ hang: initialize, without_gate: block }"));
+    const auto workflow = runtime.open(config, {});
+    const Error error = error_of([&] { workflow->run(); });
+    EXPECT_EQ(error.code(), ErrorCode::MODULE_UNRESPONSIVE) << error.what();
+    EXPECT_TRUE(contains(error.what(), "step 'a' (module fx-hang@0.1.0): initialize did not return "
+                                       "within its timeout of 3s and the cancellation grace of "
+                                       "200ms"))
+        << error.what();
+    EXPECT_TRUE(contains(error.what(), "its module host was terminated")) << error.what();
+    // No cause, since the call never returned, and no diagnostics, since an unresponsive instance
+    // is never called again.
+    EXPECT_EQ(json::parse(error.details_json()), json({{"step", "a"},
+                                                       {"module", "fx-hang@0.1.0"},
+                                                       {"phase", "initialize"},
+                                                       {"terminated", true}}));
+    // The error's timeout is the phase's; this record has the one that was waited for.
+    EXPECT_EQ(event_bodies(log, "module.a", "call.deadline"),
+              (std::vector<std::string>{
+                  "initialize did not return within 3 s; cancellation requested"}));
+
+    const StatusSnapshot status = workflow->status();
+    EXPECT_EQ(status.state, WorkflowState::failed);
+    EXPECT_EQ(status.health, Health::unhealthy);
+    EXPECT_EQ(status.ticks_completed, 0u);
+    const praenora::StepStatus& a = step_status(status, "a");
+    EXPECT_EQ(a.state, StepState::unresponsive);
+    EXPECT_EQ(a.invocations, 0u);
+    ASSERT_TRUE(a.timings.create.has_value());
+    EXPECT_EQ(a.timings.create->outcome, "succeeded");
+    ASSERT_TRUE(a.timings.initialize.has_value());
+    EXPECT_EQ(a.timings.initialize->outcome, "unresponsive");
+
+    EXPECT_TRUE(has_event(log, "module.a", "instance.unresponsive"));
+    EXPECT_TRUE(has_event(log, "module.a", "module_host.terminated"));
+    EXPECT_FALSE(has_event(log, "module.a", "module_host.crashed"));
     expect_module_hosts_gone(log);
 }
 
