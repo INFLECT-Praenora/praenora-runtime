@@ -45,6 +45,16 @@ using nlohmann::json;
 
 namespace {
 
+// The failure of a call that cannot go on because of `first`, an error of `report`: its code and
+// location, the message "<what>: N error(s)" (every error of the report, warnings not counted) and
+// the report as the details. The message repeats no problem, so that a caller that shows the report
+// and then the message, as the praenora tool does, shows each problem once.
+Error failure_with_report(const std::string& what, const Diagnostic& first,
+                          const ValidationReport& report) {
+    return Error(first.code, what + ": " + std::to_string(report.error_count()) + " error(s)",
+                 first.location, report.to_json());
+}
+
 std::string identity(const std::string& name, const detail::SemVer& version) {
     return name + "@" + detail::to_string(version);
 }
@@ -696,10 +706,8 @@ std::string Runtime::graph(const GraphRequest& request) const {
         for (const Diagnostic& diagnostic : report.diagnostics) {
             if (diagnostic.severity == Severity::error &&
                 (!config || diagnostic.location.pointer.compare(0, 9, "/workflow") == 0)) {
-                throw Error(diagnostic.code,
-                            "cannot tell which workflow the configuration pins: " +
-                                diagnostic.message,
-                            diagnostic.location, report.to_json());
+                throw failure_with_report("cannot tell which workflow the configuration pins",
+                                          diagnostic, report);
             }
         }
         if (!config) {
@@ -716,12 +724,12 @@ std::string Runtime::graph(const GraphRequest& request) const {
                         detail::locate(config->document, "/workflow"));
         }
     }
-    // An invalid definition: every problem, located in its catalog entry, in the details. Each
-    // problem's message already names the workflow ("workflow <name>@<version>: ...").
+    // An invalid definition: every problem, located in its catalog entry, in the details.
     const ValidationReport problems = detail::validate_graph(*definition, catalog);
     if (const Diagnostic* first = problems.first_error()) {
-        throw Error(first->code, "invalid workflow definition: " + first->message, first->location,
-                    problems.to_json());
+        throw failure_with_report("invalid workflow definition " +
+                                      identity(definition->name, definition->version),
+                                  *first, problems);
     }
     return detail::export_graph(*definition, catalog, request.format);
 }
@@ -821,10 +829,7 @@ std::unique_ptr<Workflow> Runtime::open(const std::string& config_path,
             throw Error(ErrorCode::INTERNAL, "workflow validation failed without an error",
                         SourceLocation{}, report.to_json());
         }
-        throw Error(first->code,
-                    "workflow validation failed: " + std::to_string(report.error_count()) +
-                        " error(s)",
-                    first->location, report.to_json());
+        throw failure_with_report("workflow validation failed", *first, report);
     }
     const LogOptions logging = impl_->run_logging(workflow->config, options);
     if (const std::optional<fs::path>& dir = workflow->config.output_dir) {

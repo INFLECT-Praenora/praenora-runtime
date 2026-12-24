@@ -170,8 +170,10 @@ Every failure of the runtime raises `praenora.runtime.PraenoraError`, with the a
 `validate()`, `validate_document()` and `check_module()` raise when what they check fails, as the
 tool exits with an error: the error carries the first problem's code and location, and `details`
 holds the whole report, a validation report (`{"ok": False, "diagnostics": [...]}`) or the check
-report. `Workflow(...)` raises the same way when the configuration is invalid. Each diagnostic of a
-validation report has the keys of the tool's `--json` diagnostics: `severity`, `code`, `name`,
+report. `Workflow(...)` raises the same way when the configuration is invalid, and `graph()` when
+the workflow definition is invalid, or the configuration cannot be read or does not say which
+definition it pins. The message only counts the errors of a validation report; what they are is in
+`details`. Each diagnostic of a validation report has the keys of the tool's `--json` diagnostics: `severity`, `code`, `name`,
 `category`, `message`, `location` and, when set, `step`, `module` and `details`. A
 `SERVICE_UNAVAILABLE` diagnostic (code 407, category `compatibility`), for a service that a module
 requires and no usable provider offers, has the details `{"service", "major", "minor",

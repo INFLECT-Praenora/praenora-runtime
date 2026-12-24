@@ -138,7 +138,8 @@ definition's inputs and outputs and its capabilities' ports name MUST be in the 
   ids and versions of message types, whether or not the catalog has them, so an unknown message type
   can also be reported as a mismatch at each connection that carries it. `praenora graph` validates
   the graph only; it looks the message types up to export an AsyncAPI document, not otherwise.
-- A run, and `praenora graph`, refuse a definition that breaks any rule, with its first error.
+- A run, and `praenora graph`, refuse a definition that breaks any rule, with the code and location
+  of the first error of the validation report and the whole report in the error's details.
 
 ## Schedule
 
