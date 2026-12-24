@@ -429,6 +429,22 @@ class GraphTest(unittest.TestCase):
             pr.graph(workflow="no.such-workflow@0.1.0")
         self.assertEqual(caught.exception.name, "WORKFLOW_NOT_FOUND")
 
+    def test_graph_of_an_invalid_definition(self):
+        # The first problem's code and location, a message that counts the problems and repeats
+        # none, and every problem in the details.
+        name = "bad.fan-in-and-output-unconnected"
+        catalog = FIXTURES / "catalog-bad" / "fan-in-and-output-unconnected"
+        with self.assertRaises(pr.PraenoraError) as caught:
+            pr.graph(workflow=f"{name}@0.1.0", catalog_paths=[TEST_CATALOG, catalog])
+        error = caught.exception
+        self.assertEqual((error.name, error.message),
+                         ("GRAPH_INVALID", f"invalid workflow definition {name}@0.1.0: 2 error(s)"))
+        self.assertEqual(pathlib.Path(error.location["file"]),
+                         catalog / "workflows" / name / "0.1.0.json")
+        self.assertEqual(error.location["pointer"], "/connections/1/to")
+        self.assertEqual([diagnostic["name"] for diagnostic in error.details["diagnostics"]],
+                         ["GRAPH_INVALID", "PORT_UNCONNECTED"])
+
 
 class CatalogTest(unittest.TestCase):
     def test_catalog_and_schemas(self):

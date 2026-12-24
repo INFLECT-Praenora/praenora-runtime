@@ -517,9 +517,9 @@ TEST(Api, GraphOfAWorkflowOrAConfiguration) {
 }
 
 TEST(Api, GraphOfAnInvalidDefinitionFailsWithItsFirstError) {
-    // Two problems: the failure is the first of them, located where it was found; the details
-    // hold both, in the order they were found. The failure names the definition once, in the
-    // problem's own prefix.
+    // Two problems: the failure has the code and location of the first of them; the details hold
+    // both, in the order they were found. The message names the definition and counts the
+    // problems; it repeats none of them.
     RuntimeOptions options = fixture_options();
     options.catalog_paths.push_back(
         utf8(praenora::test::fixture_path("catalog-bad/fan-in-and-output-unconnected")));
@@ -533,12 +533,64 @@ TEST(Api, GraphOfAnInvalidDefinitionFailsWithItsFirstError) {
     EXPECT_EQ(diagnostics[0].at("name"), "GRAPH_INVALID");
     EXPECT_EQ(diagnostics[1].at("name"), "PORT_UNCONNECTED");
     EXPECT_EQ(invalid.code(), ErrorCode::GRAPH_INVALID);
-    const std::string first = diagnostics[0].at("message").get<std::string>();
-    EXPECT_EQ(first.rfind("workflow bad.fan-in-and-output-unconnected@0.1.0: ", 0), 0u) << first;
-    EXPECT_EQ(std::string(invalid.what()), "invalid workflow definition: " + first);
+    EXPECT_EQ(std::string(invalid.what()),
+              "invalid workflow definition bad.fan-in-and-output-unconnected@0.1.0: 2 error(s)");
     EXPECT_EQ(invalid.location().pointer, "/connections/1/to");
     EXPECT_EQ(invalid.location().line, diagnostics[0].at("location").at("line"));
     EXPECT_EQ(invalid.location().column, diagnostics[0].at("location").at("column"));
+}
+
+TEST(Api, GraphOfAConfigurationWithoutAUsablePinFailsWithItsFirstError) {
+    // A configuration that cannot be read, or whose pin cannot be used: the failure has the code
+    // and location of the first error that says so; the message counts the errors of the report
+    // in the details, those elsewhere in the configuration included, and repeats none.
+    ScratchDir dir;
+    const Runtime runtime(fixture_options());
+    const auto graph_error = [&](const fs::path& file) {
+        praenora::GraphRequest request;
+        request.config_path = utf8(file);
+        return error_of([&] { runtime.graph(request); });
+    };
+    const std::string message = "cannot tell which workflow the configuration pins: ";
+
+    // There is no such file.
+    const Error missing = graph_error(dir.path() / "missing.yaml");
+    EXPECT_EQ(missing.code(), ErrorCode::IO_ERROR);
+    EXPECT_EQ(std::string(missing.what()), message + "1 error(s)");
+    EXPECT_EQ(fs::path(praenora::test::utf8_path(missing.location().file)),
+              dir.path() / "missing.yaml");
+    json diagnostics = json::parse(missing.details_json()).at("diagnostics");
+    ASSERT_EQ(diagnostics.size(), 1u) << diagnostics.dump();
+    EXPECT_EQ(diagnostics[0].at("name"), "IO_ERROR");
+
+    // It does not satisfy the schema, although its workflow section does.
+    const fs::path file = dir.path() / "workflow.yaml";
+    write_text_file(file, "kind: workflow-config\n"
+                          "format_version: \"0.1.0\"\n"
+                          "workflow: { name: test.single, version: \"0.1.0\" }\n"
+                          "run: { ticks: 1, unknown: 1 }\n"
+                          "steps: {}\n");
+    const Error unreadable = graph_error(file);
+    diagnostics = json::parse(unreadable.details_json()).at("diagnostics");
+    ASSERT_EQ(diagnostics.size(), 1u) << diagnostics.dump();
+    EXPECT_EQ(unreadable.code(), ErrorCode::SCHEMA_VIOLATION);
+    EXPECT_EQ(std::string(unreadable.what()), message + "1 error(s)");
+    EXPECT_EQ(unreadable.location().pointer, "/run/unknown");
+
+    // It satisfies the schema, but its pin is no usable version; it also lacks run.ticks.
+    write_text_file(file, "kind: workflow-config\n"
+                          "format_version: \"0.1.0\"\n"
+                          "workflow: { name: test.single, version: \"99999999999999999999.0.0\" }\n"
+                          "steps:\n" +
+                              step("a", "fx-echo"));
+    const Error unusable = graph_error(file);
+    diagnostics = json::parse(unusable.details_json()).at("diagnostics");
+    ASSERT_EQ(diagnostics.size(), 2u) << diagnostics.dump();
+    EXPECT_EQ(diagnostics[1].at("location").at("pointer"), "/run/ticks");
+    EXPECT_EQ(unusable.code(), ErrorCode::CONFIG_INVALID);
+    EXPECT_EQ(std::string(unusable.what()), message + "2 error(s)");
+    EXPECT_EQ(unusable.location().pointer, "/workflow/version");
+    EXPECT_EQ(unusable.location().line, 3);
 }
 
 TEST(Api, WorkflowNamesItsOutputDirectory) {
