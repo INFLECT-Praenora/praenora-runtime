@@ -263,7 +263,13 @@ std::unique_ptr<ChildModule> ChildModule::start(const ModuleManifest& manifest,
     }
     ChildProcess::Started started;
     try {
-        started = ChildProcess::start(*executable, {std::to_string(current_process_id())});
+        // The module host is told its directory as it starts, not with its load: it removes it when
+        // this process is gone, however early that is.
+        std::vector<std::string> arguments = {std::to_string(current_process_id())};
+        if (temporary_directory) {
+            arguments.push_back(temporary_directory->path());
+        }
+        started = ChildProcess::start(*executable, arguments);
     } catch (const Error& error) {
         json details = json::parse(error.details_json(), nullptr, false);
         throw unavailable("spawn", error.what(), details.is_object() ? details : json::object());
@@ -399,8 +405,6 @@ ChildModule::Loaded ChildModule::load(const ModuleManifest& manifest) {
                     {"providers", providers_of(settings_.providers)},
                     {"share_compiled_models", settings_.share_compiled_models},
                     {"sandbox", std::string(sandbox_profile_name(settings_.sandbox))},
-                    {"temporary_directory",
-                     temporary_directory_ ? json(temporary_directory_->path()) : json(nullptr)},
                     {"work_directory", settings_.work_directory.empty()
                                            ? json(nullptr)
                                            : json(settings_.work_directory)},

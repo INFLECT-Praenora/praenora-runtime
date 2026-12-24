@@ -72,9 +72,10 @@ struct ChildSettings {
     bool share_compiled_models = false;
     // The sandbox profile the module host applies to itself before it loads any provider or
     // module library (isolation/sandbox.hpp): restricted gives it a private temporary directory,
-    // which its TMPDIR names and which is removed once it has ended. A restricted profile that
-    // cannot be made or applied (off macOS, or in a process that runs in a sandbox already) fails
-    // the load with MODULE_HOST_UNAVAILABLE, details.reason "sandbox", with the system's text.
+    // which its TMPDIR names and which is removed once it has ended, or by the module host itself
+    // when this process is gone. A restricted profile that cannot be made or applied (off macOS, or
+    // in a process that runs in a sandbox already) fails the load with MODULE_HOST_UNAVAILABLE,
+    // details.reason "sandbox", with the system's text.
     SandboxProfile sandbox = SandboxProfile::none;
     // The step's work directory (docs/specs/protocol.md#create-document), its real path with
     // symlinks resolved, UTF-8; empty: none. The load request sends it to the module host, whose

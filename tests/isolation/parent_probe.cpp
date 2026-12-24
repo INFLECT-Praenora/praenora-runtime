@@ -1,10 +1,13 @@
-// The program of Isolation.AModuleHostWhoseRuntimeDiesEnds: it starts a module host for fx-slow,
-// creates and initializes an instance there, writes the module host's process id as a line to its
-// own descriptor 3, and then invokes the instance with a call that sleeps for a minute without
-// looking at cancellation. The test kills this program meanwhile; the module host must then end on
-// its own.
+// The program of the tests that kill a runtime (runtime_death_test.cpp): it starts a module host
+// for fx-slow, under the sandbox profile its argument names ("none" or "restricted"), creates and
+// initializes an instance there, writes the module host's process id as a line to its own
+// descriptor 3, and then invokes the instance with a call that sleeps for a minute without looking
+// at cancellation. The test kills this program meanwhile; the module host must then end on its own,
+// and remove its temporary directory if it has one.
 #include "discovery/manifest.hpp"
 #include "instance/module_instance.hpp"
+#include "isolation/child_settings.hpp"
+#include "isolation/sandbox.hpp"
 #include "loader/loaded_module.hpp"
 
 #include "instance_fixtures.hpp"
@@ -17,11 +20,19 @@
 #include <exception>
 #include <string>
 
-int main() {
+int main(int argc, char** argv) {
     using praenora::detail::CallOutcome;
+    const auto profile =
+        praenora::detail::sandbox_profile_from_name(argc == 2 ? argv[1] : std::string());
+    if (!profile) {
+        std::fputs("parent probe: its argument is a sandbox profile\n", stderr);
+        return 1;
+    }
     try {
+        praenora::detail::ChildSettings settings;
+        settings.sandbox = *profile;
         const auto module = praenora::detail::LoadedModule::load_in_child(
-            praenora::detail::load_manifest(praenora::test::fixture_manifest("fx-slow")), {});
+            praenora::detail::load_manifest(praenora::test::fixture_manifest("fx-slow")), settings);
         praenora::detail::InstanceOptions options;
         options.step = "s";
         options.invoke_timeout = std::chrono::seconds(120);

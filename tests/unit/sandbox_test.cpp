@@ -139,6 +139,20 @@ TEST(Sandbox, APrivateTemporaryDirectoryIsTheModuleHostsOwnAndIsRemoved) {
     EXPECT_FALSE(fs::exists(path, ec)) << path;
 }
 
+// A module host whose channel to the runtime breaks removes its directory itself, and a runtime
+// that is still alive then removes it too: the second removal finds nothing, which is no problem.
+TEST(Sandbox, APrivateTemporaryDirectoryThatIsGoneAlreadyIsNoProblem) {
+    std::string problem;
+    std::optional<PrivateTemporaryDirectory> directory = PrivateTemporaryDirectory::make(problem);
+    ASSERT_TRUE(directory.has_value()) << problem;
+    const fs::path path = praenora::detail::path_from_utf8(directory->path());
+    std::ofstream(path / "file") << "written";
+    EXPECT_EQ(praenora::detail::remove_private_directory(directory->path()), std::nullopt);
+    std::error_code ec;
+    EXPECT_FALSE(fs::exists(path, ec)) << path;
+    EXPECT_EQ(directory->remove(), std::nullopt);
+}
+
 // A module in the directory may take every right away from what it made in it: a directory of
 // mode 000 that holds a file, below another of mode 000. Removal gives the owner its rights back
 // first, never through a symbolic link (one to a directory outside keeps that directory's mode),

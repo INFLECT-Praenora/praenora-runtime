@@ -155,6 +155,14 @@ the `href` pattern, at its limit of 4096 characters and with line breaks, ran wi
 MSVC's regular expressions too; on Windows, four of this change's tests skip: two need symbolic
 links, and two a file name with a backslash.
 
+The removal of a module host's temporary directory when its runtime is gone
+([ADR-0053](adr/ADR-0053-module-host-removes-its-temporary-directory.md)) is verified on Linux
+x86-64 with GCC 13.3, in the `ci-linux-x64-release` preset, by tests that play the runtime and give
+the module host such a directory. Not yet verified: on macOS, the only platform whose runtime gives
+it one, that a restricted module host removes it under its sandbox profile when its runtime is
+killed (`Isolation.AModuleHostWhoseRuntimeIsKilledLeavesNoTemporaryDirectory`, which skips
+elsewhere).
+
 ## Common to every platform
 
 - **Compilers.** C++17 without extensions and C99. Configuration stops below GCC 9, Clang 10,

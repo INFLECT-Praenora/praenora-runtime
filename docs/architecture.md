@@ -377,8 +377,10 @@ module instance in a module host, a process of its own
   sandbox profile to itself (`src/runtime/isolation/sandbox.hpp`, `sandbox_init()`) at the start of
   its load, before any provider or module library: its own process gets no network, no new processes
   and no writes but in the step's work directory and in a temporary directory of its own, which the
-  runtime makes and, once the module host has ended, removes. It limits a module; it is no boundary
-  against one meant to do harm
+  runtime makes and, once the module host has ended, removes; when the runtime is gone, the module
+  host removes it before it ends
+  ([ADR-0053](adr/ADR-0053-module-host-removes-its-temporary-directory.md)). It limits a module; it
+  is no boundary against one meant to do harm
   ([ADR-0039](adr/ADR-0039-restricted-sandbox-profile-for-module-hosts.md)).
 - **Same results.** The outputs, the message trace and the fingerprint do not depend on where a
   module runs, on whether its module host shares compiled models, or on its sandbox profile; the
