@@ -9,6 +9,7 @@
 //   - std::bad_alloc: RESOURCE_EXHAUSTED;
 //   - any other std::exception: INTERNAL, with what() as the message;
 //   - anything else: INTERNAL.
+// diagnostics() has no error sink: an exception there becomes the status alone.
 // When a sink refuses a write, the call stops and returns the sink's status. create() fails with
 // INVALID_ARGUMENT when an argument is NULL, and with UNSUPPORTED when the host API belongs to
 // another ABI major or is too short to hold its fixed fields. The adapter itself needs none of
