@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -47,6 +48,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -70,6 +72,15 @@ constexpr int kChannelDescriptor = 3;
 constexpr int kExitDone = 0;
 constexpr int kExitBroken = 3;
 
+// How end_process() removes the module host's temporary directory: how often it tries again while
+// something is left, how long it waits before each new try, and the seconds after which the system
+// ends the process, however far the removal has come. The last is longer than a runtime that is
+// still alive waits for a module host whose channel has ended (kEndGrace, child_module.cpp): that
+// runtime kills this process then, and removes the directory itself.
+constexpr int kRemovalRetries = 50;
+constexpr std::chrono::milliseconds kRemovalPause{10};
+constexpr unsigned kRemovalLimitSeconds = 10;
+
 // The answer to one store request of a provider, which its thread waits for.
 struct StoreAnswer {
     bool done = false;
@@ -83,6 +94,9 @@ class StoreClient;
 // it is never destroyed.
 struct Server {
     Channel channel{kChannelDescriptor};
+    // The module host's own temporary directory (its second argument), which end_process()
+    // removes; empty without one. Set before any thread starts, read-only after it.
+    std::string temporary_directory;
     praenora_host_api api{};
     // The services offered here: those of the providers the load started, which the module's
     // manifest declares. Filled by the load, before the module's code runs; read-only after it.
@@ -120,6 +134,47 @@ struct Server {
 Server& server() {
     static Server* const state = new Server;
     return *state;
+}
+
+// Ends the process with `code`, whatever the module is doing: the runtime is gone, or the channel
+// is broken. A runtime that was killed removes nothing, so the module host's temporary directory,
+// if it has one, is removed first. (The answer to the runtime's request to exit does not come here:
+// that runtime is alive, and removes the directory itself.)
+//
+// The first thread that comes here removes the directory and ends the process; another one (the
+// call thread, whose result cannot be written) waits for that, or it would end the process in the
+// middle of the removal. The module's threads cannot be stopped safely (one may hold the
+// allocator's lock), so they run on, and what they write there meanwhile is removed by the same try
+// or another. What cannot be removed in time is left; nobody is there to be told.
+[[noreturn]] void end_process(int code) noexcept {
+    const std::string& directory = server().temporary_directory;
+    if (directory.empty()) {
+        std::_Exit(code);
+    }
+    static std::atomic<bool> ending{false};
+    if (ending.exchange(true)) {
+        for (;;) {
+            static_cast<void>(::pause());
+        }
+    }
+    // A runtime that is still alive learns of the end now, not after the removal.
+    server().channel.shut_down();
+    // A removal that hangs is ended by SIGALRM. A module may have a timer, a handler or a mask of
+    // its own for it: ignoring the signal first discards one that is pending.
+    static_cast<void>(::signal(SIGALRM, SIG_IGN));
+    static_cast<void>(::alarm(kRemovalLimitSeconds));
+    static_cast<void>(::signal(SIGALRM, SIG_DFL));
+    sigset_t alarm_signal;
+    static_cast<void>(sigemptyset(&alarm_signal));
+    static_cast<void>(sigaddset(&alarm_signal, SIGALRM));
+    static_cast<void>(::pthread_sigmask(SIG_UNBLOCK, &alarm_signal, nullptr));
+    // The module shares the runtime's standard output, whose reader may be gone with the runtime:
+    // what the module prints now must not end the process.
+    static_cast<void>(::signal(SIGPIPE, SIG_IGN));
+    for (int retry = 0; remove_private_directory(directory) && retry < kRemovalRetries; ++retry) {
+        std::this_thread::sleep_for(kRemovalPause);
+    }
+    std::_Exit(code);
 }
 
 bool send(FrameKind kind, std::uint64_t id, std::string payload) {
@@ -421,10 +476,6 @@ std::string dumped(const json& value) {
     return value.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
-// Applies the restricted profile, with `directory` (the module host's temporary directory, which
-// the runtime made) as the only place it may write to, besides /dev/null; TMPDIR names it from now
-// on, so std::filesystem::temp_directory_path() does too. Throws MODULE_HOST_UNAVAILABLE, details
-// {"reason": "sandbox", "system"}, located in the module's manifest, when it cannot be applied.
 // While it lives, this process's standard error goes to /dev/null: macOS's sandbox library writes
 // a line of its own there when sandbox_init() fails ("sandbox initialization failed: ..."), which
 // would reach the runtime's standard error, while the load's error says the same. It lives only
@@ -459,9 +510,16 @@ private:
     bool quiet_ = false;
 };
 
-// `work_directory`: the step's work directory, below which writes are allowed too; empty: none.
-void apply_sandbox(const ModuleManifest& manifest, const std::string& directory,
-                   const std::string& work_directory) {
+// Applies the restricted profile, with the module host's temporary directory, which the runtime
+// made, and `work_directory` (the step's work directory; empty: none) as the only places it may
+// write to, besides /dev/null; TMPDIR names the temporary directory from now on, so
+// std::filesystem::temp_directory_path() does too. Throws MODULE_HOST_UNAVAILABLE, details
+// {"reason": "sandbox", "system"}, located in the module's manifest, when it cannot be applied.
+void apply_sandbox(const ModuleManifest& manifest, const std::string& work_directory) {
+    const std::string& directory = server().temporary_directory;
+    if (directory.empty()) {
+        throw Error(ErrorCode::INTERNAL, "the module host was given no temporary directory");
+    }
     const auto unavailable = [&manifest](const std::string& what, const std::string& system) {
         SourceLocation location;
         location.file = path_to_utf8(manifest.manifest_path);
@@ -514,8 +572,7 @@ void serve_load(const Frame& frame) {
         // their static initializers run under it too.
         if (request.at("sandbox").get<std::string>() == "restricted") {
             const json& work = request.at("work_directory");
-            apply_sandbox(manifest, request.at("temporary_directory").get<std::string>(),
-                          work.is_string() ? work.get<std::string>() : std::string());
+            apply_sandbox(manifest, work.is_string() ? work.get<std::string>() : std::string());
         }
         std::optional<std::string> expected;
         if (request.at("library_sha256").is_string()) {
@@ -575,7 +632,7 @@ void serve_load(const Frame& frame) {
         payload = dumped(shortened);
     }
     if (!send(kind, frame.id, std::move(payload))) {
-        std::_Exit(kExitDone); // the runtime is gone
+        end_process(kExitDone); // the runtime is gone
     }
 }
 
@@ -605,7 +662,7 @@ void serve_call(const Frame& frame) {
     std::uint8_t cancelled = 0;
     if (!reader.u64(output_limit) || !reader.u64(error_limit) || !reader.i32(threshold) ||
         !reader.u8(cancelled)) {
-        std::_Exit(kExitBroken);
+        end_process(kExitBroken);
     }
     const std::string_view document = reader.rest();
     state.threshold.store(threshold);
@@ -678,7 +735,7 @@ void serve_call(const Frame& frame) {
                 }
                 break;
             default:
-                std::_Exit(kExitBroken);
+                end_process(kExitBroken);
             }
         }
     }
@@ -690,7 +747,7 @@ void serve_call(const Frame& frame) {
     send_timing(frame.id, timing);
     if (!send(FrameKind::result, frame.id,
               PayloadWriter().i32(status).u8(created ? 1 : 0).take())) {
-        std::_Exit(kExitDone); // the runtime is gone
+        end_process(kExitDone); // the runtime is gone
     }
 }
 
@@ -701,10 +758,11 @@ void read_requests() {
         Channel::ReadResult read = state.channel.read();
         if (read.status != Channel::ReadStatus::frame) {
             // The runtime is gone, or its end of the channel broke: nothing is left to serve.
-            std::_Exit(read.status == Channel::ReadStatus::end ? kExitDone : kExitBroken);
+            end_process(read.status == Channel::ReadStatus::end ? kExitDone : kExitBroken);
         }
         switch (read.frame.kind) {
         case FrameKind::exit:
+            // The runtime waits for this exit, and then removes the temporary directory.
             std::fflush(nullptr);
             std::_Exit(kExitDone);
         case FrameKind::cancel:
@@ -712,7 +770,7 @@ void read_requests() {
             break;
         case FrameKind::store_reply:
             if (!answer_store(read.frame)) {
-                std::_Exit(kExitBroken);
+                end_process(kExitBroken);
             }
             break;
         case FrameKind::load:
@@ -730,7 +788,7 @@ void read_requests() {
             break;
         }
         default:
-            std::_Exit(kExitBroken);
+            end_process(kExitBroken);
         }
     }
 }
@@ -837,6 +895,16 @@ void close_descriptors_above_channel() {
 }
 #endif
 
+// Whether `directory` may be the module host's temporary directory: an absolute path (the module
+// may change the current directory) named as the runtime names one. end_process() removes it with
+// everything in it, so nothing else is taken.
+bool names_a_module_host_directory(const std::string& directory) {
+    const std::filesystem::path path = path_from_utf8(directory);
+    const std::string prefix = std::string(kModuleHostDirectoryPrefix) + "-";
+    return path.is_absolute() &&
+           path_to_utf8(path.filename()).compare(0, prefix.size(), prefix) == 0;
+}
+
 int usage() {
     std::fputs("praenora-module-host: the Praenora runtime starts this program to run a module in "
                "a process of its own; it is not meant to be started by hand\n",
@@ -848,13 +916,17 @@ int usage() {
 
 int run_module_host(int argc, char** argv) {
     ignore_terminal_stops();
-    if (argc != 2 || argv[1][0] == '\0' ||
+    if (argc < 2 || argc > 3 || argv[1][0] == '\0' ||
         !std::all_of(argv[1], argv[1] + std::char_traits<char>::length(argv[1]),
-                     [](char c) { return c >= '0' && c <= '9'; })) {
+                     [](char c) { return c >= '0' && c <= '9'; }) ||
+        (argc == 3 && !names_a_module_host_directory(argv[2]))) {
         return usage();
     }
 #if defined(__linux__)
-    // Killed with the runtime; and if the runtime is gone already, nothing is left to serve.
+    // Killed with the runtime; and if the runtime is gone already, nothing is left to serve. The
+    // kill leaves no time to remove a temporary directory: the runtime gives a module host one only
+    // for the restricted profile, which Linux does not have in this version. A profile here has to
+    // see to that too (OQ-31).
     const long long parent = std::atoll(argv[1]);
     static_cast<void>(::prctl(PR_SET_PDEATHSIG, SIGKILL));
     if (static_cast<long long>(::getppid()) != parent) {
@@ -876,6 +948,9 @@ int run_module_host(int argc, char** argv) {
     protect_from_sigpipe(kChannelDescriptor);
 
     Server& state = server();
+    if (argc == 3) {
+        state.temporary_directory = argv[2];
+    }
     state.api.struct_size = static_cast<std::uint32_t>(sizeof(praenora_host_api));
     state.api.abi_major = PRAENORA_ABI_MAJOR;
     state.api.abi_minor = PRAENORA_ABI_MINOR;
@@ -895,7 +970,7 @@ int run_module_host(int argc, char** argv) {
     // The handshake: the runtime's protocol and version, then this build's.
     const Channel::ReadResult hello = state.channel.read();
     if (hello.status != Channel::ReadStatus::frame || hello.frame.kind != FrameKind::hello) {
-        std::_Exit(kExitBroken);
+        end_process(kExitBroken);
     }
     PayloadReader reader(hello.frame.payload);
     std::uint32_t protocol = 0;
@@ -906,7 +981,7 @@ int run_module_host(int argc, char** argv) {
               PayloadWriter().u32(kChannelProtocol).bytes(own_version).take()) ||
         protocol != kChannelProtocol || runtime_version != own_version) {
         // A runtime of another version or protocol refuses this module host; nothing to serve.
-        std::_Exit(kExitDone);
+        end_process(kExitDone);
     }
 
     std::thread(&read_requests).detach();

@@ -243,7 +243,8 @@ private:
     std::string manifest_file_; // UTF-8, for errors located in the manifest
     ChildSettings settings_;
     // The module host's own temporary directory, for the restricted profile: removed once the
-    // module host has ended (declared before process_, so destroyed after it).
+    // module host has ended (declared before process_, so destroyed after it). The module host
+    // removes it itself when this process is gone.
     std::optional<PrivateTemporaryDirectory> temporary_directory_;
     std::unique_ptr<ChildProcess> process_;
     std::unique_ptr<Channel> channel_;

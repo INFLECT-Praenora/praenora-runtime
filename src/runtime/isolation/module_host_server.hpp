@@ -2,18 +2,20 @@
 // praenora-module-host (src/module_host/main.cpp) runs. POSIX only; compiled into that executable,
 // not into the runtime library.
 //
-// The runtime starts it with its channel as descriptor 3 and the runtime's process id as its only
-// argument. It first ignores the terminal's stop signals SIGTTOU and SIGTTIN (it is a background
+// The runtime starts it with its channel as descriptor 3, the runtime's process id as its first
+// argument and, for the restricted sandbox profile, the module host's temporary directory as its
+// second. It first ignores the terminal's stop signals SIGTTOU and SIGTTIN (it is a background
 // process group of the runtime's terminal), closes every descriptor above 3 (where the system did
 // not: macOS closes them at the spawn), on Linux asks for SIGKILL when its parent dies and checks
 // that the parent is still the runtime, makes descriptor 3 close-on-exec (no program the module
 // runs inherits the channel), answers the handshake, and then serves one module instance:
 //   - a reader thread takes the runtime's frames: a cancel frame raises the cancellation flag of
 //     its call (no round trip per poll), an exit frame flushes the standard streams and ends the
-//     process, and the end of the channel ends the process at once (the runtime is gone), whatever
-//     the module is doing; loads and calls go to a call thread, made as the runtime makes an
-//     instance's worker thread (the same stack), which makes them one at a time, a load on a
-//     thread of its own with a main thread's stack (the soft limit of RLIMIT_STACK, or 8 MiB), as
+//     process, and the end of the channel ends the process (the runtime is gone), whatever the
+//     module is doing: at once, or, with a temporary directory of its own, once that is removed,
+//     which nobody else is left to do; loads and calls go to a call thread, made as the runtime
+//     makes an instance's worker thread (the same stack), which makes them one at a time, a load on
+//     a thread of its own with a main thread's stack (the soft limit of RLIMIT_STACK, or 8 MiB), as
 //     a load in the runtime's process runs on its caller's thread;
 //   - the providers of the module's services that the load names are loaded and started first,
 //     with the runtime's provider loader (load_provider()) and the SHA-256s validation computed;

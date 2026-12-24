@@ -5,7 +5,8 @@
 - Supersedes: none
 - Superseded by: none
 - Amended by: [ADR-0050](ADR-0050-module-directories.md) (the profile also allows writes below the
-  step's work directory)
+  step's work directory), [ADR-0053](ADR-0053-module-host-removes-its-temporary-directory.md) (a
+  runtime that is killed no longer leaves the module host's temporary directory behind)
 
 ## Context
 
@@ -78,9 +79,10 @@ The specification is [process-isolation.md](../specs/process-isolation.md#the-re
   it too. It is the module host's alone: a module under the profile cannot write into another
   program's temporary files. The runtime removes it with everything in it
   (`PrivateTemporaryDirectory::remove()`, `src/runtime/isolation/sandbox.hpp`) once the module
-  host has been waited for (`~ChildModule`). A module host without a profile keeps the `TMPDIR` it
-  inherits, as before. The other choice, the system's temporary directory itself, would let a
-  module write into every temporary file of the user.
+  host has been waited for (`~ChildModule`); when the runtime is gone, the module host does
+  ([ADR-0053](ADR-0053-module-host-removes-its-temporary-directory.md)). A module host without a
+  profile keeps the `TMPDIR` it inherits, as before. The other choice, the system's temporary
+  directory itself, would let a module write into every temporary file of the user.
 - A module may change the modes of what it makes there (`file-write-mode` is a write below the
   directory), and one directory of mode 000 with a file in it would keep the directory from being
   removed. So the removal first gives the owner read, write and search rights again on every
@@ -89,9 +91,9 @@ The specification is [process-isolation.md](../specs/process-isolation.md#the-re
   is not the module host's). What still cannot be removed, such as a file the module made
   immutable (`UF_IMMUTABLE`), is left, and `remove()` says what and why: the owning `ChildModule`
   logs it as a warning (event `module_host.directory_left`, on the step's logger, with the
-  directory's path). A runtime that is killed removes nothing: its module hosts' directories stay
-  until the system cleans its temporary directory.
-- The load request carries the profile's name and the directory; the module host makes the
+  directory's path).
+- The load request carries the profile's name, and the module host's second argument the directory
+  ([ADR-0053](ADR-0053-module-host-removes-its-temporary-directory.md)); the module host makes the
   profile's text with the runtime's own code (`restricted_profile_text()`) and applies it at the
   start of the load, after the handshake (a module host of another build is refused before it is
   asked anything) and after it has read the module's manifest, which is data, and before any

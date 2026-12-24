@@ -9,8 +9,9 @@
 //
 // The module host's temporary directory is a private one (PrivateTemporaryDirectory): the runtime
 // makes it, for that one module host, below the real path of the system's temporary directory,
-// and removes it once the module host has ended (a runtime that is killed leaves it); the module
-// host's TMPDIR names it, and with it std::filesystem::temp_directory_path().
+// and removes it once the module host has ended; the module host removes it itself when its runtime
+// is gone (module_host_server.cpp). The module host's TMPDIR names it, and with it
+// std::filesystem::temp_directory_path().
 //
 // sandbox_init() is deprecated: it is called in one function, with the deprecation warning
 // silenced there. A process that runs in a sandbox already cannot apply another one: macOS refuses
@@ -18,7 +19,6 @@
 #ifndef PRAENORA_RUNTIME_ISOLATION_SANDBOX_HPP
 #define PRAENORA_RUNTIME_ISOLATION_SANDBOX_HPP
 
-#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -47,6 +47,16 @@ std::string restricted_profile_text(std::string_view temporary_directory,
 std::optional<std::string> apply_restricted_profile(std::string_view temporary_directory,
                                                     std::string_view work_directory = {});
 
+// The names of the module hosts' temporary directories: this prefix, "-" and six characters.
+inline constexpr std::string_view kModuleHostDirectoryPrefix = "praenora-module-host";
+
+// Removes the directory `path` (UTF-8) with everything in it. First it gives its owner read, write
+// and search rights again on every directory in it, itself included, without following a symbolic
+// link, so that modes a module set in it cannot keep it. nullopt when it is gone, also when it was
+// gone before; otherwise what is left and why ("<path>: <the system's text>"). What a module still
+// running writes there meanwhile may keep it: it may be called again.
+std::optional<std::string> remove_private_directory(const std::string& path) noexcept;
+
 // A private temporary directory, <prefix>-XXXXXX, below the real path of the system's temporary
 // directory (std::filesystem::temp_directory_path(), symlinks resolved), such as
 // praenora-module-host-XXXXXX for one module host and praenora-run-XXXXXX for the work root of a
@@ -56,13 +66,14 @@ std::optional<std::string> apply_restricted_profile(std::string_view temporary_d
 // system's temporary directory, the user's own, gives what is made in it. Removed, with everything
 // in it, by remove() or when destroyed; what cannot be removed (a file a module made immutable,
 // say) is left, and remove() says so. A process that is killed removes nothing: its directory stays
-// until the system cleans its temporary directory.
+// until the system cleans its temporary directory, but for a module host's, which the module host
+// removes when its runtime is gone.
 class PrivateTemporaryDirectory {
 public:
     // Makes one, named `prefix` (a plain name, UTF-8) and six characters more; nullopt with the
     // system's text in `problem` when it cannot be made.
     static std::optional<PrivateTemporaryDirectory>
-    make(std::string& problem, std::string_view prefix = "praenora-module-host");
+    make(std::string& problem, std::string_view prefix = kModuleHostDirectoryPrefix);
 
     PrivateTemporaryDirectory(PrivateTemporaryDirectory&& other) noexcept;
     PrivateTemporaryDirectory& operator=(PrivateTemporaryDirectory&& other) noexcept;
@@ -73,19 +84,13 @@ public:
     // Its real path, UTF-8; empty once moved from or removed.
     const std::string& path() const noexcept;
 
-    // Removes it with everything in it, now. First it gives its owner read, write and search
-    // rights again on every directory below it, without following a symbolic link, so that modes
-    // a module set in it cannot keep it. nullopt when it is gone (or was moved from or removed
-    // before); otherwise what is left and why ("<path>: <the system's text>"), and it stays. The
+    // Removes it with everything in it, now (remove_private_directory()). nullopt when it is gone
+    // (or was moved from or removed before); otherwise what is left and why, and it stays. The
     // destructor does nothing more once it has been called.
     std::optional<std::string> remove() noexcept;
 
 private:
     explicit PrivateTemporaryDirectory(std::string path) noexcept;
-    // Adds read, write and search rights for the owner to `directory` and to every directory below
-    // it, top down, unless it is a symbolic link; never follows one. Problems are ignored: the
-    // removal that follows says what is left.
-    static void give_owner_rights(const std::filesystem::path& directory);
 
     std::string path_; // empty once moved from
 };

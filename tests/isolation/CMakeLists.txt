@@ -2,12 +2,13 @@
 # module host (praenora-module-host), white-box, with the fixture modules; the service providers
 # of their modules, loaded in the module host, with the fixture providers (provider_test.cpp); and
 # the compiled models their module hosts share (compiled_model_test.cpp); writes to a module host
-# that stops reading (deaf_module_host_test.cpp); and the sandbox profiles of a module host
-# (sandbox_test.cpp). On Windows, where process isolation is not available in this version, only
-# the check that it is refused is built.
+# that stops reading (deaf_module_host_test.cpp); a module host whose runtime is gone, which ends
+# and removes its temporary directory (runtime_death_test.cpp); and the sandbox profiles of a module
+# host (sandbox_test.cpp). On Windows, where process isolation is not available in this version,
+# only the check that it is refused is built.
 #
 # Four helper programs, built beside the tests: praenora_isolation_parent_probe starts a module
-# host and is killed by Isolation.AModuleHostWhoseRuntimeDiesEnds; praenora_fake_module_host is put
+# host and is killed by the tests of runtime_death_test.cpp; praenora_fake_module_host is put
 # where the runtime looks for its module host, to answer the handshake as no module host of this
 # build does; praenora_isolation_short_host_probe starts test-store, in a process of its own, with a
 # provider host too short for the shared compiled models
@@ -65,6 +66,7 @@ praenora_add_gtest(praenora_isolation_tests LABEL isolation WHITEBOX SANDBOX_SKI
         deaf_module_host_test.cpp
         isolation_test.cpp
         provider_test.cpp
+        runtime_death_test.cpp
         sandbox_test.cpp
         isolation_support.hpp)
 target_compile_definitions(praenora_isolation_tests PRIVATE

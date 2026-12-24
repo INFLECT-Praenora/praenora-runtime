@@ -416,9 +416,10 @@ steps:
   module meant to do harm: the system services a module can still reach over Mach IPC may act for
   it. Run only modules you trust as code in your own process, profile or not.
 - The temporary directory is removed when the module host ends; what a module made impossible to
-  remove there (an immutable file) is left, with a warning (`module_host.directory_left`). A
-  runtime that is killed leaves its module hosts' directories, until the system cleans its
-  temporary directory.
+  remove there (an immutable file) is left, with a warning (`module_host.directory_left`). When the
+  runtime is killed, its module hosts remove their directories before they end
+  ([specs/process-isolation.md](specs/process-isolation.md#the-restricted-profile) says when one can
+  still be left).
 - The run record's `execution.isolation.<step>.sandbox` says which profile each step had.
 
 ### `outputs`
