@@ -7,7 +7,7 @@
 // handler afterwards, the port refusing), queries racing a DELETE and a shutdown of a registry
 // (run under ThreadSanitizer too), and the client's errors (on POSIX, a connection reset while
 // the request is written, which fails it without SIGPIPE ending the process, in the child process
-// of a death test); on POSIX, Unix sockets: mode 0600, a
+// of a death test, and the same of the tests' own client); on POSIX, Unix sockets: mode 0600, a
 // stale socket replaced, a live one and a file of another kind refused, a path that the socket
 // address cannot hold refused, the socket removed at the end. Where local listeners are refused (a
 // sandbox's EPERM), each test skips, saying "local listener refused:", or fails with
@@ -530,6 +530,28 @@ TEST_F(ListenerTest, ClientOfAConnectionResetWhileWritingFailsWithoutSigpipe) {
             }
             std::fprintf(stderr, "failed with %s\n", error.to_json().c_str());
         }
+        return std::nullopt;
+    });
+}
+
+// The tests' own client (client_of()) fails such a request without SIGPIPE too. A test process that
+// runs no cpp-httplib server, which ignores SIGPIPE, keeps its default disposition, as those that
+// start the praenora tool do: a request written to a server that has stopped, which drops the
+// connections it has not accepted yet, would end the test.
+TEST_F(ListenerTest, TheTestsClientOfAConnectionResetWhileWritingFailsWithoutSigpipe) {
+    praenora::test::expect_failure_without_sigpipe([]() -> std::optional<std::string> {
+        praenora::test::ResettingListener server;
+        if (const std::optional<std::string> refusal = server.start()) {
+            std::fprintf(stderr, "the child's listener was refused: %s\n", refusal->c_str());
+            return std::nullopt;
+        }
+        const auto client = client_of("127.0.0.1:" + std::to_string(server.port()));
+        const auto result =
+            client->Get("/v0/server", bearer(std::string(std::size_t{16} << 20, 'a')));
+        if (!result) {
+            return httplib::to_string(result.error());
+        }
+        std::fprintf(stderr, "answered with status %d\n", result->status);
         return std::nullopt;
     });
 }

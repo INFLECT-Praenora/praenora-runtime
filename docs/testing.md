@@ -142,14 +142,18 @@ rest open local listeners, under these rules:
   cpp-httplib's server that records every request and answers as the test scripts.
 
 A process that serves (cpp-httplib's server) ignores `SIGPIPE`, and so does every test process
-that starts a `FakeCollector`. The tests that a client's write raises no `SIGPIPE`
-(`OtlpHttp.AResetConnectionFailsTheRequestNotTheProcess` and
-`ListenerTest.ClientOfAConnectionResetWhileWritingFailsWithoutSigpipe`, POSIX only) therefore run
-their request in the child process of a GoogleTest death test, in its `threadsafe` style (a fresh
-process that runs only that test), with `SIGPIPE` set to its default disposition there
-(`expect_failure_without_sigpipe()`): the child must exit with code 0, its request failed, and a
-`SIGPIPE` ends it instead. GoogleTest keeps the child's standard error in a file under `/tmp`
-while it waits, so these two need `/tmp` writable, as it is outside a sandbox.
+that starts a `FakeCollector`. The other test processes, such as those that start the tool as a
+server, keep its default disposition, so a test's own client must not raise it either: a server
+that stops drops the connections it has not accepted yet, and a request written to one would end the
+test. `client_of()` (`tests/server/listener_fixtures.hpp`) sees to that. The tests that a client's
+write raises no `SIGPIPE` (`OtlpHttp.AResetConnectionFailsTheRequestNotTheProcess`,
+`ListenerTest.ClientOfAConnectionResetWhileWritingFailsWithoutSigpipe` and, for `client_of()`,
+`ListenerTest.TheTestsClientOfAConnectionResetWhileWritingFailsWithoutSigpipe`, POSIX only)
+therefore run their request in the child process of a GoogleTest death test, in its `threadsafe`
+style (a fresh process that runs only that test), with `SIGPIPE` set to its default disposition
+there (`expect_failure_without_sigpipe()`): the child must exit with code 0, its request failed, and
+a `SIGPIPE` ends it instead. GoogleTest keeps the child's standard error in a file under `/tmp`
+while it waits, so these three need `/tmp` writable, as it is outside a sandbox.
 
 The tests of the control API's listener (`tests/server/listener_test.cpp`) and of the tool as a
 server (`tests/server/tool_listener_test.cpp`, POSIX only, since they signal the tool) share
