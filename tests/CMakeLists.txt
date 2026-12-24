@@ -321,6 +321,7 @@ praenora_add_gtest(praenora_protocol_tests LABEL protocol WHITEBOX
     SOURCES
         protocol/schemas_test.cpp
         protocol/catalog_test.cpp
+        protocol/cycles_test.cpp
         protocol/graph_test.cpp
         protocol/graph_export_test.cpp)
 # The committed AsyncAPI documents against the official AsyncAPI 3.0.0 JSON Schema

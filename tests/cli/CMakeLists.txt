@@ -161,6 +161,13 @@ praenora_add_cli_test(cli.graph.version_mismatch
     EXPECT_EXIT 3
     EXPECT_JSON_PATH ok error.name error.code error.location.pointer
     EXPECT_JSON_VALUE false MESSAGE_TYPE_INCOMPATIBLE 404 /connections/0)
+# Every cycle of a definition is printed, one line for each.
+praenora_add_cli_test(cli.graph.every_cycle
+    CMD graph --workflow bad.cycles@0.1.0
+        --catalog-path "${_praenora_fixtures}/catalog"
+        --catalog-path "${_praenora_fixtures}/catalog-bad/cycles"
+    EXPECT_EXIT 3
+    EXPECT_STDERR_REGEX "a -> b -> a .*\n.* a -> b -> c -> a .*\n.* f -> g -> f .*\n.* h -> h")
 
 praenora_add_cli_test(cli.run.module_failure
     CMD run "${_praenora_cli_configs}/module-failure/workflow.yaml" ${_praenora_fixture_paths}

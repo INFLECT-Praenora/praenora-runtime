@@ -165,8 +165,9 @@ RuntimeContext make_runtime_context(const RuntimeOptions& options);
 //   1-2. the configuration is read and checked (read_workflow_config(), with `options` as the
 //        overrides);
 //   3. its workflow definition is in the catalog (WORKFLOW_NOT_FOUND), and so are the message
-//      types and capabilities the definition uses (CATALOG_ENTRY_NOT_FOUND);
-//   4. the definition's graph is valid (graph/graph.hpp);
+//      types the definition and its steps' capabilities use (CATALOG_ENTRY_NOT_FOUND);
+//   4. the definition's graph is valid, its steps' capabilities in the catalog included
+//      (graph/graph.hpp);
 //   5. every step is bound and no other (BINDING_INVALID), every workflow input is bound and no
 //      other (INPUT_BINDING_INVALID), and outputs.record names workflow outputs
 //      (CONFIG_INVALID);
@@ -198,10 +199,10 @@ RuntimeContext make_runtime_context(const RuntimeOptions& options);
 //   9. the reproducibility section and the fingerprint are computed. The steps' isolation is not
 //      part of them (results do not depend on it): it goes to ValidatedWorkflow::isolation.
 // Every problem is collected; a check is skipped only when it depends on one that failed (no
-// definition: nothing after step 3; an unknown capability or message type: the graph, and the
-// steps and inputs that use it; an error in an input's path or columns: its source). Diagnostics
-// from the scans of the module and provider search paths are added as warnings. Returns nullopt
-// when any error was reported.
+// definition: nothing after step 3; an unknown capability: the graph rules that depend on its
+// ports, and the steps that use it; an unknown message type: the inputs that use it; an error in
+// an input's path or columns: its source). Diagnostics from the scans of the module and provider
+// search paths are added as warnings. Returns nullopt when any error was reported.
 std::optional<ValidatedWorkflow> validate_workflow(const std::filesystem::path& config,
                                                    const RuntimeContext& context,
                                                    const WorkflowOptions& options,

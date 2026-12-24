@@ -11,15 +11,19 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 using praenora::Error;
 using praenora::ErrorCode;
 using praenora::detail::build_graph;
 using praenora::detail::Catalog;
+using praenora::detail::Endpoint;
 using praenora::detail::parse_semver;
 using praenora::detail::validate_graph;
+using praenora::detail::WorkflowDef;
 
 namespace {
 
@@ -31,10 +35,15 @@ struct Outcome {
     praenora::SourceLocation build_location;
 };
 
+// The test catalog with the entries of catalog-bad/<name>.
+Catalog load_case(const std::string& name) {
+    return Catalog::load({praenora::test::utf8_path(PRAENORA_TEST_CATALOG_DIR),
+                          praenora::test::fixture_path("catalog-bad/" + name)});
+}
+
 // Validates and builds workflow bad.<name>@0.1.0 of catalog-bad/<name>, on top of the test catalog.
 Outcome check_case(const std::string& name) {
-    const Catalog catalog = Catalog::load({praenora::test::utf8_path(PRAENORA_TEST_CATALOG_DIR),
-                                           praenora::test::fixture_path("catalog-bad/" + name)});
+    const Catalog catalog = load_case(name);
     const auto* definition = catalog.find_workflow("bad." + name, parse_semver("0.1.0"));
     if (definition == nullptr) {
         throw std::runtime_error("no workflow bad." + name);
@@ -59,6 +68,35 @@ const praenora::Diagnostic* find(const praenora::ValidationReport& report, Error
     return it == report.diagnostics.end() ? nullptr : &*it;
 }
 
+// The code and pointer of every diagnostic, in order.
+std::vector<std::pair<ErrorCode, std::string>> problems(const praenora::ValidationReport& report) {
+    std::vector<std::pair<ErrorCode, std::string>> found;
+    for (const praenora::Diagnostic& diagnostic : report.diagnostics) {
+        found.emplace_back(diagnostic.code, diagnostic.location.pointer);
+    }
+    return found;
+}
+
+// The cycles reported, as "a -> b -> a", in order. A GRAPH_CYCLE that names no cycle is given as
+// its whole message.
+std::vector<std::string> cycles(const praenora::ValidationReport& report) {
+    const std::string before = "the connections with delay 0 form a cycle: ";
+    const std::string after = " (a feedback connection needs delay 1)";
+    std::vector<std::string> found;
+    for (const praenora::Diagnostic& diagnostic : report.diagnostics) {
+        if (diagnostic.code != ErrorCode::GRAPH_CYCLE) {
+            continue;
+        }
+        const std::size_t start = diagnostic.message.find(before);
+        const std::size_t end = diagnostic.message.find(after);
+        found.push_back(start == std::string::npos || end == std::string::npos
+                            ? diagnostic.message
+                            : diagnostic.message.substr(start + before.size(),
+                                                        end - start - before.size()));
+    }
+    return found;
+}
+
 void expect_rejected(const std::string& name, ErrorCode code) {
     const Outcome outcome = check_case(name);
     EXPECT_FALSE(outcome.report.ok()) << name;
@@ -75,6 +113,117 @@ TEST(Graph, CycleWithoutDelayIsGraphCycle) {
     const auto* cycle = find(outcome.report, ErrorCode::GRAPH_CYCLE);
     ASSERT_NE(cycle, nullptr);
     EXPECT_NE(cycle->message.find("a -> b -> a"), std::string::npos) << cycle->message;
+}
+
+TEST(Graph, EveryCycleIsReported) {
+    // Two cycles that share the steps a and b; one that e leads into at g, named from f all the
+    // same; and a step that feeds itself. The delayed connection from f to e closes none.
+    const Outcome outcome = check_case("cycles");
+    EXPECT_EQ(cycles(outcome.report), (std::vector<std::string>{"a -> b -> a", "a -> b -> c -> a",
+                                                                "f -> g -> f", "h -> h"}));
+    ASSERT_EQ(outcome.report.diagnostics.size(), 4u) << outcome.report.to_text();
+    std::vector<std::string> steps;
+    for (const praenora::Diagnostic& diagnostic : outcome.report.diagnostics) {
+        EXPECT_EQ(diagnostic.severity, praenora::Severity::error);
+        EXPECT_EQ(diagnostic.location.pointer, "/connections");
+        steps.push_back(diagnostic.step);
+    }
+    EXPECT_EQ(steps, (std::vector<std::string>{"a", "a", "f", "h"}));
+    ASSERT_TRUE(outcome.build_threw);
+    EXPECT_EQ(outcome.build_code, ErrorCode::GRAPH_CYCLE);
+    EXPECT_EQ(outcome.build_message, outcome.report.diagnostics[0].message);
+}
+
+TEST(Graph, MoreCyclesThanTheLimitAreReportedAsSuch) {
+    // Six steps that all feed one another form 409 cycles: 100 are reported, then that there are
+    // more. The cycle of two other steps is reported nevertheless.
+    const Catalog catalog = load_case("cycles");
+    WorkflowDef definition;
+    definition.name = "bad.many-cycles";
+    definition.version = parse_semver("0.1.0");
+    const auto connect = [&](const std::string& from, const std::string& to) {
+        definition.connections.push_back({Endpoint::parse(from), Endpoint::parse(to), 0});
+    };
+    const std::vector<std::string> steps{"a", "b", "c", "d", "e", "f", "y", "z"};
+    for (const std::string& step : steps) {
+        definition.steps[step] = {"test.join", parse_semver("0.1.0")};
+    }
+    for (std::size_t to = 0; to < 6; ++to) {
+        char port = 'a';
+        for (std::size_t from = 0; from < 6; ++from) {
+            if (from != to) {
+                connect(steps[from] + ".out", steps[to] + ".in_" + port++);
+            }
+        }
+    }
+    connect("y.out", "z.in_a");
+    connect("z.out", "y.in_a");
+
+    const praenora::ValidationReport report = validate_graph(definition, catalog);
+    const std::vector<std::string> found = cycles(report);
+    ASSERT_EQ(found.size(), 102u) << report.to_text();
+    EXPECT_EQ(report.error_count(), 102u);
+    EXPECT_EQ(found[0], "a -> b -> a");
+    EXPECT_EQ(found[1], "a -> b -> c -> a");
+    EXPECT_NE(found[100].find("more cycles than the 100 reported between the steps "
+                              "a, b, c, d, e, f"),
+              std::string::npos)
+        << found[100];
+    EXPECT_EQ(report.diagnostics[100].location.pointer, "/connections");
+    EXPECT_EQ(found[101], "y -> z -> y");
+}
+
+TEST(Graph, CyclesOfBrokenConnectionsAreReported) {
+    // The cycle of a and b passes a connection that starts at an output but ends at one too, that
+    // of c and d a fan-in, and that of g and h two unknown ports: each is a cycle still once those
+    // are corrected. The connection from f back to e is written backwards, from an input to an
+    // output, and closes no cycle.
+    const Outcome outcome = check_case("cycles-of-broken-connections");
+    EXPECT_EQ(problems(outcome.report), (std::vector<std::pair<ErrorCode, std::string>>{
+                                            {ErrorCode::PORT_UNKNOWN, "/connections/0/to"},
+                                            {ErrorCode::GRAPH_INVALID, "/connections/4/to"},
+                                            {ErrorCode::PORT_UNKNOWN, "/connections/6/from"},
+                                            {ErrorCode::PORT_UNKNOWN, "/connections/6/to"},
+                                            {ErrorCode::PORT_UNKNOWN, "/connections/7/to"},
+                                            {ErrorCode::PORT_UNKNOWN, "/connections/9/from"},
+                                            {ErrorCode::PORT_UNKNOWN, "/connections/9/to"},
+                                            {ErrorCode::GRAPH_CYCLE, "/connections"},
+                                            {ErrorCode::GRAPH_CYCLE, "/connections"},
+                                            {ErrorCode::GRAPH_CYCLE, "/connections"},
+                                        }))
+        << outcome.report.to_text();
+    EXPECT_EQ(cycles(outcome.report),
+              (std::vector<std::string>{"a -> b -> a", "c -> d -> c", "g -> h -> g"}));
+}
+
+TEST(Graph, UnknownCapabilityLeavesTheOtherChecks) {
+    // Step u's capability is unknown, and so are its ports: that is one problem, which says what is
+    // not checked. The fan-in at u.in, the delayed connections from u into a required input and
+    // into a workflow output, the unknown port at the other end of a connection and the cycle of k
+    // and u do not depend on it. The delayed connection from r into u may feed an optional input,
+    // so nothing is said of it. The connection from m back to u starts at an input of m: it is
+    // written backwards, and closes no cycle.
+    const Outcome outcome = check_case("unknown-capability");
+    EXPECT_EQ(problems(outcome.report),
+              (std::vector<std::pair<ErrorCode, std::string>>{
+                  {ErrorCode::CATALOG_ENTRY_NOT_FOUND, "/steps/u/capability"},
+                  {ErrorCode::GRAPH_INVALID, "/connections/1/to"},
+                  {ErrorCode::GRAPH_INVALID, "/connections/2/delay"},
+                  {ErrorCode::GRAPH_INVALID, "/connections/3/delay"},
+                  {ErrorCode::PORT_UNKNOWN, "/connections/4/to"},
+                  {ErrorCode::PORT_UNKNOWN, "/connections/8/from"},
+                  {ErrorCode::GRAPH_CYCLE, "/connections"},
+              }))
+        << outcome.report.to_text();
+    EXPECT_EQ(cycles(outcome.report), (std::vector<std::string>{"k -> u -> k"}));
+    const praenora::Diagnostic& unknown = outcome.report.diagnostics.at(0);
+    EXPECT_EQ(unknown.step, "u");
+    EXPECT_NE(unknown.message.find("unknown capability test.nothing@0.1.0; its ports and their "
+                                   "message types are not checked"),
+              std::string::npos)
+        << unknown.message;
+    ASSERT_TRUE(outcome.build_threw);
+    EXPECT_EQ(outcome.build_code, ErrorCode::CATALOG_ENTRY_NOT_FOUND);
 }
 
 TEST(Graph, UnknownPortIsPortUnknown) {
@@ -140,6 +289,16 @@ TEST(Graph, DelayedEdgeIntoRequiredPortIsGraphInvalid) {
     expect_rejected("delayed-required", ErrorCode::GRAPH_INVALID);
     expect_message("delayed-required", ErrorCode::GRAPH_INVALID,
                    {"a.out -> b.in", "delayed connection", "optional input"});
+}
+
+TEST(Graph, DelayedEdgeFromAnUnknownPortIsCheckedToo) {
+    // The output that the connection starts at does not exist, and it may not be delayed either.
+    const Outcome outcome = check_case("delayed-unknown-port");
+    EXPECT_EQ(problems(outcome.report), (std::vector<std::pair<ErrorCode, std::string>>{
+                                            {ErrorCode::PORT_UNKNOWN, "/connections/1/from"},
+                                            {ErrorCode::GRAPH_INVALID, "/connections/1/delay"},
+                                        }))
+        << outcome.report.to_text();
 }
 
 TEST(Graph, OptionalOutputIntoRequiredInputIsGraphInvalid) {

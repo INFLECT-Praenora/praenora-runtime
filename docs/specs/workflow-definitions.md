@@ -100,7 +100,7 @@ located in the definition's catalog entry (file, line, column and JSON pointer):
 | 7 | A required step input is fed, with delay 0, by a workflow input or by a required output; an optional output cannot feed it. | `GRAPH_INVALID` | `/connections/<i>/from` |
 | 8 | Every required step input is connected. | `PORT_UNCONNECTED` | `/steps/<step>` |
 | 9 | Every workflow output is connected. | `PORT_UNCONNECTED` | `/outputs/<name>` |
-| 10 | The delay-0 connections between steps form no cycle. | `GRAPH_CYCLE`, naming the cycle as `a -> b -> a` | `/connections` |
+| 10 | The delay-0 connections between steps form no cycle. | `GRAPH_CYCLE` for each cycle, naming it as `a -> b -> a` | `/connections` |
 
 A workflow input MAY be left unconnected; the configuration still binds it. The message types the
 definition's inputs and outputs and its capabilities' ports name MUST be in the catalog
@@ -110,22 +110,34 @@ definition's inputs and outputs and its capabilities' ports name MUST be in the 
 
 - Graph validation reports every violation it finds, in this order: unknown capabilities (rule 1),
   then each connection in definition order (rules 2 to 7), then unconnected ports (rules 8 and 9),
-  then the first cycle (rule 10).
-- Only the first cycle is reported. The search is a depth-first search over the delay-0 connections
-  between steps that visits steps, and the successors of each step, in lexicographic order of step
-  ids. When there is a cycle, no schedule is computed.
-- An unknown capability skips that step's connection checks. For a connection that starts or ends
-  at a port of the step, only its delay value (rule 2) and its other end (rule 3, and rule 4 when
-  that end is the target) are checked; its message types (rule 5) and its delay placement (rules 6
-  and 7) are not, and neither are the step's required inputs (rule 8).
+  then the cycles (rule 10).
+- Every cycle is reported, each as one error. A cycle passes no step twice and is named from its
+  smallest step id on; two connections between the same steps are part of the same cycle. Steps
+  that all reach one another form a group: the cycles come group by group, in the order of the
+  groups' smallest steps, and within a group in lexicographic order of their steps. The number of
+  cycles can grow exponentially with the number of steps, so at most 100 are reported for each
+  group; when a group has more, one further `GRAPH_CYCLE` says so and lists the group's steps.
+- A delay-0 connection between two steps of the definition counts for the cycles even when
+  something else is wrong with it (an unknown capability, an unknown port, a fan-in), so that the
+  cycle is reported in the same pass. It does not count when it is written backwards: an end names
+  a port of the other direction (an input to start at, or an output to end at), and neither end is
+  a port in its place. A connection that names an unknown step joins no two steps.
+- When there is a cycle, no schedule is computed: the steps of a cycle have no order.
+- An unknown capability leaves the ports of its step unknown, and the error says that they are not
+  checked: whether a port that a connection names exists (rule 3), its message type (rule 5),
+  whether it is required (rules 6 and 7, and rule 8 for the step's inputs). Everything else is
+  checked for the step's connections too: the delay value (rule 2), the other end (rule 3), fan-in,
+  also at the step's own inputs (rule 4), a delayed connection from the step into a required input
+  or a workflow output (rule 6), and the cycles through the step (rule 10).
 - The schema admits any integer `delay` from 0 to 2147483647 (default 0); graph validation rejects
   every value other than 0 and 1 (rule 2). A connection with such a delay is not a delay-0
   connection, so it takes no part in the cycle search or the schedule, and rule 6 applies to it as
   to any delayed connection.
-- When a configuration is validated, the graph is validated only if every capability and message
-  type the definition names is in the catalog; otherwise the unknown entries are reported
-  (`CATALOG_ENTRY_NOT_FOUND`) and the graph is not. `praenora graph` validates the graph of any
-  definition and reports as described above.
+- When a configuration is validated, the unknown message types are reported first
+  (`CATALOG_ENTRY_NOT_FOUND`), then the graph is validated as described above. Rule 5 compares the
+  ids and versions of message types, whether or not the catalog has them, so an unknown message type
+  can also be reported as a mismatch at each connection that carries it. `praenora graph` validates
+  the graph only; it looks the message types up to export an AsyncAPI document, not otherwise.
 - A run, and `praenora graph`, refuse a definition that breaks any rule, with its first error.
 
 ## Schedule
