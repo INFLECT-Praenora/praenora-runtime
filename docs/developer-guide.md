@@ -539,7 +539,7 @@ CPack keeps its staging directory, `_CPack_Packages/`, beside them. The name is
 The configuration prints the name, for the `dev` preset on macOS:
 
 ```text
--- Praenora: package praenora-runtime-0.4.0-macos-arm64-appleclang17-debug
+-- Praenora: package praenora-runtime-0.4.1-macos-arm64-appleclang17-debug
 ```
 
 With a multi-configuration generator the name in that line ends in `-<config>`. Visual Studio names
@@ -586,7 +586,7 @@ The labels are those of the runtime's archive, and the configuration prints the 
 in `-<config>` with a multi-configuration generator):
 
 ```text
--- Praenora: examples package praenora-examples-0.4.0-macos-arm64-appleclang17-debug
+-- Praenora: examples package praenora-examples-0.4.1-macos-arm64-appleclang17-debug
 ```
 
 The target runs `cpack --config build/<preset>/cmake/CPackExamplesConfig.cmake` (with `-C <config>`

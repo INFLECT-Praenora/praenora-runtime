@@ -158,10 +158,12 @@ links, and two a file name with a backslash.
 The removal of a module host's temporary directory when its runtime is gone
 ([ADR-0053](adr/ADR-0053-module-host-removes-its-temporary-directory.md)) is verified on Linux
 x86-64 with GCC 13.3, in the `ci-linux-x64-release` preset, by tests that play the runtime and give
-the module host such a directory. Not yet verified: on macOS, the only platform whose runtime gives
-it one, that a restricted module host removes it under its sandbox profile when its runtime is
-killed (`Isolation.AModuleHostWhoseRuntimeIsKilledLeavesNoTemporaryDirectory`, which skips
-elsewhere).
+the module host such a directory. By CI, the same tests passed on macOS arm64 with AppleClang 21, in
+the `ci-macos-arm64-release` preset (run 51671272254, commit `80010ea`, whose macOS job failed in
+one test only, of the listeners). So did
+`Isolation.AModuleHostWhoseRuntimeIsKilledLeavesNoTemporaryDirectory`, which skips elsewhere, since
+only on macOS does the runtime give a module host such a directory: a restricted module host whose
+runtime is killed removes it under its sandbox profile.
 
 ## Common to every platform
 

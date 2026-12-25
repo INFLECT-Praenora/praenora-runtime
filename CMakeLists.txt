@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 # ignored on other platforms.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version targeted by the build")
 
-project(praenora_runtime VERSION 0.4.0 LANGUAGES C CXX)
+project(praenora_runtime VERSION 0.4.1 LANGUAGES C CXX)
 
 list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 

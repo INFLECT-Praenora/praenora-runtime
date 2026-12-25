@@ -812,9 +812,9 @@ sink. Its engine object is `{"name": "test-python-echo-engine", "version": "1.0.
 and an LLVM of its own. A run whose step is served by the roadrunner provider
 ([simulation-service.md](simulation-service.md#the-roadrunner-provider)) and whose Python step
 simulates with that package runs in one process (`PythonRoadrunner.CoexistInOneProcess`, verified
-on macOS arm64 with the provider loaded first, as a run loads it, before the Python step imports
-the package; the other order and Linux and Windows not yet verified). Module hosts keep them apart
-in any case, and are where Python steps should run
+on Linux x86-64, macOS arm64 and Windows x86-64 with the provider loaded first, as a run loads it,
+before the Python step imports the package; the other order not yet verified). Module hosts keep
+them apart in any case, and are where Python steps should run
 ([user-guide.md](../user-guide.md#finding-service-providers)).
 
 ## The process's environment
