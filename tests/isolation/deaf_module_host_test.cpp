@@ -149,8 +149,9 @@ TEST(Isolation, ACallTheModuleHostDoesNotTakeEndsAtItsDeadlineAndGrace) {
     options.lifecycle_timeout = std::chrono::milliseconds(300);
     options.cancel_grace = std::chrono::milliseconds(300);
     ModuleInstance instance(module, std::move(options));
+    const std::string document = large_create_document(); // not part of the time measured
     const auto started = Clock::now();
-    const praenora::detail::CallResult created = instance.create(large_create_document());
+    const praenora::detail::CallResult created = instance.create(document);
     const auto took = Clock::now() - started;
     EXPECT_EQ(created.outcome, CallOutcome::unresponsive) << created.error_json;
     EXPECT_EQ(json::parse(created.details_json), json({{"terminated", true}}));
@@ -178,12 +179,15 @@ TEST(Isolation, AStopReachesACallTheModuleHostDoesNotTake) {
     options.lifecycle_timeout = std::chrono::seconds(20);
     options.cancel_grace = std::chrono::seconds(5);
     ModuleInstance instance(module, std::move(options));
+    // Built before the stopper starts: where the channel's buffers are large, building it can take
+    // longer than the stopper waits, and a stop requested while no call is in flight is lost.
+    const std::string document = large_create_document();
     std::thread stopper([&instance] {
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
         instance.request_cancel();
     });
     const auto started = Clock::now();
-    const praenora::detail::CallResult created = instance.create(large_create_document());
+    const praenora::detail::CallResult created = instance.create(document);
     const auto took = Clock::now() - started;
     stopper.join();
     EXPECT_EQ(created.outcome, CallOutcome::cancelled) << created.error_json;
