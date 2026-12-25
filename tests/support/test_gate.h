@@ -1,9 +1,9 @@
 /* The test-only runtime service "test.gate" (major version 0).
  *
  * Tests register it with the host and modules look it up through praenora_host_api.get_service.
- * fx-hang blocks in invoke until is_open reports nonzero, which lets lifecycle tests release a
- * module that ignores cancellation. Like every service table, it starts with praenora_api_header.
- * C99 and C++. */
+ * fx-hang blocks, in the call its parameter `hang` names, until is_open reports nonzero, which lets
+ * lifecycle tests release a module that ignores cancellation. Like every service table, it starts
+ * with praenora_api_header. C99 and C++. */
 #ifndef PRAENORA_TESTS_SUPPORT_TEST_GATE_H
 #define PRAENORA_TESTS_SUPPORT_TEST_GATE_H
 
