@@ -119,6 +119,15 @@ const praenora_api_header* PRAENORA_CALL major_seven(std::uint32_t) {
     return &table.header;
 }
 
+const praenora_api_header* PRAENORA_CALL nonzero_reserved(std::uint32_t) {
+    static const praenora_module_api_v0 table = [] {
+        praenora_module_api_v0 t = broken_table();
+        t.header.reserved = 1;
+        return t;
+    }();
+    return &table.header;
+}
+
 const praenora_api_header* PRAENORA_CALL short_table(std::uint32_t) {
     static const praenora_module_api_v0 table = [] {
         praenora_module_api_v0 t = broken_table();
@@ -144,6 +153,16 @@ const praenora_api_header* PRAENORA_CALL no_diagnostics(std::uint32_t abi_major)
         return t;
     }();
     return abi_major == 0 ? &table.header : nullptr;
+}
+
+// Why DirectModule rejects the table of `get_api`, or "accepted".
+std::string rejection(praenora_module_get_api_fn get_api) {
+    try {
+        DirectModule module(get_api);
+    } catch (const std::invalid_argument& e) {
+        return e.what();
+    }
+    return "accepted";
 }
 
 } // namespace
@@ -274,10 +293,8 @@ TEST(TestKit, RejectsTablesTheHostWouldReject) {
     EXPECT_THROW(DirectModule{&null_table}, std::invalid_argument);
     EXPECT_THROW(DirectModule{&major_seven}, std::invalid_argument);
     EXPECT_THROW(DirectModule{&short_table}, std::invalid_argument);
-    try {
-        DirectModule module(&missing_create);
-        FAIL() << "a table without create() was accepted";
-    } catch (const std::invalid_argument& e) {
-        EXPECT_NE(std::string(e.what()).find("create"), std::string::npos) << e.what();
-    }
+    const std::string reserved = rejection(&nonzero_reserved);
+    EXPECT_NE(reserved.find("reserved"), std::string::npos) << reserved;
+    const std::string create = rejection(&missing_create);
+    EXPECT_NE(create.find("create"), std::string::npos) << create;
 }

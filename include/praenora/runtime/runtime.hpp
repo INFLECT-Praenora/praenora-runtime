@@ -156,11 +156,14 @@ public:
     // configuration must be readable as one (the file is read and parsed, its kind and
     // format_version are right and it satisfies the workflow-config schema); beyond that only its
     // workflow section matters, and other problems in it are ignored. Throws praenora::Error:
-    // INVALID_ARGUMENT unless exactly one of the two is given or for a malformed name@version,
-    // WORKFLOW_NOT_FOUND, the configuration's first error that keeps it from being read or that
-    // concerns its workflow section (its report in the details), and, for an invalid definition,
-    // its first problem, located in its catalog file, with every problem (a validation report) in
-    // the details.
+    // INVALID_ARGUMENT unless exactly one of the two is given or for a malformed name@version;
+    // WORKFLOW_NOT_FOUND; when the configuration cannot be read or its workflow section is wrong,
+    // the code and location of the first error that says so and the message "cannot tell which
+    // workflow the configuration pins: N error(s)"; for an invalid definition, the code and
+    // location (in its catalog file) of its first problem and the message "invalid workflow
+    // definition <name>@<version>: N error(s)". These last two have the whole report
+    // (ValidationReport::to_json()) as details, and N counts all its errors, those elsewhere in
+    // the configuration included.
     std::string graph(const GraphRequest& request) const;
 
     // Every catalog entry, sorted by kind, then id, then version.

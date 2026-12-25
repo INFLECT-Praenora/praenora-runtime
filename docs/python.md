@@ -170,11 +170,13 @@ Every failure of the runtime raises `praenora.runtime.PraenoraError`, with the a
 `validate()`, `validate_document()` and `check_module()` raise when what they check fails, as the
 tool exits with an error: the error carries the first problem's code and location, and `details`
 holds the whole report, a validation report (`{"ok": False, "diagnostics": [...]}`) or the check
-report. `Workflow(...)` raises the same way when the configuration is invalid. Each diagnostic of a
-validation report has the keys of the tool's `--json` diagnostics: `severity`, `code`, `name`,
-`category`, `message`, `location` and, when set, `step`, `module` and `details`. A
-`SERVICE_UNAVAILABLE` diagnostic (code 407, category `compatibility`), for a service that a module
-requires and no usable provider offers, has the details `{"service", "major", "minor",
+report. `Workflow(...)` raises the same way when the configuration is invalid, and `graph()` when
+the workflow definition is invalid, or the configuration cannot be read or does not say which
+definition it pins. The message only counts the errors of a validation report; what they are is in
+`details`. Each diagnostic of a validation report has the keys of the tool's `--json` diagnostics:
+`severity`, `code`, `name`, `category`, `message`, `location` and, when set, `step`, `module` and
+`details`. A `SERVICE_UNAVAILABLE` diagnostic (code 407, category `compatibility`), for a service
+that a module requires and no usable provider offers, has the details `{"service", "major", "minor",
 "search_paths", "providers"}`, the providers being those that offer the service's name but cannot
 serve it, each with its `reason`:
 
@@ -442,11 +444,11 @@ to the extension), and it is specific to one Python version (no stable-ABI wheel
 
 ```sh
 uv venv --python 3.12 build/wheel-test
-uv pip install --python build/wheel-test build/wheel/praenora_runtime-0.4.0-cp312-cp312-macosx_15_0_arm64.whl
+uv pip install --python build/wheel-test build/wheel/praenora_runtime-0.4.1-cp312-cp312-macosx_15_0_arm64.whl
 build/wheel-test/bin/python -c 'import praenora.runtime as pr; print(pr.version()["runtime"], pr.version()["build_type"])'
 ```
 
-prints `0.4.0 Release`, and `praenora.sdk` and `praenora.sdk.testing` import there too. The tests of
+prints `0.4.1 Release`, and `praenora.sdk` and `praenora.sdk.testing` import there too. The tests of
 `tests/python` pass against a wheel's package as well (checked with a wheel built before
 `praenora.sdk` existed), run with that environment's Python, CTest's environment for
 `python.unittest` and `PYTHONPATH` naming the environment's `site-packages` instead of

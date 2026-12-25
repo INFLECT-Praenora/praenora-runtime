@@ -440,7 +440,9 @@ and expand `PRAENORA_SDK_DEFINE_MODULE(ClassName)` once in the library, at names
 
 - Every exception is caught at the boundary: `sdk::Error` becomes its code (or `INTERNAL` for a code
   outside 1 to 99 and below 10000), `std::bad_alloc` becomes `RESOURCE_EXHAUSTED`, and anything else
-  `INTERNAL` with `what()` as the message. The adapter writes the error document.
+  `INTERNAL` with `what()` as the message. The adapter writes the error document, except for
+  `diagnostics()`, which has no error sink: there the status is all that the host receives, and the
+  runtime leaves the diagnostics out of the failure's details.
 - `describe()` reports `PRAENORA_MODULE_NAME`, `PRAENORA_MODULE_VERSION` and
   `PRAENORA_MODULE_CAPABILITIES`, which `praenora_add_module()` defines from its arguments, and the
   SDK's ABI version (`abi.h`), `PRAENORA_SDK_VERSION_STRING` and `PRAENORA_PMP_VERSION_STRING`, the

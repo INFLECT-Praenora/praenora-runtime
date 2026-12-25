@@ -368,10 +368,35 @@ TEST(Validation, UnknownCatalogReferencesAreReportedOnce) {
         EXPECT_EQ(error.code, ErrorCode::CATALOG_ENTRY_NOT_FOUND) << error.message;
         pointers.push_back(error.location.pointer);
     }
-    // The input's and output's message types and the step's capability; the graph is not
-    // checked again, and the module (whose capability is unknown) is not either.
+    // The input's and output's message types and the step's capability, once each: what the graph's
+    // rules and the module's compatibility need of the capability is not checked.
     EXPECT_EQ(pointers, (std::vector<std::string>{"/inputs/source", "/outputs/result",
                                                   "/steps/a/capability"}))
+        << result.report.to_text();
+}
+
+TEST(Validation, UnknownCapabilityHidesNoOtherProblemOfTheGraph) {
+    ScratchDir dir;
+    const auto context = praenora::test::make_test_context(
+        {PRAENORA_TEST_MODULES_DIR},
+        {praenora::test::fixture_path("catalog-bad/unknown-capability")});
+    const auto result = validate_text(
+        dir.path(), config("run: { ticks: 1 }\nsteps: {}\n", "bad.unknown-capability"), {},
+        *context);
+    EXPECT_FALSE(result.workflow.has_value());
+    std::vector<std::string> problems;
+    for (const auto& error : result.errors()) {
+        if (error.code != ErrorCode::BINDING_INVALID &&
+            error.code != ErrorCode::INPUT_BINDING_INVALID) {
+            problems.push_back(std::string(praenora::error_code_info(error.code).name) + " " +
+                               error.location.pointer);
+        }
+    }
+    EXPECT_EQ(problems, (std::vector<std::string>{
+                            "CATALOG_ENTRY_NOT_FOUND /steps/u/capability",
+                            "GRAPH_INVALID /connections/1/to", "GRAPH_INVALID /connections/2/delay",
+                            "GRAPH_INVALID /connections/3/delay", "PORT_UNKNOWN /connections/4/to",
+                            "PORT_UNKNOWN /connections/8/from", "GRAPH_CYCLE /connections"}))
         << result.report.to_text();
 }
 

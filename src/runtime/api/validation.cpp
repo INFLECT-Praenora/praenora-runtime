@@ -86,15 +86,15 @@ public:
             return std::nullopt;
         }
         who_ = "workflow " + identity(definition_->name, definition_->version) + ": ";
-        // Step 4, which needs every entry the definition uses.
-        if (check_catalog_references()) {
-            const ValidationReport graph = validate_graph(*definition_, catalog_);
-            for (const Diagnostic& diagnostic : graph.diagnostics) {
-                report_.add(diagnostic);
-            }
-            if (graph.ok()) {
-                schedule_ = build_graph(*definition_, catalog_).schedule;
-            }
+        check_message_types();
+        // Step 4, which reports the unknown capabilities too, and checks what does not depend on
+        // them.
+        const ValidationReport graph = validate_graph(*definition_, catalog_);
+        for (const Diagnostic& diagnostic : graph.diagnostics) {
+            report_.add(diagnostic);
+        }
+        if (graph.ok()) {
+            schedule_ = build_graph(*definition_, catalog_).schedule;
         }
         check_bindings();   // step 5
         resolve_modules();  // step 6
@@ -189,10 +189,10 @@ private:
         }
     }
 
-    // CATALOG_ENTRY_NOT_FOUND for every message type and capability the definition uses that the
-    // catalog lacks, located in the definition. True when all were found.
-    bool check_catalog_references() {
-        bool complete = true;
+    // CATALOG_ENTRY_NOT_FOUND for every message type that the definition and the capabilities of
+    // its steps use and the catalog lacks, located in the entry that names it. validate_graph()
+    // reports the capabilities that the catalog lacks.
+    void check_message_types() {
         const auto check_ports = [&](const std::map<std::string, WorkflowPortDef>& ports,
                                      const char* side) {
             for (const auto& [name, port] : ports) {
@@ -202,7 +202,6 @@ private:
                         who_ + "workflow " + (side[0] == 'i' ? "input" : "output") + " '" + name +
                             "' has the unknown message type " +
                             identity(port.type, port.type_version));
-                    complete = false;
                 }
             }
         };
@@ -212,13 +211,7 @@ private:
             const CapabilityDef* capability =
                 catalog_.find_capability(step.capability, step.capability_version);
             if (capability == nullptr) {
-                add(ErrorCode::CATALOG_ENTRY_NOT_FOUND,
-                    in_definition("/steps/" + json_pointer_escape(id) + "/capability"),
-                    who_ + "step '" + id + "' requires the unknown capability " +
-                        identity(step.capability, step.capability_version),
-                    id);
-                complete = false;
-                continue;
+                continue; // its ports are unknown
             }
             for (const auto* ports : {&capability->inputs, &capability->outputs}) {
                 const char* const side = ports == &capability->inputs ? "inputs" : "outputs";
@@ -234,12 +227,10 @@ private:
                                 "' has the unknown message type " +
                                 identity(def.type, def.type_version),
                             id);
-                        complete = false;
                     }
                 }
             }
         }
-        return complete;
     }
 
     void check_bindings() {
@@ -345,7 +336,7 @@ private:
                 continue;
             }
             if (catalog_.find_capability(step.capability, step.capability_version) == nullptr) {
-                continue; // reported in step 3
+                continue; // reported in step 4
             }
             if (auto problem = check_module_compat(
                     *manifest, CapabilityRef{step.capability, step.capability_version})) {

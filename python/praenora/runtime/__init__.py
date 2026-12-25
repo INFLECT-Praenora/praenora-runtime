@@ -224,7 +224,12 @@ def graph(config=None, workflow=None, format="json", *, module_paths=None, catal
     """The graph of the workflow definition `workflow` ("<name>@<version>") or of the one that
     the configuration `config` pins (give one of them), in `format`: "json" (returned as a dict),
     "text", "dot" (Graphviz) or "asyncapi" (an AsyncAPI 3.0.0 document), each returned as a
-    str."""
+    str.
+
+    When the definition is invalid, or `config` cannot be read or does not say which definition
+    it pins, raises PraenoraError with the first such error's code and location, a message that
+    counts the errors and the validation report in `details`.
+    """
     text = _call(_bindings.graph, _optional_path(config), "" if workflow is None else workflow,
                  format, _paths(module_paths), _paths(catalog_paths))
     return json.loads(text) if format == "json" else text

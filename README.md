@@ -102,8 +102,9 @@ becomes log records of its step, and it runs in the runtime's process or in a mo
 ([docs/module-developer-guide.md](docs/module-developer-guide.md#modules-in-python)). The
 installation carries the environment unchanged and can still be moved, and CI is set up to fetch
 the pinned environment as it fetches the dependency bundles. The example predictor exists as a
-Python module too, which gives the same predictions. Verified on macOS arm64 locally; not yet
-verified on Linux, on Windows or by CI.
+Python module too, which gives the same predictions. Verified on macOS arm64 locally, and by CI on
+Linux x86-64, macOS arm64 and Windows x86-64
+([docs/platforms.md](docs/platforms.md#verification-status)).
 
 Then the simulation core service `praenora.sim-core@0`, proposed
 ([ADR-0049](docs/adr/ADR-0049-sim-core-service.md),

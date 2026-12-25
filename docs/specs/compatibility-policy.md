@@ -1,6 +1,6 @@
 # Versioning and compatibility policy
 
-- **Version:** applies to runtime 0.4.0, SDK 0.2.0, PMP 0.1.0, ABI 0.0, the provider interface 0.0,
+- **Version:** applies to runtime 0.4.1, SDK 0.2.0, PMP 0.1.0, ABI 0.0, the provider interface 0.0,
   the services `praenora.simulation`, `praenora.model-conversion`, `praenora.sim-core` and
   `praenora.python` at 0.0 and the document formats `module-manifest` and `run-record` at 0.2.0
   and every other kind at 0.1.0
@@ -20,7 +20,7 @@ and identity.
 
 | Item | Scheme | Current | Declared in | Rule the runtime enforces |
 |---|---|---|---|---|
-| Runtime package | SemVer | 0.4.0 | `project(VERSION)` in the top-level `CMakeLists.txt` | None; reported by `praenora version` and recorded in the run record. |
+| Runtime package | SemVer | 0.4.1 | `project(VERSION)` in the top-level `CMakeLists.txt` | None; reported by `praenora version` and recorded in the run record. |
 | Module SDK | SemVer | 0.2.0 | `cmake/PraenoraVersions.cmake`, published in the generated `praenora/sdk/version.h` | None for compatibility. A module's manifest and `describe()` report it and agree on it ([manifest.md](manifest.md#identity-check)); the run record holds the manifest's. |
 | Module ABI | `major.minor` | 0.0 | [`abi.h`](../../include/praenora/sdk/abi.h); the table header; the manifest's `abi` | The major is equal; the minor is negotiated. A module's manifest and `describe()` report the same `abi` ([manifest.md](manifest.md#identity-check)). |
 | Protocol (PMP) | SemVer | 0.1.0 | `cmake/PraenoraVersions.cmake`; `pmp_version` in manifests and ABI documents | Same compatibility class and not newer than the runtime's, from the manifest. A module's manifest and `describe()` report the same version ([manifest.md](manifest.md#identity-check)). |
@@ -84,7 +84,7 @@ the manifest before loading holds for the library.
 
 ### Document formats
 
-- A document is read with the schema of its `format_version`'s major and minor: runtime 0.4.0 reads
+- A document is read with the schema of its `format_version`'s major and minor: runtime 0.4.1 reads
   format `0.1.x` of every kind, and `0.2.x` of `module-manifest` and `run-record`, and nothing else
   (`FORMAT_VERSION_UNSUPPORTED`, naming the formats it reads). `praenora schema list` prints the
   embedded schemas.
@@ -180,10 +180,10 @@ above, which the runtime enforces whatever the versions.
 | A change to the Python service | `PRAENORA_PYTHON_SERVICE_MAJOR` (breaking) or `PRAENORA_PYTHON_SERVICE_MINOR` (appended functions) in [`python.h`](../../include/praenora/sdk/python.h), and the SDK version | An ADR; [python-service.md](python-service.md) and the service checks together. |
 | A runtime release | `project(VERSION)` | Rebuilt service providers: a provider is usable only with the runtime version it was built with. |
 
-- The runtime's shared library carries `VERSION` 0.4.0 and `SOVERSION` 0.4
+- The runtime's shared library carries `VERSION` 0.4.1 and `SOVERSION` 0.4
   (`libpraenora_runtime.0.4.dylib` on macOS); in a Python wheel its `VERSION` is its `SOVERSION`,
   so the wheel holds one file and no link ([python.md](../python.md#building-a-wheel)), and its
-  Mach-O current version stays 0.4.0.
+  Mach-O current version stays 0.4.1.
 - The installed CMake package accepts a request for one version only from the same major and
   minor, at that version or later (`SameMinorVersion`: while the version is 0.x, a change of the
   minor may break compatibility): `find_package(Praenora 0.4)` accepts every 0.4.z and no 0.5.z. A

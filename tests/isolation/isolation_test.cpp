@@ -3,8 +3,8 @@
 // returns (its module host is killed, and nothing of its library is held on to); crashes in every
 // call and at load; a module host that breaks the channel's protocol; sink limits, documents and
 // paths; load errors with the codes, messages and locations of the runtime's process; and a module
-// host that is missing, of another build, or whose runtime dies. Every test that ends a module
-// host checks that its process is gone.
+// host that is missing or of another build (one whose runtime dies: runtime_death_test.cpp). Every
+// test that ends a module host checks that its process is gone.
 #include "core/paths.hpp"
 #include "core/semver.hpp"
 #include "discovery/manifest.hpp"
@@ -55,7 +55,6 @@
 #ifndef _WIN32
 #include <dlfcn.h>
 #include <signal.h>
-#include <sys/socket.h>
 #include <sys/types.h>
 #endif
 
@@ -1495,24 +1494,6 @@ TEST(Isolation, AStopBeforeTheStartStartsNoModuleHost) {
         EXPECT_EQ(error.code(), ErrorCode::CANCELLED) << error.what();
     }
     EXPECT_TRUE(event_named(logs, "module_host.started").is_null());
-}
-
-TEST(Isolation, AModuleHostWhoseRuntimeDiesEnds) {
-    // The probe starts a module host and writes its pid to its descriptor 3; it is then killed
-    // with its process group, which does not hold the module host.
-    auto probe = praenora::detail::ChildProcess::start(PRAENORA_TEST_PARENT_PROBE, {});
-    std::string line;
-    char c = 0;
-    while (::recv(probe.channel, &c, 1, 0) == 1 && c != '\n') {
-        line.push_back(c);
-    }
-    ASSERT_FALSE(line.empty()) << "the probe wrote no module host pid";
-    const std::int64_t pid = std::stoll(line);
-    EXPECT_TRUE(process_running(pid));
-    probe.process->terminate();
-    probe.process->wait();
-    ::close(probe.channel);
-    EXPECT_TRUE(gone_within(pid, std::chrono::seconds(5))) << pid;
 }
 
 #else // _WIN32

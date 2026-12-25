@@ -41,6 +41,7 @@ add_library(praenora_runtime_objects OBJECT
     engine/engine.cpp
     engine/envelope.cpp
     engine/result_check.cpp
+    graph/cycles.cpp
     graph/graph.cpp
     instance/module_instance.cpp
     instance/service_timing.cpp

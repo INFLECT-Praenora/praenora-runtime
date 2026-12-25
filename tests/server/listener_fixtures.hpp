@@ -237,7 +237,9 @@ inline std::string raw_headers_lower(const std::string& answer) {
 }
 
 // A client of the control API at `address` (parse_listen_address()'s syntax), with timeouts of a
-// few seconds: through its Unix socket, or to its IP address, never resolved.
+// few seconds: through its Unix socket, or to its IP address, never resolved. A server that closes
+// or resets the connection, as one that is ending does, fails the request and never raises SIGPIPE,
+// which would end the test.
 inline std::unique_ptr<httplib::Client> client_of(const std::string& address) {
     const server::ListenAddress parsed = server::parse_listen_address(address);
     std::unique_ptr<httplib::Client> client;
@@ -252,6 +254,12 @@ inline std::unique_ptr<httplib::Client> client_of(const std::string& address) {
     client->set_read_timeout(15, 0);
     client->set_write_timeout(15, 0);
     client->set_keep_alive(false);
+#if defined(SO_NOSIGPIPE)
+    // macOS has no MSG_NOSIGNAL, which every send() passes elsewhere (praenora_httplib).
+    client->set_socket_options([](socket_t descriptor) {
+        static_cast<void>(httplib::set_socket_opt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, 1));
+    });
+#endif
     // Paths and queries go as the test wrote them.
     client->set_path_encode(false);
     return client;

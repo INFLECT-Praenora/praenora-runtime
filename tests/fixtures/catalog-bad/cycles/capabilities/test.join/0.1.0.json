@@ -1,0 +1,42 @@
+{
+  "kind": "capability-definition",
+  "format_version": "0.1.0",
+  "id": "test.join",
+  "version": "0.1.0",
+  "status": "stable",
+  "summary": "Like test.echo, with five optional inputs (tests).",
+  "inputs": {
+    "in_a": {
+      "type": "test.blob",
+      "type_version": "0.1.0",
+      "required": false
+    },
+    "in_b": {
+      "type": "test.blob",
+      "type_version": "0.1.0",
+      "required": false
+    },
+    "in_c": {
+      "type": "test.blob",
+      "type_version": "0.1.0",
+      "required": false
+    },
+    "in_d": {
+      "type": "test.blob",
+      "type_version": "0.1.0",
+      "required": false
+    },
+    "in_e": {
+      "type": "test.blob",
+      "type_version": "0.1.0",
+      "required": false
+    }
+  },
+  "outputs": {
+    "out": {
+      "type": "test.blob",
+      "type_version": "0.1.0",
+      "required": true
+    }
+  }
+}

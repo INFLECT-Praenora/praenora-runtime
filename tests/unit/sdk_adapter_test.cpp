@@ -29,7 +29,39 @@ using sdk::testing::FakeHost;
 
 namespace {
 
-// Chooses its behavior from the invocation text, so each test can ask for one.
+// Throws what `name` names; returns if it names nothing.
+void throw_named(std::string_view name) {
+    if (name == "sdk-error") {
+        throw sdk::Error(PRAENORA_STATUS_DATA_INVALID, "bad", R"({"field":"x"})");
+    }
+    if (name == "sdk-error-module-code") {
+        throw sdk::Error(PRAENORA_STATUS_MODULE_BASE + 1, "module code");
+    }
+    if (name == "sdk-error-500") {
+        throw sdk::Error(500, "runtime code");
+    }
+    if (name == "sdk-error-0") {
+        throw sdk::Error(PRAENORA_STATUS_OK, "zero");
+    }
+    if (name == "sdk-error-negative") {
+        throw sdk::Error(-3, "negative");
+    }
+    if (name == "sdk-error-bad-details") {
+        throw sdk::Error(PRAENORA_STATUS_FAILED, "details are not an object", "not json");
+    }
+    if (name == "std-exception") {
+        throw std::runtime_error("boom");
+    }
+    if (name == "bad-alloc") {
+        throw std::bad_alloc();
+    }
+    if (name == "not-an-exception") {
+        throw 42;
+    }
+}
+
+// Chooses its behavior from the invocation text, so each test can ask for one. diagnostics() has
+// no argument: it throws what the create document names.
 class AdapterTestModule final : public sdk::Module {
 public:
     explicit AdapterTestModule(const sdk::CreateContext& context)
@@ -45,33 +77,7 @@ public:
 
     std::string invoke(std::string_view invocation) override {
         ++invocations_;
-        if (invocation == "sdk-error") {
-            throw sdk::Error(PRAENORA_STATUS_DATA_INVALID, "bad", R"({"field":"x"})");
-        }
-        if (invocation == "sdk-error-module-code") {
-            throw sdk::Error(PRAENORA_STATUS_MODULE_BASE + 1, "module code");
-        }
-        if (invocation == "sdk-error-500") {
-            throw sdk::Error(500, "runtime code");
-        }
-        if (invocation == "sdk-error-0") {
-            throw sdk::Error(PRAENORA_STATUS_OK, "zero");
-        }
-        if (invocation == "sdk-error-negative") {
-            throw sdk::Error(-3, "negative");
-        }
-        if (invocation == "sdk-error-bad-details") {
-            throw sdk::Error(PRAENORA_STATUS_FAILED, "details are not an object", "not json");
-        }
-        if (invocation == "std-exception") {
-            throw std::runtime_error("boom");
-        }
-        if (invocation == "bad-alloc") {
-            throw std::bad_alloc();
-        }
-        if (invocation == "not-an-exception") {
-            throw 42;
-        }
+        throw_named(invocation);
         if (invocation == "cancel-requested?") {
             return host_.cancel_requested() ? "yes" : "no";
         }
@@ -79,6 +85,7 @@ public:
     }
 
     std::string diagnostics() const override {
+        throw_named(create_json_);
         return R"({"invocations":)" + std::to_string(invocations_) + R"(,"create":)" +
                create_json_ + R"(,"initialize":)" + initialize_json_ + "}";
     }
@@ -263,6 +270,29 @@ TEST(Adapter, BadAllocMapsToResourceExhausted) {
     const CallResult result = created.module.invoke("bad-alloc");
     EXPECT_EQ(result.status, PRAENORA_STATUS_RESOURCE_EXHAUSTED);
     EXPECT_EQ(parse_error(result).at("code"), PRAENORA_STATUS_RESOURCE_EXHAUSTED);
+}
+
+// diagnostics() has no error sink: the status alone tells of the failure.
+TEST(Adapter, DiagnosticsThatThrowsReturnsOnlyAStatus) {
+    const struct {
+        const char* thrown;
+        praenora_status expected;
+    } cases[] = {
+        {"sdk-error", PRAENORA_STATUS_DATA_INVALID},
+        {"sdk-error-module-code", PRAENORA_STATUS_MODULE_BASE + 1},
+        {"sdk-error-0", PRAENORA_STATUS_INTERNAL}, // passed on, it would be taken for success
+        {"bad-alloc", PRAENORA_STATUS_RESOURCE_EXHAUSTED},
+        {"std-exception", PRAENORA_STATUS_INTERNAL},
+        {"not-an-exception", PRAENORA_STATUS_INTERNAL},
+    };
+    for (const auto& c : cases) {
+        FakeHost host;
+        DirectModule module(&get_adapter_test_api);
+        ASSERT_EQ(module.create(host, c.thrown).status, PRAENORA_STATUS_OK) << c.thrown;
+        const CallResult result = module.diagnostics();
+        EXPECT_EQ(result.status, c.expected) << c.thrown;
+        EXPECT_TRUE(result.output.empty()) << c.thrown << ": " << result.output;
+    }
 }
 
 TEST(Adapter, SinkRefusalPropagates) {

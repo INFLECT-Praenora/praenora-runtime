@@ -159,8 +159,29 @@ praenora_add_cli_test(cli.graph.version_mismatch
         --catalog-path "${_praenora_fixtures}/catalog"
         --catalog-path "${_praenora_fixtures}/catalog-bad/version-mismatch"
     EXPECT_EXIT 3
-    EXPECT_JSON_PATH ok error.name error.code error.location.pointer
-    EXPECT_JSON_VALUE false MESSAGE_TYPE_INCOMPATIBLE 404 /connections/0)
+    EXPECT_JSON_PATH ok error.name error.code error.location.pointer error.message
+    EXPECT_JSON_VALUE false MESSAGE_TYPE_INCOMPATIBLE 404 /connections/0
+        "invalid workflow definition bad.version-mismatch@0.1.0: 1 error(s)")
+# The problems of an invalid definition are printed once each, then the failure, which counts them
+# and repeats none.
+string(CONCAT _praenora_graph_failure
+    "error\\[GRAPH_INVALID\\]: /connections/1/to: [^\n]*\n"
+    "[^\n]*error\\[PORT_UNCONNECTED\\]: /outputs/extra: [^\n]*\n"
+    "praenora: invalid workflow definition bad\\.fan-in-and-output-unconnected@0\\.1\\.0: "
+    "2 error\\(s\\)\n$")
+praenora_add_cli_test(cli.graph.invalid_definition
+    CMD graph --workflow bad.fan-in-and-output-unconnected@0.1.0
+        --catalog-path "${_praenora_fixtures}/catalog"
+        --catalog-path "${_praenora_fixtures}/catalog-bad/fan-in-and-output-unconnected"
+    EXPECT_EXIT 3
+    EXPECT_STDERR_REGEX "${_praenora_graph_failure}")
+# Every cycle of a definition is printed, one line for each.
+praenora_add_cli_test(cli.graph.every_cycle
+    CMD graph --workflow bad.cycles@0.1.0
+        --catalog-path "${_praenora_fixtures}/catalog"
+        --catalog-path "${_praenora_fixtures}/catalog-bad/cycles"
+    EXPECT_EXIT 3
+    EXPECT_STDERR_REGEX "a -> b -> a .*\n.* a -> b -> c -> a .*\n.* f -> g -> f .*\n.* h -> h")
 
 praenora_add_cli_test(cli.run.module_failure
     CMD run "${_praenora_cli_configs}/module-failure/workflow.yaml" ${_praenora_fixture_paths}
@@ -325,10 +346,13 @@ praenora_add_cli_test(cli.run.missing_file
     CMD run "${_praenora_missing}/workflow.yaml"
     EXPECT_EXIT 74
     EXPECT_STDERR_REGEX "error\\[IO_ERROR\\]")
+string(CONCAT _praenora_graph_missing
+    "error\\[IO_ERROR\\]: cannot read [^\n]*\n"
+    "praenora: cannot tell which workflow the configuration pins: 1 error\\(s\\)\n$")
 praenora_add_cli_test(cli.graph.missing_file
     CMD graph "${_praenora_missing}/workflow.yaml"
     EXPECT_EXIT 74
-    EXPECT_STDERR_REGEX "error\\[IO_ERROR\\]")
+    EXPECT_STDERR_REGEX "${_praenora_graph_missing}")
 praenora_add_cli_test(cli.status.missing_file
     CMD status "${_praenora_missing}/status.json"
     EXPECT_EXIT 74

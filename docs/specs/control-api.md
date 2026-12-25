@@ -1,6 +1,6 @@
 # Control and status API
 
-- **Version:** API 0.1.0 (paths under `/v0/`); runtime 0.4.0
+- **Version:** API 0.1.0 (paths under `/v0/`); runtime 0.4.1
 - **Status:** Normative, and Accepted, all of it
   ([ADR-0042](../adr/ADR-0042-control-and-status-api-over-http.md); the Prometheus text with
   [ADR-0043](../adr/ADR-0043-otlp-export-of-metrics-and-logs.md)), which resolve OQ-9.

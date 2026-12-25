@@ -40,6 +40,29 @@ std::string quoted(std::string_view text) {
     return out + "\"";
 }
 
+// Adds read, write and search rights for the owner to `directory` and to every directory below it,
+// top down, unless it is a symbolic link; never follows one that is there when it looks. In a
+// module host whose runtime is gone the module runs on meanwhile, and could put a link in a
+// directory's place just after that look: its sandbox profile, under which this runs too, refuses
+// the change of a mode outside the module's own directories. Problems are ignored: the removal that
+// follows says what is left.
+void give_owner_rights(const fs::path& directory) {
+    // Never through a symbolic link: a module may put one anywhere in its directory, the
+    // directory itself included, and what it names is not the module host's.
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(directory, ec))) {
+        return;
+    }
+    fs::permissions(directory, fs::perms::owner_all, fs::perm_options::add, ec);
+    for (fs::directory_iterator entry(directory, ec), end; !ec && entry != end;
+         entry.increment(ec)) {
+        std::error_code status_error;
+        if (fs::is_directory(entry->symlink_status(status_error))) {
+            give_owner_rights(entry->path());
+        }
+    }
+}
+
 } // namespace
 
 std::string_view sandbox_profile_name(SandboxProfile profile) noexcept {
@@ -113,6 +136,24 @@ std::optional<std::string> apply_restricted_profile(std::string_view temporary_d
     static_cast<void>(work_directory);
     return std::string("the restricted sandbox profile is available only on macOS in this version");
 #endif
+}
+
+std::optional<std::string> remove_private_directory(const std::string& path) noexcept {
+    try {
+        const fs::path root = path_from_utf8(path);
+        give_owner_rights(root);
+        std::error_code ec;
+        static_cast<void>(fs::remove_all(root, ec));
+        if (ec) {
+            return path + ": " + ec.message();
+        }
+        if (fs::exists(fs::symlink_status(root, ec))) {
+            return path + ": it is still there";
+        }
+        return std::nullopt;
+    } catch (...) {
+        return path + ": out of memory";
+    }
 }
 
 std::optional<PrivateTemporaryDirectory> PrivateTemporaryDirectory::make(std::string& problem,
@@ -189,39 +230,9 @@ std::optional<std::string> PrivateTemporaryDirectory::remove() noexcept {
     if (path_.empty()) {
         return std::nullopt;
     }
-    std::optional<std::string> left;
-    try {
-        const fs::path root = path_from_utf8(path_);
-        give_owner_rights(root);
-        std::error_code ec;
-        static_cast<void>(fs::remove_all(root, ec));
-        if (ec) {
-            left = path_ + ": " + ec.message();
-        } else if (fs::exists(fs::symlink_status(root, ec))) {
-            left = path_ + ": it is still there";
-        }
-    } catch (...) {
-        left = path_ + ": out of memory";
-    }
+    std::optional<std::string> left = remove_private_directory(path_);
     path_.clear();
     return left;
-}
-
-void PrivateTemporaryDirectory::give_owner_rights(const fs::path& directory) {
-    // Never through a symbolic link: a module may put one anywhere in its directory, the
-    // directory itself included, and what it names is not the module host's.
-    std::error_code ec;
-    if (!fs::is_directory(fs::symlink_status(directory, ec))) {
-        return;
-    }
-    fs::permissions(directory, fs::perms::owner_all, fs::perm_options::add, ec);
-    for (fs::directory_iterator entry(directory, ec), end; !ec && entry != end;
-         entry.increment(ec)) {
-        std::error_code status_error;
-        if (fs::is_directory(entry->symlink_status(status_error))) {
-            give_owner_rights(entry->path());
-        }
-    }
 }
 
 } // namespace praenora::detail

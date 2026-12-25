@@ -1,6 +1,6 @@
 # Process isolation of module instances
 
-- **Version:** runtime 0.4.0; module ABI 0.0, which does not change
+- **Version:** runtime 0.4.1; module ABI 0.0, which does not change
 - **Status:** Normative. That a step's module instance can run in a module host of its own,
   chosen per step and with its providers, where its crash fails only that step and a call that
   never returns is killed, is Accepted
@@ -101,7 +101,8 @@ step):
   above), so a build tree and an installation, moved or not, each use their own. No environment
   variable names it. A runtime installed from the Python wheel has no module host.
 - **Starting.** The runtime starts it with `posix_spawn()`, never by `fork()` of its own process,
-  with the runtime's process id as its only argument:
+  with the runtime's process id as its first argument and, only under the restricted profile, the
+  module host's [temporary directory](#the-restricted-profile) as its second:
   - descriptor 3 is the module host's end of the channel, standard input is `/dev/null`, and
     standard output and error are the runtime's, as an instance in the runtime's process has them;
   - every other descriptor is closed: on macOS by the spawn (`POSIX_SPAWN_CLOEXEC_DEFAULT`),
@@ -150,10 +151,14 @@ step):
   | `build` | It answered with another runtime version or channel protocol. |
   | `sandbox` | The restricted profile cannot be applied (`details.system`: the system's text, "Operation not permitted" in a runtime that runs in a sandbox already), its temporary directory cannot be made, or the platform has no restricted profile ([The restricted profile](#the-restricted-profile)). |
 
-- **The runtime's death.** The module host ends at once, whatever the module is doing, when its end
-  of the channel reaches the end of the stream: when the runtime's process ends, however it ends,
-  no module host is left behind. On Linux it also asks for `SIGKILL` when its parent dies
-  (`PR_SET_PDEATHSIG`) and checks that its parent is still the runtime.
+- **The runtime's death.** The module host ends, whatever the module is doing, when its end of the
+  channel reaches the end of the stream: when the runtime's process ends, however it ends, no
+  module host is left behind (but, on macOS, one that is blocked just then as it flushes its
+  standard streams to exit). Without a temporary directory of its own it ends at once; with one
+  ([The restricted profile](#the-restricted-profile)) it first removes that directory, within 10
+  seconds, while the module runs on. On Linux, where no module host has such a directory in this
+  version, it also asks for `SIGKILL` when its parent dies (`PR_SET_PDEATHSIG`) and checks that its
+  parent is still the runtime.
 - **Waiting.** The runtime waits for every module host it started (no zombie is left). When a
   module host ends, however it ends, whatever is left in its process group (processes the module
   started) is killed before the module host is waited for. A module host that is stopped (by
@@ -169,7 +174,7 @@ internal; this section says what flows over it, not how it is laid out.
 | From | What |
 |---|---|
 | runtime | The handshake (the channel protocol and the runtime's version). |
-| runtime | A load: the module's manifest path and SHA-256, and the library SHA-256 it expects; for each provider of the module's services, its manifest path and SHA-256, its library path and the SHA-256 validation computed, the services the module gets from it, and the lowest log level the runtime records of it; whether the step shares compiled models; the sandbox profile, with the module host's temporary directory for the restricted one; the step's work directory (`work_directory`, its real path, or null), below which the restricted profile allows writes too; and whether to send the timed events of each call ([Timing reports](#timing-reports)). |
+| runtime | A load: the module's manifest path and SHA-256, and the library SHA-256 it expects; for each provider of the module's services, its manifest path and SHA-256, its library path and the SHA-256 validation computed, the services the module gets from it, and the lowest log level the runtime records of it; whether the step shares compiled models; the sandbox profile; the step's work directory (`work_directory`, its real path, or null), below which the restricted profile allows writes too; and whether to send the timed events of each call ([Timing reports](#timing-reports)). |
 | runtime | Each call, `create`, `initialize`, `invoke`, `finalize`, `destroy` and `diagnostics`, with its document, the limits of its sinks, the lowest log level the runtime records, and whether a stop was requested before it started. |
 | runtime | A cancellation of a call, and the request to exit. |
 | runtime | The answer to a request of the shared compiled models: whether the store holds the key, and its entry. |
@@ -512,9 +517,10 @@ compiling it again. A step takes part with `share_compiled_models: true`, and on
 
 A step in mode `process` with `sandbox: "restricted"` has its module host apply the restricted
 sandbox profile to itself, for good, before it loads any provider or module library (macOS only in
-this version). The runtime sends the module host the profile's name, its temporary directory and
-the step's work directory ([protocol.md](protocol.md#create-document)); the module host makes the
-profile's text with the runtime's own code and applies it with `sandbox_init()`.
+this version). The runtime names the module host its temporary directory as it starts it, and sends
+it the profile's name and the step's work directory ([protocol.md](protocol.md#create-document))
+with the load; the module host makes the profile's text with the runtime's own code and applies it
+with `sandbox_init()`.
 
 - **Refused**, with `EPERM`: the network (`network*`: connecting, listening, sending to an
   address); new processes (`process-fork`, `process-exec`: `fork()`, `posix_spawn()`, `exec*()`),
@@ -546,9 +552,24 @@ profile's text with the runtime's own code and applies it with `sandbox_init()`.
   ended, the runtime removes it with everything in it: it first gives itself its rights back on
   every directory in it (a module may have taken them away), never following a symbolic link. What
   cannot be removed even then (a file the module made immutable, say) is left, with a warning
-  (event `module_host.directory_left`, naming it). A runtime that is killed removes nothing: its
-  module hosts' directories stay until the system cleans its temporary directory. A module host
-  without a profile keeps the temporary directory it inherits.
+  (event `module_host.directory_left`, naming it). A module host without a profile keeps the
+  temporary directory it inherits.
+- **When the runtime is gone** (killed, crashed, or ended at once by a second Ctrl+C), the module
+  host removes its temporary directory itself, in the same way, when the channel ends, and then
+  exits ([ADR-0053](../adr/ADR-0053-module-host-removes-its-temporary-directory.md)). The module may
+  still write there, and in the step's work directory, until then: while something is left, the
+  module host tries again, at most 50 times, 10 ms apart, and it ends after 10 seconds however far
+  it has come. The directory still stays, until the system cleans its temporary directory:
+  - when the module host is killed as well, or the machine stops;
+  - when the removal takes longer than the 10 seconds (a very large directory, or a module that
+    goes on filling it), or the module crashes or ends the process during it;
+  - when the module left something that cannot be removed; no warning says so then;
+  - when the runtime is killed after it has made the directory and before it has started the module
+    host, or after the module host has exited at the runtime's request and before the runtime has
+    removed the directory;
+  - when the module host is blocked as it flushes its standard streams at the runtime's request to
+    exit (a thread of the module holds the lock of standard output, say): it then sees no end of
+    the channel, and on macOS stays itself, too, for as long as it is blocked.
 - **Failure.** A profile that cannot be applied, or a temporary directory that cannot be made,
   fails the step's load with `MODULE_HOST_UNAVAILABLE`, `details.reason` `sandbox`, and the
   system's text in `details.system`, located in the module's manifest. (macOS's sandbox library
