@@ -7,8 +7,7 @@
 // (tests/fixtures/providers/test-python-echo), whose table of test.echo@0 forwards to a Python
 // class through the shared glue of the providers that run Python: its echo, and its engine object.
 // Built with PRAENORA_WITH_PYTHON_ENVIRONMENT only.
-#include "provider/provider_loader.hpp"
-#include "provider/provider_manifest.hpp"
+#include "python_provider_client.hpp"
 
 #include "test_echo.h"
 #include "test_support.hpp"
@@ -40,55 +39,12 @@ namespace {
 
 namespace fs = std::filesystem;
 using nlohmann::json;
+using praenora::test::bytes_of;
+using praenora::test::Capture;
+using praenora::test::python_manifest_path;
+using praenora::test::python_service;
+using praenora::test::PythonObject;
 using praenora::test::utf8_path;
-
-// The build tree's provider python: its manifest, in the directory where the build tree's runtime
-// library looks for its installation's providers.
-fs::path manifest_path() { return utf8_path(PRAENORA_TEST_PYTHON_PROVIDER_MANIFEST); }
-
-// The provider, loaded and started once per process, and its praenora.python@0 table.
-const praenora_python_v0* service() {
-    static const praenora_python_v0* const table = [] {
-        namespace detail = praenora::detail;
-        const detail::ProviderManifest manifest = detail::load_provider_manifest(manifest_path());
-        const detail::LoadedProvider& provider = detail::load_provider(
-            manifest,
-            {detail::ServiceVersion{PRAENORA_PYTHON_SERVICE, PRAENORA_PYTHON_SERVICE_MAJOR,
-                                    PRAENORA_PYTHON_SERVICE_MINOR}},
-            std::nullopt, nullptr);
-        return static_cast<const praenora_python_v0*>(
-            provider.service(PRAENORA_PYTHON_SERVICE, PRAENORA_PYTHON_SERVICE_MAJOR));
-    }();
-    return table;
-}
-
-#define ASSERT_SERVICE()                                                                           \
-    do {                                                                                           \
-        try {                                                                                      \
-            ASSERT_NE(service(), nullptr) << "the provider offers no praenora.python@0 table";     \
-        } catch (const praenora::Error& error) {                                                   \
-            FAIL() << "the provider python does not start: " << error.what() << " "                \
-                   << error.details_json();                                                        \
-        }                                                                                          \
-    } while (false)
-
-praenora_bytes bytes_of(std::string_view text) { return {text.data(), text.size()}; }
-
-// A sink that keeps what it is given.
-struct Capture {
-    std::string bytes;
-    praenora_sink sink{this, &Capture::write_fn};
-
-    Capture() = default;
-    Capture(const Capture&) = delete;
-    Capture& operator=(const Capture&) = delete;
-
-    static praenora_status PRAENORA_CALL write_fn(void* context, const char* data,
-                                                  std::size_t size) {
-        static_cast<Capture*>(context)->bytes.append(data, size);
-        return PRAENORA_STATUS_OK;
-    }
-};
 
 struct Record {
     std::int32_t level;
@@ -141,42 +97,6 @@ struct ModuleHost {
     static const void* PRAENORA_CALL service_fn(void*, const char*, std::size_t, std::uint32_t) {
         return nullptr;
     }
-};
-
-std::string fixtures_dir() {
-    return (fs::path(utf8_path(PRAENORA_TEST_FIXTURES_DIR)) / "python-core").u8string();
-}
-
-// An object created through the service's table, released when it goes out of scope.
-class Object {
-public:
-    Object(std::string_view name, std::string_view args, const praenora_host_api* host) {
-        Capture error;
-        const std::string path = fixtures_dir();
-        status_ = service()->create_object(service()->context, host, bytes_of(path), bytes_of(""),
-                                           bytes_of(name), bytes_of(args), &object_, &error.sink);
-        error_ = error.bytes;
-    }
-    ~Object() { service()->release_object(object_); }
-    Object(const Object&) = delete;
-    Object& operator=(const Object&) = delete;
-
-    praenora_status status() const { return status_; }
-    const std::string& error() const { return error_; }
-
-    // Calls `method` with `args`: the status, and the result or the error document.
-    std::pair<praenora_status, std::string> call(std::string_view method,
-                                                 std::string_view args) const {
-        Capture result, error;
-        const praenora_status status =
-            service()->call(object_, bytes_of(method), bytes_of(args), &result.sink, &error.sink);
-        return {status, status == PRAENORA_STATUS_OK ? result.bytes : error.bytes};
-    }
-
-private:
-    praenora_status status_ = PRAENORA_STATUS_INTERNAL;
-    praenora_python_object* object_ = nullptr;
-    std::string error_;
 };
 
 // The fixture provider test-python-echo: its manifest, in its directory of the fixture providers.
@@ -234,7 +154,7 @@ TEST(PythonProvider, ListedUsable) {
     praenora::RuntimeOptions options;
     options.use_environment = false;
     options.logging.level = praenora::LogLevel::off;
-    options.provider_paths = {manifest_path().parent_path().parent_path().u8string()};
+    options.provider_paths = {python_manifest_path().parent_path().parent_path().u8string()};
     const praenora::Runtime runtime(options);
     std::vector<praenora::ProviderInfo> found;
     for (const praenora::ProviderInfo& provider : runtime.list_providers()) {
@@ -246,12 +166,12 @@ TEST(PythonProvider, ListedUsable) {
     const praenora::ProviderInfo& provider = found.front();
     EXPECT_TRUE(provider.usable) << provider.problem;
     EXPECT_EQ(utf8_path(provider.manifest_path).lexically_normal(),
-              manifest_path().lexically_normal());
+              python_manifest_path().lexically_normal());
     EXPECT_EQ(provider.version, PRAENORA_TEST_RUNTIME_VERSION);
     EXPECT_EQ(provider.services, std::vector<std::string>{"praenora.python@0.0"});
     EXPECT_EQ(json::parse(provider.engine_json), json::parse(PRAENORA_TEST_PYTHON_ENGINE_JSON));
     // The library, its manifest, the core and the environment file are side by side.
-    const fs::path directory = manifest_path().parent_path();
+    const fs::path directory = python_manifest_path().parent_path();
     EXPECT_TRUE(fs::is_regular_file(directory / "python-environment.json"));
     EXPECT_TRUE(fs::is_regular_file(utf8_path(provider.library_path)));
     EXPECT_EQ(utf8_path(provider.library_path).parent_path().lexically_normal(),
@@ -261,8 +181,8 @@ TEST(PythonProvider, ListedUsable) {
 // The table's header names the service's major and minor, its size covers the v0 table, and none
 // of its functions is NULL.
 TEST(PythonProvider, ServiceTableValid) {
-    ASSERT_SERVICE();
-    const praenora_python_v0& table = *service();
+    ASSERT_PYTHON_SERVICE();
+    const praenora_python_v0& table = *python_service();
     EXPECT_EQ(table.header.abi_major, PRAENORA_PYTHON_SERVICE_MAJOR);
     EXPECT_EQ(table.header.abi_minor, PRAENORA_PYTHON_SERVICE_MINOR);
     EXPECT_EQ(table.header.reserved, 0u);
@@ -275,15 +195,16 @@ TEST(PythonProvider, ServiceTableValid) {
     // The provider in the process gives the same table.
     const praenora::detail::LoadedProvider* provider = praenora::detail::loaded_provider("python");
     ASSERT_NE(provider, nullptr);
-    EXPECT_EQ(provider->service(PRAENORA_PYTHON_SERVICE, PRAENORA_PYTHON_SERVICE_MAJOR), service());
+    EXPECT_EQ(provider->service(PRAENORA_PYTHON_SERVICE, PRAENORA_PYTHON_SERVICE_MAJOR), &table);
 }
 
 // describe names the interpreter and the environment the build used, the same bytes every time.
 TEST(PythonProvider, ServiceDescribeNamesEnvironment) {
-    ASSERT_SERVICE();
+    ASSERT_PYTHON_SERVICE();
+    const praenora_python_v0& table = *python_service();
     Capture first, second;
-    ASSERT_EQ(service()->describe(service()->context, &first.sink), PRAENORA_STATUS_OK);
-    ASSERT_EQ(service()->describe(service()->context, &second.sink), PRAENORA_STATUS_OK);
+    ASSERT_EQ(table.describe(table.context, &first.sink), PRAENORA_STATUS_OK);
+    ASSERT_EQ(table.describe(table.context, &second.sink), PRAENORA_STATUS_OK);
     EXPECT_EQ(first.bytes, second.bytes);
     const json document = json::parse(first.bytes);
     EXPECT_EQ(document.at("python").at("implementation"), "cpython");
@@ -293,17 +214,17 @@ TEST(PythonProvider, ServiceDescribeNamesEnvironment) {
               json::parse(PRAENORA_TEST_PYTHON_ENGINE_JSON).at("environment"));
     // A sink without a write function is refused.
     praenora_sink broken{nullptr, nullptr};
-    EXPECT_EQ(service()->describe(service()->context, &broken), PRAENORA_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(table.describe(table.context, &broken), PRAENORA_STATUS_INVALID_ARGUMENT);
 }
 
 // Objects created through the table with a module's host API: what they print goes to that host,
 // at create and at every call (the table's call has no host: the object's own serves), its cancel
 // flag reaches praenora.sdk, and an exception is the service's error document.
 TEST(PythonProvider, CreateObjectAndCall) {
-    ASSERT_SERVICE();
+    ASSERT_PYTHON_SERVICE();
     ModuleHost host;
     {
-        const Object echo("core_fixtures.echo:Echo", R"({"made": "here"})", &host.api);
+        const PythonObject echo("core_fixtures.echo:Echo", R"({"made": "here"})", &host.api);
         ASSERT_EQ(echo.status(), PRAENORA_STATUS_OK) << echo.error();
         EXPECT_EQ(echo.call("echo", R"({"x": [1, 2.5, "é"]})"),
                   std::make_pair(PRAENORA_STATUS_OK, std::string(R"({"x":[1,2.5,"é"]})")));
@@ -315,7 +236,7 @@ TEST(PythonProvider, CreateObjectAndCall) {
         EXPECT_EQ(missing.first, PRAENORA_STATUS_UNSUPPORTED) << missing.second;
     }
     {
-        const Object output("core_fixtures.output:Output", "null", &host.api);
+        const PythonObject output("core_fixtures.output:Output", "null", &host.api);
         ASSERT_EQ(output.status(), PRAENORA_STATUS_OK) << output.error();
         EXPECT_EQ(output.call("prints", R"({"text": "hi"})").first, PRAENORA_STATUS_OK);
     }
@@ -323,7 +244,7 @@ TEST(PythonProvider, CreateObjectAndCall) {
     EXPECT_EQ(info, (std::vector<std::string>{"constructed", "printed: hi", "unfinished"}));
     EXPECT_EQ(host.messages(PRAENORA_LOG_WARN), std::vector<std::string>{"to stderr: hi"});
     {
-        const Object poller("core_fixtures.cancel:Poller", "null", &host.api);
+        const PythonObject poller("core_fixtures.cancel:Poller", "null", &host.api);
         ASSERT_EQ(poller.status(), PRAENORA_STATUS_OK) << poller.error();
         EXPECT_EQ(poller.call("poll", R"({"limit": 3})"),
                   std::make_pair(PRAENORA_STATUS_OK, std::string(R"({"polls":3})")));
@@ -332,7 +253,7 @@ TEST(PythonProvider, CreateObjectAndCall) {
         EXPECT_EQ(cancelled.first, PRAENORA_STATUS_CANCELLED) << cancelled.second;
     }
     {
-        const Object raising("core_fixtures.raising:Raising", "null", &host.api);
+        const PythonObject raising("core_fixtures.raising:Raising", "null", &host.api);
         ASSERT_EQ(raising.status(), PRAENORA_STATUS_OK) << raising.error();
         const auto internal = raising.call("value_error", "1");
         EXPECT_EQ(internal.first, PRAENORA_STATUS_INTERNAL);
@@ -342,7 +263,7 @@ TEST(PythonProvider, CreateObjectAndCall) {
         EXPECT_EQ(json::parse(data_invalid.second).at("details"), json({{"k", 1}}));
     }
     // A class that does not exist fails the create, with the service's error document.
-    const Object missing("core_fixtures.echo:NoSuchClass", "null", &host.api);
+    const PythonObject missing("core_fixtures.echo:NoSuchClass", "null", &host.api);
     EXPECT_EQ(missing.status(), PRAENORA_STATUS_INTERNAL);
     const json error = json::parse(missing.error());
     EXPECT_EQ(error.at("code"), PRAENORA_STATUS_INTERNAL);

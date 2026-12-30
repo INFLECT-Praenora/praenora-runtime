@@ -45,10 +45,12 @@ libRoadRunner 2.11.0 and LLVM 13.0.1 on macOS arm64 and, by CI, on Linux x86-64 
 
 Then the array store service `praenora.array-store@0`, Proposed: modules read arrays from Zarr v3
 stores into native memory and publish new ones, so that messages carry a reference to a store and
-not its data ([docs/specs/array-store-service.md](docs/specs/array-store-service.md)). Its optional
-provider `tensorstore` is built only with `-DPRAENORA_WITH_TENSORSTORE=ON` and the TensorStore
-0.1.87 of a dependency bundle ([docs/platforms.md](docs/platforms.md#the-tensorstore-provider)), and
-is verified on Linux x86-64 only, not yet by CI.
+not its data ([docs/specs/array-store-service.md](docs/specs/array-store-service.md)). The SDK gives
+the arrays to a C++ module as views, with Eigen as Eigen objects, and to a Python module as numpy
+arrays and xarray datasets. Its optional provider `tensorstore` is built only with
+`-DPRAENORA_WITH_TENSORSTORE=ON` and the TensorStore 0.1.87 of a dependency bundle
+([docs/platforms.md](docs/platforms.md#the-tensorstore-provider)), and is verified on Linux x86-64
+only, not yet by CI.
 
 Then process isolation: a step's module instance can run in a module host
 (`praenora-module-host`), a process of its own with the service providers its module uses, so that

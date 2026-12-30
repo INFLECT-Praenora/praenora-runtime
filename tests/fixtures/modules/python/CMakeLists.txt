@@ -32,6 +32,9 @@
 #                          praenora.model-conversion@0.0: gets the service through
 #                          Host.get_service in __init__ and simulates or converts in each invoke
 #                          (the fixture providers test-sim-core and test-conversion serve it)
+#   fx-py-anomaly          REQUIRES_SERVICES praenora.array-store@0.0: reads an array from a store,
+#                          works on it with numpy and publishes a new store, as the C++ module
+#                          anomaly-module does (test-array-store and tensorstore serve it)
 # and fx-py-echo once more, from fx-py-echo-variant/, whose sources differ from fx-py-echo's in one
 # line: the module fx-py-echo@0.1.0 again, built into
 # ${PRAENORA_TEST_PYTHON_MODULES_VARIANT_DIR}/fx-py-echo/ (target fx_py_echo_variant).
@@ -128,6 +131,9 @@ praenora_add_python_fixture_module(fx-py-thread-state CLASS fx_py_thread_state:T
 praenora_add_python_fixture_module(fx-py-service
     CLASS fx_py_service:Service
     OPTIONAL_SERVICES praenora.sim-core@0.0 praenora.model-conversion@0.0)
+praenora_add_python_fixture_module(fx-py-anomaly
+    CLASS fx_py_anomaly:Anomaly
+    REQUIRES_SERVICES praenora.array-store@0.0)
 
 # fx-python-call: its Python sources' digest, compiled in, and their copy beside the library, made
 # by the build step of praenora_add_python_module() (_praenora_python_copy_sources(), internal,

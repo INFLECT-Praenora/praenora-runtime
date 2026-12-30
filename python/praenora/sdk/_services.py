@@ -1,11 +1,11 @@
-"""The runtime services that Python modules call: praenora.sim-core@0 and
-praenora.model-conversion@0.
+"""The runtime services that Python modules call: praenora.sim-core@0,
+praenora.model-conversion@0 and praenora.array-store@0, whose classes are in _array_store.py.
 
-Host.get_service returns a SimCore or a ModelConversion. Each wraps a service table that the core's
-native module found through the host API of the call that runs on the calling thread; the native
-functions take and return bytes, and the classes here write the arguments, read the results and
-raise the errors. A table lives as long as the process, so the objects stay valid; they refuse
-pickling, since a table means nothing in another process.
+Host.get_service returns a SimCore, a ModelConversion or an ArrayStore. Each wraps a service table
+that the core's native module found through the host API of the call that runs on the calling
+thread; the native functions take and return bytes, and the classes here write the arguments, read
+the results and raise the errors. A table lives as long as the process, so the objects stay valid;
+they refuse pickling, since a table means nothing in another process.
 """
 
 from . import Cancelled, Error, Status, _runtime
@@ -93,7 +93,7 @@ def _document_result(data, what):
 
 
 class _Service:
-    """What both services share: the native module, the table and the refusal to pickle."""
+    """What the services share: the native module, the table and the refusal to pickle."""
 
     def __init__(self, native, capsule):
         self._native = native
@@ -169,8 +169,12 @@ class ModelConversion(_Service):
         return text, _document_result(report, "the report of " + function_name)
 
 
+# _array_store imports the names above.
+from ._array_store import ARRAY_STORE, ArrayStore  # noqa: E402
+
 # The services Python modules call, by (name, major).
-SERVICES = {(SIM_CORE, 0): SimCore, (MODEL_CONVERSION, 0): ModelConversion}
+SERVICES = {(SIM_CORE, 0): SimCore, (MODEL_CONVERSION, 0): ModelConversion,
+            (ARRAY_STORE, 0): ArrayStore}
 
 
 def check(name, major):
@@ -185,7 +189,7 @@ def check(name, major):
     if (name, major) not in SERVICES:
         raise Error(Status.UNSUPPORTED,
                     "%s@%d cannot be called from Python: praenora.sdk maps %s"
-                    % (name, major, " and ".join("%s@%d" % key for key in SERVICES)))
+                    % (name, major, ", ".join("%s@%d" % key for key in SERVICES)))
 
 
 def get_service(native, name, major):

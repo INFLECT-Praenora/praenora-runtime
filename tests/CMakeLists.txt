@@ -872,7 +872,9 @@ endif()
 # Python, with the environment the build uses. praenora_python_provider_tests (label contract,
 # white-box: the runtime's provider loader) loads the build tree's provider and calls the table of
 # praenora.python@0, and loads the fixture provider test-python-echo, whose table of test.echo@0 is
-# implemented by a Python class (contract/python_provider_test.cpp).
+# implemented by a Python class (contract/python_provider_test.cpp); and runs praenora.sdk's classes
+# for praenora.array-store@0 against the providers of that service that the tree has
+# (contract/python_array_store_test.cpp).
 # praenora_python_negative_tests (label negative) starts edited copies of the provider's
 # directory, each in a process of its own, with the helper program praenora_python_start_probe
 # and, for a core of another build, praenora_fake_python_core, a fake with the core's interface
@@ -885,7 +887,9 @@ if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
     set(_praenora_python_echo_manifest
         "${PRAENORA_TEST_PROVIDERS_DIR}/test-python-echo/test-python-echo.provider.json")
     praenora_add_gtest(praenora_python_provider_tests LABEL contract WHITEBOX EMBEDS_PYTHON
-        SOURCES contract/python_provider_test.cpp)
+        SOURCES
+            contract/python_provider_test.cpp
+            contract/python_array_store_test.cpp)
     target_compile_definitions(praenora_python_provider_tests PRIVATE
         "PRAENORA_TEST_PYTHON_PROVIDER_MANIFEST=\"${_praenora_python_manifest}\""
         "PRAENORA_TEST_PYTHON_ENGINE_JSON=\"${_praenora_python_engine_literal}\""
@@ -898,6 +902,11 @@ if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
         "PRAENORA_TEST_PYTHON_ENVIRONMENT_LOCK_SHA256=\"${_praenora_python_lock}\"")
     add_dependencies(praenora_python_provider_tests praenora_provider_python
         praenora_test_providers)
+    if(PRAENORA_WITH_TENSORSTORE)
+        target_compile_definitions(praenora_python_provider_tests PRIVATE
+            "PRAENORA_TEST_TENSORSTORE_MANIFEST=\"${_praenora_tensorstore_manifest}\"")
+        add_dependencies(praenora_python_provider_tests praenora_provider_tensorstore)
+    endif()
 
     add_executable(praenora_python_start_probe negative/python_start_probe.cpp)
     target_link_libraries(praenora_python_start_probe PRIVATE
@@ -950,8 +959,11 @@ endif()
 # tool run as a child process; and the fixture provider test-python-echo serving fx-service; and
 # fx-py-service calling praenora.sim-core@0 and praenora.model-conversion@0, served by the fixture
 # providers test-sim-core and test-conversion; and, with the roadrunner provider, a roadrunner step
-# beside a Python one; and, when the examples are built, integration/python_example_test.cpp: the
-# example workflow with the Python predictor, which gives the C++ predictor's outputs) and
+# beside a Python one; integration/python_array_store_run_test.cpp: fx-py-anomaly and the C++ module
+# anomaly-module handing arrays to each other in stores, through test-array-store and, in a build
+# with it, the provider tensorstore; and, when the examples are built,
+# integration/python_example_test.cpp: the example workflow with the Python predictor, which gives
+# the C++ predictor's outputs) and
 # praenora_python_module_check_tests (label contract; contract/python_module_check_test.cpp: the
 # contract checks of Python modules, which run the modules in the test's own process). Both embed
 # Python, so they exist only with the environment; the first runs the praenora tool too, so it
@@ -966,7 +978,9 @@ if(PRAENORA_WITH_PYTHON_ENVIRONMENT AND TARGET praenora_cli)
         "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/providers/test-python-echo/python")
     praenora_python_directory_digest(_praenora_python_echo_sources_digest
         ROOT "${_praenora_python_echo_sources}" GLOB_ROOT "${_praenora_python_echo_sources}")
-    set(_praenora_python_module_sources integration/python_module_test.cpp)
+    set(_praenora_python_module_sources
+        integration/python_module_test.cpp
+        integration/python_array_store_run_test.cpp)
     if(PRAENORA_BUILD_EXAMPLES)
         list(APPEND _praenora_python_module_sources integration/python_example_test.cpp)
     endif()
@@ -997,6 +1011,12 @@ if(PRAENORA_WITH_PYTHON_ENVIRONMENT AND TARGET praenora_cli)
             PRAENORA_TEST_WITH_ROADRUNNER)
         add_dependencies(praenora_python_module_tests praenora_provider_roadrunner)
     endif()
+    # So is the tensorstore provider.
+    if(PRAENORA_WITH_TENSORSTORE)
+        target_compile_definitions(praenora_python_module_tests PRIVATE
+            PRAENORA_TEST_WITH_TENSORSTORE)
+        add_dependencies(praenora_python_module_tests praenora_provider_tensorstore)
+    endif()
 endif()
 if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
     praenora_add_gtest(praenora_python_module_check_tests LABEL contract EMBEDS_PYTHON
@@ -1004,7 +1024,7 @@ if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
     target_compile_definitions(praenora_python_module_check_tests PRIVATE
         "PRAENORA_TEST_PYTHON_MODULES_DIR=\"${PRAENORA_TEST_PYTHON_MODULES_DIR}\"")
     add_dependencies(praenora_python_module_check_tests
-        praenora_test_python_modules praenora_provider_python)
+        praenora_test_python_modules praenora_test_providers praenora_provider_python)
 endif()
 
 # The provider sim-core (src/providers/sim-core), with the environment the build uses and its

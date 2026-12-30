@@ -61,7 +61,7 @@ linked:
   ([protocol.md](docs/specs/protocol.md#documents-and-schemas),
   [configuration.md](docs/configuration.md#model-files)).
 - The array store service `praenora.array-store@0`, arrays read from Zarr v3 stores and published as
-  new ones, with the optional provider `tensorstore`, Proposed
+  new ones, with the optional provider `tensorstore`, for modules in C, C++ and Python, Proposed
   ([array-store-service.md](docs/specs/array-store-service.md)).
 
 What is verified where: [docs/platforms.md](docs/platforms.md#verification-status) and

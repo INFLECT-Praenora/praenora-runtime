@@ -45,9 +45,12 @@ const praenora_array_store_v0* stores =
         PRAENORA_ARRAY_STORE_SERVICE_MAJOR);
 ```
 
-A C++ module can use the classes of `praenora/sdk/array_store.hpp` instead, which are this table with
-owners for its handles and exceptions for its failures, and `praenora/sdk/eigen.hpp` for Eigen; they
-add no rule to this document's.
+A C++ module can use the classes of `praenora/sdk/array_store.hpp` instead, which are this table
+with owners for its handles and exceptions for its failures, and `praenora/sdk/eigen.hpp` for Eigen.
+A Python module gets the service from `Host.get_service("praenora.array-store", 0)`, as the classes
+of `praenora.sdk` that give numpy arrays and xarray datasets
+([python-service.md](python-service.md#the-array-store-classes)). They add no rule to this
+document's.
 
 The service's name, `praenora.array-store`, is 20 bytes long. A module MUST use the table only when
 it is not NULL, `header.abi_major` is 0, `header.reserved` is 0 and `header.struct_size` is at least

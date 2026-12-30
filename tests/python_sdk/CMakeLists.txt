@@ -1,5 +1,5 @@
-# The tests of praenora.sdk (label python): the unittest module test_sdk.py, against the sources
-# of praenora.sdk in the source tree, run isolated (-I, so PYTHONPATH and the user site are
+# The tests of praenora.sdk (label python). First the unittest module test_sdk.py, against the
+# sources of praenora.sdk in the source tree, run isolated (-I, so PYTHONPATH and the user site are
 # ignored), without the site module (-S, so that nothing but the standard library can be
 # imported: the package needs no other) and without writing bytecode (-B). The interpreter finds
 # the package and status.h through the variables below, which test_sdk.py reads itself.
@@ -32,6 +32,23 @@ foreach(_praenora_python_sdk_test IN LISTS _praenora_python_sdk_tests)
         TIMEOUT 120
         ENVIRONMENT "${_praenora_python_sdk_environment}")
 endforeach()
+
+# Test python.sdk_array_store (label python): the in-memory array stores of the test kit, which need
+# numpy, and the datasets of praenora.sdk, which need xarray, so with the Python environment's
+# interpreter and its packages. It runs the checks of core_fixtures.arrays, as the contract tests
+# do with the providers of the service (tests/contract/python_array_store_test.cpp).
+if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
+    add_test(NAME python.sdk_array_store
+        COMMAND "${PRAENORA_PYTHON_ENVIRONMENT_EXECUTABLE}" -I -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_array_store.py" -v)
+    set(_praenora_python_array_store_environment
+        "PRAENORA_SDK_PYTHON_DIR=${PROJECT_SOURCE_DIR}/python"
+        "PRAENORA_PYTHON_CORE_FIXTURES_DIR=${PROJECT_SOURCE_DIR}/tests/fixtures/python-core")
+    set_tests_properties(python.sdk_array_store PROPERTIES
+        LABELS python
+        TIMEOUT 120
+        ENVIRONMENT "${_praenora_python_array_store_environment}")
+endif()
 
 # Test python.example_predictor (label python), with the examples: the unit tests of the example
 # Python module's class (examples/modules/predictor-python/test_example_predictor_python.py), with

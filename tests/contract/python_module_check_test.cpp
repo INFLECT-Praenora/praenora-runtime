@@ -3,8 +3,8 @@
 // (tests/fixtures/modules/python) and the build tree's provider python, which the runtime finds
 // without a provider path: a module that passes them with its test vectors, the self test that
 // passes, the one that fails, the one the manifest declares and the class lacks, and the module
-// without one. The checks run the modules in the test's own process. Built with
-// PRAENORA_WITH_PYTHON_ENVIRONMENT only.
+// without one; and a module that uses the array store service. The checks run the modules in the
+// test's own process. Built with PRAENORA_WITH_PYTHON_ENVIRONMENT only.
 #include <praenora/runtime/options.hpp>
 #include <praenora/runtime/runtime.hpp>
 
@@ -185,4 +185,17 @@ TEST(ModuleCheck, PythonWithoutSelfTestSkipsIt) {
     EXPECT_EQ(self_test.status, "skip") << shown(report);
     EXPECT_TRUE(contains(self_test.message, "self_test is NULL")) << self_test.message;
     EXPECT_TRUE(report.passed()) << shown(report);
+}
+
+// fx-py-anomaly passes every check with the test vectors of its C++ twin, anomaly-module
+// (contract/module_check_test.cpp): it reads the store beside them and publishes one in its work
+// directory, which is empty for each instance.
+TEST(ModuleCheck, PythonModuleThatUsesTheArrayStorePasses) {
+    RuntimeOptions options = check_options();
+    options.provider_paths = {PRAENORA_TEST_PROVIDERS_DIR "/test-array-store"};
+    const Runtime runtime(options);
+    const std::string vectors = PRAENORA_TEST_FIXTURES_DIR "/stores/anomaly-vectors.json";
+    const ModuleCheckReport report = runtime.check_module(manifest_of("fx-py-anomaly"), vectors);
+    EXPECT_TRUE(report.passed()) << shown(report);
+    expect_statuses(report, {{"self_test", "skip"}});
 }

@@ -138,6 +138,8 @@ set(_praenora_python_core_sources
     core/interpreter.cpp
     core/native_module.hpp
     core/native_module.cpp
+    core/native_services.hpp
+    core/native_array_store.cpp
     core/objects.hpp
     core/objects.cpp)
 set(_praenora_python_runtime_sources
@@ -152,6 +154,8 @@ set(_praenora_python_interface_headers
     "${PROJECT_SOURCE_DIR}/include/praenora/sdk/status.h"
     "${PROJECT_SOURCE_DIR}/include/praenora/sdk/sim_core.h"
     "${PROJECT_SOURCE_DIR}/include/praenora/sdk/model_conversion.h"
+    "${PROJECT_SOURCE_DIR}/include/praenora/sdk/array.h"
+    "${PROJECT_SOURCE_DIR}/include/praenora/sdk/array_store.h"
     "${PROJECT_SOURCE_DIR}/src/runtime/provider/provider_abi.h")
 # The loader of the core and the service glue (praenora_python_provider_support), which must agree
 # with the core: what it passes start() and how it reads the environment file.

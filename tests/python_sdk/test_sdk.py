@@ -576,6 +576,8 @@ class ServicesTest(unittest.TestCase):
     def test_exported(self):
         self.assertIn("SimCore", sdk.__all__)
         self.assertIn("ModelConversion", sdk.__all__)
+        for name in ("ArraySession", "ArrayStore", "StoreReader", "StoreWriter"):
+            self.assertIn(name, sdk.__all__)
 
     def test_unsupported_pairs(self):
         for name, major in (("praenora.python", 0), ("praenora.simulation", 0), (SIM_CORE, 1),
@@ -584,6 +586,7 @@ class ServicesTest(unittest.TestCase):
             self.assertIn("%s@%d" % (name, major), error.message)
             self.assertIn("praenora.sim-core@0", error.message)
             self.assertIn("praenora.model-conversion@0", error.message)
+            self.assertIn("praenora.array-store@0", error.message)
         self.assertEqual(self.native.calls, [])
 
     def test_argument_types(self):
@@ -823,7 +826,7 @@ class FakeHostServicesTest(unittest.TestCase):
             sim_core.get_service(SIM_CORE, 0).simulate({})
         self.assertEqual(caught.exception.code, sdk.Status.INTERNAL)
 
-    def test_keys_are_the_two_services(self):
+    def test_keys_are_the_services(self):
         self.assertIsNone(sdk.Host(testing.FakeHost()).get_service(SIM_CORE, 0))
         for key in ("praenora.simulation@0", "praenora.sim-core@1", "praenora.sim-core"):
             with self.assertRaises(ValueError):

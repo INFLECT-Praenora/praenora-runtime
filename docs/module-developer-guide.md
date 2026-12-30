@@ -1302,8 +1302,8 @@ mean what they mean there. The others:
   contract checks skip it.
 - The manifest requires `praenora.python@0.0`, first in `requires.services`;
   `REQUIRES_SERVICES` and `OPTIONAL_SERVICES` add others but must not name `praenora.python`. Of
-  those, the module's Python code can call only `praenora.sim-core@0` and
-  `praenora.model-conversion@0`, through `Host.get_service`
+  those, the module's Python code can call only `praenora.sim-core@0`,
+  `praenora.model-conversion@0` and `praenora.array-store@0`, through `Host.get_service`
   ([Runtime services from Python](#runtime-services-from-python)).
 
 The layout, in the output directory (`<current binary dir>/<name>` by default):
@@ -1342,11 +1342,13 @@ keeps every other name off the import path, since the sources hold nothing besid
 
 ### Runtime services from Python
 
-A Python module calls two runtime services through its host: the simulation core service
+A Python module calls three runtime services through its host: the simulation core service
 `praenora.sim-core@0` ([Using the simulation core service](#using-the-simulation-core-service)) and
 the model conversion service `praenora.model-conversion@0`
 ([Using the model conversion service](#using-the-model-conversion-service)), with documents as dicts
-and models as text. No other service is reachable from Python
+and models as text, and the array store service `praenora.array-store@0`, with numpy arrays and
+xarray datasets ([specs/python-service.md](specs/python-service.md#the-array-store-classes)). No
+other service is reachable from Python
 ([specs/python-service.md](specs/python-service.md#the-python-package-praenorasdk)). Declare each
 service as a native module does ([Requiring services](#requiring-services)), with
 `REQUIRES_SERVICES` or `OPTIONAL_SERVICES`:
@@ -1386,13 +1388,14 @@ class Simulating(sdk.Module):
         return {"outputs": {"state": {"data": state}}}
 ```
 
-- **`get_service(name, major)`** returns a `sdk.SimCore` for `("praenora.sim-core", 0)` and a
-  `sdk.ModelConversion` for `("praenora.model-conversion", 0)`. It returns `None` when the host has
-  no table for the service: an optional service that did not resolve for the run, a service the
-  manifest does not declare, or one withdrawn from the instance; check an optional service for
-  `None` before you use it. Another name or major raises `sdk.Error` `UNSUPPORTED`, as does a table
-  that cannot be used (its reason in the message); a `name` that is not a `str`, or a `major` that
-  is not an `int` (a `bool` included), raises `TypeError`, a negative `major` `ValueError`.
+- **`get_service(name, major)`** returns a `sdk.SimCore` for `("praenora.sim-core", 0)`, a
+  `sdk.ModelConversion` for `("praenora.model-conversion", 0)` and a `sdk.ArrayStore` for
+  `("praenora.array-store", 0)`. It returns `None` when the host has no table for the service: an
+  optional service that did not resolve for the run, a service the manifest does not declare, or one
+  withdrawn from the instance; check an optional service for `None` before you use it. Another name
+  or major raises `sdk.Error` `UNSUPPORTED`, as does a table that cannot be used (its reason in the
+  message); a `name` that is not a `str`, or a `major` that is not an `int` (a `bool` included),
+  raises `TypeError`, a negative `major` `ValueError`.
 - **The calls.** `SimCore.describe()` and `ModelConversion.describe()` return the service's
   description. `simulate(request, model=None)` takes the request as a dict and the model's text as
   a `str` (written as UTF-8) or a bytes-like object (passed as it is), or `None` for the kinds
@@ -1422,10 +1425,11 @@ class Simulating(sdk.Module):
   the interpreter of the module's process, on the module's thread; run the step in a module host,
   as [Using the simulation core service](#using-the-simulation-core-service) advises.
 - **Testing.** The test kit's `FakeHost(services=...)` serves fakes of the services, by the keys
-  `"praenora.sim-core@0"` and `"praenora.model-conversion@0"` (another key raises `ValueError`):
-  objects with the methods the module calls. `get_service` returns `None` for a key the dict lacks,
-  as for a service that did not resolve. Each call reaches the fake as the runtime makes it: the
-  request or options written as JSON and read back, and the model or source as the bytes the
+  `"praenora.sim-core@0"` and `"praenora.model-conversion@0"`: objects with the methods the module
+  calls. For `"praenora.array-store@0"` it takes the kit's `MemoryStores`, which keeps stores in
+  memory and checks requests as a provider does. `get_service` returns `None` for a key the dict
+  lacks, as for a service that did not resolve. Each call reaches the fake as the runtime makes it:
+  the request or options written as JSON and read back, and the model or source as the bytes the
   provider gets (`b""` for a model of `None`); the fake's results go through JSON too, and an
   exception it raises, an `sdk.Error` among them, reaches the module as it is.
 

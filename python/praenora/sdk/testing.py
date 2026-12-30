@@ -8,7 +8,8 @@
     result = driver.invoke({"x": 3.0}, tick=0)   # port -> payload; the module reads ["x"]["data"]
     driver.finalize()
 
-The kit needs only the standard library. It takes the runtime's path through the class: it
+The kit needs only the standard library, but for the arrays of MemoryStores, which stands for the
+array store service and needs numpy. It takes the runtime's path through the class: it
 creates the module with the class method Module._praenora_adapter, as the runtime does, so a class
 that does not derive from Module fails here as there, and calls the methods of the object that
 returns. Every document it sends is written as JSON and read back, as the runtime sends it (a tuple
@@ -29,10 +30,13 @@ import tempfile
 import weakref
 
 from . import Error, Host, Status, _runtime, _services
+from ._memory_stores import MemoryStores
 
 # The largest document, in bytes of UTF-8, that the runtime takes from a module
 # (PRAENORA_PYTHON_MAX_DOCUMENT_SIZE of praenora/sdk/python.h).
 MAX_DOCUMENT_SIZE = 16 * 1024 * 1024
+
+_ARRAY_STORE_KEY = "praenora.array-store@0"
 
 
 class FakeHost:
@@ -40,10 +44,11 @@ class FakeHost:
     cancellation after cancel_after polls of cancel_requested (never, when None) and serves the
     fakes of services.
 
-    services maps "praenora.sim-core@0" and "praenora.model-conversion@0" (no other key) to fake
-    services, objects with the methods of SimCore or ModelConversion. Host.get_service returns a
-    SimCore or ModelConversion for a key that services holds, None for one it lacks, as for a
-    service without a provider. Each call goes to the fake as the runtime makes it: the request or
+    services maps "praenora.sim-core@0" and "praenora.model-conversion@0" to fake services,
+    objects with the methods of SimCore or ModelConversion, and "praenora.array-store@0" to a
+    MemoryStores; it takes no other key. Host.get_service returns a SimCore, ModelConversion or
+    ArrayStore for a key that services holds, None for one it lacks, as for a service without a
+    provider. Each call of a fake service goes to the fake as the runtime makes it: the request or
     options document written as JSON and read back (a tuple arrives as a list), so a document
     that JSON cannot hold fails with Error(Status.INVALID_ARGUMENT) before the fake is called; the
     model or source as the bytes the provider gets (b"" for a model of None). The fake's results
@@ -66,6 +71,10 @@ class FakeHost:
         for key in self.services:
             if key not in keys:
                 raise ValueError("FakeHost services: %r is not one of %s" % (key, ", ".join(keys)))
+        stores = self.services.get(_ARRAY_STORE_KEY)
+        if stores is not None and not isinstance(stores, MemoryStores):
+            raise TypeError("FakeHost services: %r must be a MemoryStores, not %s"
+                            % (_ARRAY_STORE_KEY, type(stores).__name__))
 
     def log(self, level, message):
         self.logs.append((level, message))
@@ -81,6 +90,8 @@ class FakeHost:
         fake = self.services.get("%s@%d" % (name, major))
         if fake is None:
             return None
+        if isinstance(fake, MemoryStores):
+            return fake._service()
         return _services.SERVICES[(name, major)](_FakeNative(fake), None)
 
 

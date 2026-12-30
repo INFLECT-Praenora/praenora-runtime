@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <ostream>
@@ -67,8 +68,8 @@ private:
     praenora_sink sink_{this, &Sink::write};
 };
 
-// A host that records what is logged, counts the calls of cancel_requested() and reports nonzero
-// when a test says so. Thread-safe.
+// A host that records what is logged, counts the calls of cancel_requested(), reports nonzero when
+// a test says so, and gives a module the service tables that a test gives it. Thread-safe.
 class Host {
 public:
     Host() {
@@ -79,6 +80,7 @@ public:
         api_.log = &Host::log;
         api_.log_enabled = &Host::log_enabled;
         api_.cancel_requested = &Host::cancel_requested;
+        api_.get_service = &Host::get_service;
     }
     Host(const Host&) = delete;
     Host& operator=(const Host&) = delete;
@@ -101,6 +103,9 @@ public:
         const std::lock_guard<std::mutex> lock(mutex_);
         return logged_;
     }
+
+    // get_service() gives `table` for this name and any major. Set before the host is used.
+    void serve(const std::string& name, const void* table) { services_[name] = table; }
 
     // Reports a smaller struct_size, as a host of an older minor version does.
     void set_struct_size(std::size_t size) { api_.struct_size = static_cast<std::uint32_t>(size); }
@@ -126,9 +131,16 @@ private:
         const std::lock_guard<std::mutex> lock(self->mutex_);
         return self->polls_++ >= self->cancel_at_ ? 1 : 0;
     }
+    static const void* PRAENORA_CALL get_service(void* context, const char* name, std::size_t size,
+                                                 std::uint32_t) noexcept {
+        const auto& services = static_cast<Host*>(context)->services_;
+        const auto found = services.find(std::string_view(name, size));
+        return found == services.end() ? nullptr : found->second;
+    }
 
     praenora_host_api api_{};
     std::function<void()> on_poll_;
+    std::map<std::string, const void*, std::less<>> services_;
     mutable std::mutex mutex_;
     std::vector<std::string> logged_;
     int polls_ = 0;

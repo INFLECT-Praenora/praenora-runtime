@@ -91,9 +91,10 @@ and `praenora.sdk` are separate packages of it.
 |---|---|
 | `Module` | The base class of a Python module. `Module(context)` keeps `context`; `initialize(document)` and `finalize()` do nothing; `invoke(document)` raises `Error(Status.UNSUPPORTED, ...)` until overridden; `diagnostics()` returns `{}`. A class method `self_test(host)` may be defined, returning a document `{"passed": bool, "checks": [...]}`. |
 | `CreateContext(host, document)` | What a constructor gets: `.host` (a `Host`) and `.document` (the create document, a dict, whose `directories` member holds the step's `base`, `work` and `work_root` directories, [protocol.md](protocol.md#create-document)). |
-| `Host(backend)` | `log(level, message)`, `log_enabled(level) -> bool`, `cancel_requested() -> bool` and `get_service(name, major)`, which returns a `SimCore` for (`"praenora.sim-core"`, 0), a `ModelConversion` for (`"praenora.model-conversion"`, 0), or `None` when the host has no table for the service (one the module does not declare, an optional one without a provider, one withdrawn from the instance). Any other pair raises `Error(Status.UNSUPPORTED)` naming the two, without a lookup; a `name` that is not a `str` raises `TypeError`, a `major` that is not an `int` (a `bool` is refused) `TypeError` and a negative one `ValueError`. A table that cannot be used raises `Error(Status.UNSUPPORTED)` with the reason, and a thread where no call runs, or a call with no module host (an object created without one, called without one), `Error(Status.INVALID_STATE)`. `backend` supplies the four. |
+| `Host(backend)` | `log(level, message)`, `log_enabled(level) -> bool`, `cancel_requested() -> bool` and `get_service(name, major)`, which returns a `SimCore` for (`"praenora.sim-core"`, 0), a `ModelConversion` for (`"praenora.model-conversion"`, 0), an `ArrayStore` for (`"praenora.array-store"`, 0), or `None` when the host has no table for the service (one the module does not declare, an optional one without a provider, one withdrawn from the instance). Any other pair raises `Error(Status.UNSUPPORTED)` naming the two, without a lookup; a `name` that is not a `str` raises `TypeError`, a `major` that is not an `int` (a `bool` is refused) `TypeError` and a negative one `ValueError`. A table that cannot be used raises `Error(Status.UNSUPPORTED)` with the reason, and a thread where no call runs, or a call with no module host (an object created without one, called without one), `Error(Status.INVALID_STATE)`. `backend` supplies the four. |
 | `SimCore` | The service `praenora.sim-core@0` ([sim-core-service.md](sim-core-service.md)): `describe() -> dict` and `simulate(request, model=None) -> dict`. `request` is a JSON-able dict, written as compact JSON; `model` is a `str` (written as UTF-8), a bytes-like object (passed as it is) or `None` (empty, for the kinds `composite` and `curated`). |
 | `ModelConversion` | The service `praenora.model-conversion@0` ([model-conversion-service.md](model-conversion-service.md)): `describe() -> dict` and `convert(options, source) -> (text, report)`. `options` is a JSON-able dict, `source` a `str` or a bytes-like object; `text` is the translated text, a `str`, and `report` a dict. |
+| `ArrayStore`, `ArraySession`, `StoreReader`, `StoreWriter` | The service `praenora.array-store@0` ([array-store-service.md](array-store-service.md)): [The array store classes](#the-array-store-classes). |
 | `LogLevel` | `IntEnum`: `TRACE` 0, `DEBUG` 1, `INFO` 2, `WARN` 3, `ERROR` 4, `CRITICAL` 5 (the `PRAENORA_LOG_*` values of `abi.h`). |
 | `Status` | `IntEnum` of the 13 codes of `status.h`, `OK` 0 to `DATA_INVALID` 12, with the names of `PRAENORA_STATUS_*` without the prefix. |
 | `Error(code, message, details=None)` | An exception with `.code` (a `Status`, or an integer for a module-defined code from 10000), `.message` and `.details`. |
@@ -113,9 +114,9 @@ lone surrogate in a `str` anywhere in the request, the options, the model or the
 `Error(Status.INVALID_ARGUMENT)`; a model that is not a `str`, a bytes-like object or `None`, or
 a source that is not a `str` or a bytes-like object (`None` included), raises `TypeError`. A
 result that is not JSON, or text that is not UTF-8, raises `Error(Status.INTERNAL)`. A service's
-table lasts as long as the process, so a `SimCore` or `ModelConversion` stays valid: a module
-gets it once, in its constructor, keeps it, and hands it to no other module's code. Neither
-pickles (`TypeError`): a table means nothing in another process.
+table lasts as long as the process, so a `SimCore`, `ModelConversion` or `ArrayStore` stays valid:
+a module gets it once, in its constructor, keeps it, and hands it to no other module's code. None
+of them pickles (`TypeError`): a table means nothing in another process.
 
 The runtime creates a module's object through the class: `Module._praenora_adapter(args)`, a class
 method that module code never calls or overrides, with `args` `{"create": <create document>}`,
@@ -149,6 +150,57 @@ each call (`exit_call()` turns the calling thread's unfinished line of output in
 `current_host()`; and `load_document(text)` and `dump_document(value)`, with which the core reads
 and writes documents. Outside the core nothing is installed and the package still works.
 
+### The array store classes
+
+The classes are the table of [array-store-service.md](array-store-service.md) with numpy arrays,
+xarray datasets and exceptions; they add no rule to that document's, whose sections say what a
+request means and which failures it has. Requests are written as JSON from the arguments, an
+argument that is `None` left out.
+
+| Class | Methods |
+|---|---|
+| `ArrayStore` | `describe() -> dict`. `session(context, concurrency=None, max_buffer_bytes=None) -> ArraySession` calls `open_session` with the create document of `context`, the module's `CreateContext`. |
+| `ArraySession` | `open(reference) -> StoreReader` calls `open_store`. `open_path(path, directory_sha256=None) -> StoreReader` calls the function of that name. `create(name, attributes=None, digest=True) -> StoreWriter` calls `create_store`. `publish_dataset(name, dataset, digest=True) -> dict` stores an `xarray.Dataset` in a new store, publishes it and returns its reference. |
+| `StoreReader` | `info` is the info document of the store, a dict. `read(name, origin=None, shape=None) -> numpy.ndarray` reads an array or a region of it. `to_xarray(names=None) -> xarray.Dataset` reads the arrays, or those of `names`, as a dataset in memory. |
+| `StoreWriter` | `write(name, values, dimensions=None, attributes=None, *, chunks=None, shards=None, compression=None, fill_value=None)` calls `create_array`, with the data type and the shape of the values, and `write` for all of them. `create_array(name, dtype, shape, ...)`, with the same options, and `write_region(name, values, origin=None)` do these two apart. `commit() -> dict` publishes the store and returns its reference. |
+
+- **Closing.** `close()` of a session, reader or writer closes it, as does the end of a `with`
+  statement, and as does the end of the last reference to it; a writer that was not committed is
+  then removed. A second `close()` does nothing, and another call on a closed object raises
+  `Error(Status.INVALID_STATE)`. Unlike with the C functions, one thread may close an object while
+  another uses it: the provider's session, reader or writer is closed when the last call on it has
+  ended. What a module keeps on `self` is closed when the runtime destroys the module, unless a
+  reference cycle, a global variable or a thread of the module's still holds it: close such an
+  object in `finalize`.
+- **What `read` returns** is an array over the memory that the provider read into, without a copy:
+  writable, in C order, in the host's byte order. The buffer is released when no array uses it any
+  more, also after the reader and the session were closed.
+- **What `write` takes** is any object with the buffer protocol, with any strides, or one with
+  `__array__`, such as an `xarray.DataArray`. The elements are written from their memory, without a
+  conversion; only elements that are not aligned, such as a field of a packed record, are copied
+  first. The bytes of `bool` elements must be 0 or 1, as numpy's are. Elements that no data type of
+  the service has or that are in the other byte order, and a masked array, whose mask a store does
+  not keep, raise `Error(Status.INVALID_ARGUMENT)`, a list or a number `TypeError`.
+- **Data types.** `create_array` takes the name of a data type or anything that `numpy.dtype()`
+  takes (`"f4"`, `float`, `values.dtype`).
+- **Datasets.** `publish_dataset` encodes the variables by the CF conventions as xarray's Zarr
+  backend does it, and `to_xarray` decodes them as `xarray.open_zarr` does it, so either side may
+  be zarr-python's. The storage options of a variable's encoding (its chunks and compressors) are
+  not used. A dataset that was opened from files is loaded one variable at a time. The names of the
+  variables must be [names](array-store-service.md#names) of arrays. Such a name that is none, a
+  variable that is not of numbers or that xarray cannot encode, and an attribute that JSON cannot
+  hold raise `Error(Status.INVALID_ARGUMENT)`, which names the variable, and nothing is published.
+  An array that cannot be read or decoded, or that has an axis without a name, which a dataset cannot
+  have, raises an `Error` that names it. Both methods use functions of xarray that are not part of its
+  public interface, tested with the version in the environment: run a module's own tests with that
+  version.
+- **Imports.** `praenora.sdk` imports numpy for the first array and xarray for the first dataset:
+  a module that uses neither runs without them.
+- **Failures** are raised as above, with the provider's message. An error that the SDK itself
+  raises, about a request or a result that is no JSON document, and a failure without an error
+  document name the function of the table (`praenora.array-store.open_store`). None of the four
+  classes pickles.
+
 ### The test kit
 
 `praenora.sdk.testing` runs a module class without the runtime, for unit tests, on the runtime's
@@ -166,18 +218,31 @@ raises the JSON writer's `TypeError` or `ValueError`.
 - `FakeHost(cancel_after=None, services=None)` implements the host's four methods and records each
   log record in `logs`, a list of `(level, message)`. After `cancel_after` polls of
   `cancel_requested()` it reports cancellation (never, when `None`). `services` maps the keys
-  `"praenora.sim-core@0"` and `"praenora.model-conversion@0"` (another key raises `ValueError`)
-  to fake services, objects with the methods of `SimCore` or `ModelConversion`; `get_service`
-  returns a `SimCore` or `ModelConversion` that calls the fake for a key that `services` holds,
-  and `None` for one it lacks, as for a service without a provider. Each call reaches the fake as
-  the runtime makes it: the request or options written as JSON and read back (a tuple arrives as a
-  list), so one that JSON cannot hold fails with `Error(Status.INVALID_ARGUMENT)` before the fake
-  is called, and the model or source as the bytes the provider gets (`b""` for a model of
-  `None`). The fake's results are written as JSON and read back too (`Error(Status.INTERNAL)` when
-  JSON cannot hold them), `convert` returning `(text, report)` with `text` a `str` or UTF-8 bytes;
-  an exception the fake raises reaches the module as it is. `FakeHost` answers alike on every
-  thread, where the runtime's host acts only for the call that runs on the calling thread
+  `"praenora.sim-core@0"` and `"praenora.model-conversion@0"` to fake services, objects with the
+  methods of `SimCore` or `ModelConversion`, and `"praenora.array-store@0"` to a `MemoryStores`
+  (anything else raises `TypeError`); another key raises `ValueError`. `get_service` returns, for a
+  key that `services` holds, a `SimCore` or `ModelConversion` that calls the fake or an `ArrayStore`
+  on the `MemoryStores`, and `None` for one it lacks, as for a service without a provider. Each call
+  reaches the fake as the runtime makes it: the request or options written as JSON and read back (a
+  tuple arrives as a list), so one that JSON cannot hold fails with `Error(Status.INVALID_ARGUMENT)`
+  before the fake is called, and the model or source as the bytes the provider gets (`b""` for a
+  model of `None`). The fake's results are written as JSON and read back too
+  (`Error(Status.INTERNAL)` when JSON cannot hold them), `convert` returning `(text, report)` with
+  `text` a `str` or UTF-8 bytes; an exception the fake raises reaches the module as it is.
+  `FakeHost` answers alike on every thread, where the runtime's host acts only for the call that
+  runs on the calling thread
   ([Threading, records and cancellation](#threading-records-and-cancellation)).
+- `MemoryStores()` stands for the providers of `praenora.array-store@0`, with the stores of all
+  steps of a run in memory. The module gets the classes of `praenora.sdk` as in a run, and its
+  requests are checked by the rules of [array-store-service.md](array-store-service.md), with the
+  codes and details of a provider's errors. `session(step="inputs")` gives the test an
+  `ArraySession` of any step, with which it publishes what the module reads and reads what the
+  module published; `hrefs` is the sorted list of the published stores, and `paths`, a dict that the
+  test fills, maps the paths that `open_path` may open to store references. Five things differ from
+  a run: a store is not a directory of files, its digest is not the one that its files would have,
+  the calls do not poll for cancellation, every data type and compression of the specification is
+  taken, where a provider may offer less, and the limit on the metadata of a store counts the
+  requests, which are a little smaller than the files. It needs numpy.
 - `ModuleDriver(cls, parameters=None, step="s", seed=1, host=None, capability=None, module=None,
   time=None, directories=None)` builds the documents as the runtime does. The create document's
   `directories` are the given ones, as they are; without them, the driver makes them when the
@@ -343,17 +408,17 @@ the message and in `details.method`. `release_object(object)` drops the object;
   outlives its deadline is ended by killing the module host
   ([process-isolation.md](process-isolation.md)).
 - Service calls act for the call that runs on the thread too. `Host.get_service` asks the
-  `get_service` of that call's host, and `SimCore.simulate` and `ModelConversion.convert` pass the
-  service that host, whichever call the service was got in, so the provider's records and its
-  polls of the cancel flag are the call's. On a thread where no call runs (one that module code
-  started), and during a call that has no module host (the object was created with a NULL `host`
-  and is called without one), `get_service` raises `Error(Status.INVALID_STATE)`, and a service
-  got earlier passes a NULL host (no records, no cancellation). The core calls the host's
-  `get_service` and every function of a table with the interpreter's lock released, as it calls
-  the host's callbacks: a provider implemented in Python takes the lock on the same thread to run
-  its code, and other Python threads run during a simulation. That provider's call, made through
-  the core on the module's thread, nests in the module's call, and the module's call goes on with
-  its own host once it returns.
+  `get_service` of that call's host, and `SimCore.simulate`, `ModelConversion.convert` and the
+  methods of the array store classes pass the service that host, whichever call the service was got
+  in, so the provider's records and its polls of the cancel flag are the call's. On a thread where
+  no call runs (one that module code started), and during a call that has no module host (the
+  object was created with a NULL `host` and is called without one), `get_service` raises
+  `Error(Status.INVALID_STATE)`, and a service got earlier passes a NULL host (no records, no
+  cancellation). The core calls the host's `get_service` and every function of a table with the
+  interpreter's lock released, as it calls the host's callbacks: a provider implemented in Python
+  takes the lock on the same thread to run its code, and other Python threads run during a
+  simulation. That provider's call, made through the core on the module's thread, nests in the
+  module's call, and the module's call goes on with its own host once it returns.
 
 ### Errors
 
@@ -386,12 +451,12 @@ carries the class, the directory digest of the module's Python sources and wheth
 sources ([reproducibility.md](reproducibility.md#run-fingerprint)). Its sources are in
 `<directory of the library>/<name>.python/`, `<name>` being the module's name, which holds them and
 nothing else; their one top-level entry is the top-level package of the class (`<package>/` or
-`<package>.py`), and `praenora_add_python_module()` refuses sources with another, which would be
-on the import path of every module of the process ([create_object](#create_object), step 3). The
-manifest requires `praenora.python@0.0`, first in `requires.services`, so a step
-of a Python module that no provider serves is refused by validation (`SERVICE_UNAVAILABLE` at
-`/requires/services/0`). The services the module declares besides follow it; of those, its Python
-code can call only `praenora.sim-core@0` and `praenora.model-conversion@0`, through
+`<package>.py`), and `praenora_add_python_module()` refuses sources with another, which would be on
+the import path of every module of the process ([create_object](#create_object), step 3). The
+manifest requires `praenora.python@0.0`, first in `requires.services`, so a step of a Python module
+that no provider serves is refused by validation (`SERVICE_UNAVAILABLE` at `/requires/services/0`).
+The services the module declares besides follow it; of those, its Python code can call only
+`praenora.sim-core@0`, `praenora.model-conversion@0` and `praenora.array-store@0`, through
 `Host.get_service` ([The Python package `praenora.sdk`](#the-python-package-praenorasdk)). The
 [module developer guide](../module-developer-guide.md#modules-in-python) describes the class, the
 function and the layout.
@@ -526,21 +591,28 @@ Before it serves calls, the core:
    `praenora.sdk._runtime.install()`. Its functions act for the call that runs on the calling
    thread: `log(level, message)`, `log_enabled(level)` and `cancel_requested()`;
    `get_service(name, major) -> (kind, value)`, which asks the call's host for the table of
-   `praenora.sim-core@0` or `praenora.model-conversion@0` (another name or major raises
-   `ValueError`) and reports `(0, None)` when no call runs on the thread or the call has no module
-   host, so that there is no host to ask, `(1, None)` when the host has no `get_service` or it
-   returns NULL, `(2, reason)` when the table cannot be used (its `header.abi_major` is not the
-   service's major, its `header.reserved` is not 0, its `header.struct_size` is below the v0.0
-   table's size or one of its functions is NULL) and
-   `(3, table)` otherwise, `table` a capsule of the table; and the functions of the tables,
-   `sim_core_describe(table) -> (status, out)`,
+   `praenora.sim-core@0`, `praenora.model-conversion@0` or `praenora.array-store@0` (another name or
+   major raises `ValueError`) and reports `(0, None)` when no call runs on the thread or the call
+   has no module host, so that there is no host to ask, `(1, None)` when the host has no
+   `get_service` or it returns NULL, `(2, reason)` when the table cannot be used (its
+   `header.abi_major` is not the service's major, its `header.reserved` is not 0, its
+   `header.struct_size` is below the v0.0 table's size or one of its functions is NULL) and
+   `(3, table)` otherwise, `table` a capsule of the table; and the functions of the first two
+   tables, `sim_core_describe(table) -> (status, out)`,
    `sim_core_simulate(table, request, model) -> (status, result, error)`,
    `model_conversion_describe(table) -> (status, out)` and
    `model_conversion_convert(table, options, source) -> (status, text, report, error)`, whose
    arguments and results other than the table and the status are `bytes`, and which raise
-   `TypeError` for a table of the other service or another object. The `praenora.sdk` classes
-   `Host`, `SimCore` and `ModelConversion` check the arguments, write and read the documents and
-   raise the errors ([The Python package](#the-python-package-praenorasdk));
+   `TypeError` for a table of another service or another object. The functions of the third,
+   `array_store_describe(table)`, `array_store_open_session(table, create, options)` and those on
+   the objects that they give out (`array_store_open_store`, `array_store_open_path`,
+   `array_store_read`, `array_store_create_store`, `array_store_create_array`, `array_store_write`,
+   `array_store_commit`, `array_store_close`), do the same with two types of the native module: an
+   object that owns a session, reader or writer, and one that owns the buffer of a read and gives
+   its memory through the buffer protocol. Each closes or releases what it owns when it is freed.
+   The `praenora.sdk` classes `Host`, `SimCore`, `ModelConversion` and those of the array store
+   check the arguments, write and read the documents and raise the errors
+   ([The Python package](#the-python-package-praenorasdk));
 3. calls `praenora.sdk._runtime.capture_output()` ([Output and logging](#output-and-logging)) and
    `configure_children()` ([Child processes](#child-processes)), which fails the start when it
    finds no `praenora.sdk._child_main`: the children would print to standard output.

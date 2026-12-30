@@ -19,6 +19,8 @@ praenora.sdk.testing drives a module class without the runtime.
 import enum
 
 __all__ = [
+    "ArraySession",
+    "ArrayStore",
     "Cancelled",
     "CreateContext",
     "Error",
@@ -28,6 +30,8 @@ __all__ = [
     "Module",
     "SimCore",
     "Status",
+    "StoreReader",
+    "StoreWriter",
     "read_href",
 ]
 
@@ -124,12 +128,12 @@ class Host:
 
     def get_service(self, name, major):
         """The runtime service name@major that the module declares: a SimCore for
-        ("praenora.sim-core", 0), a ModelConversion for ("praenora.model-conversion", 0), or
-        None when the host has none (an optional service without a provider, one the module does
-        not declare, or one withdrawn from the instance). Any other pair raises
-        Error(Status.UNSUPPORTED), as does a table that cannot be used; a name that is not a str
-        or a major that is not an int (a bool is refused) raises TypeError, a negative major
-        ValueError.
+        ("praenora.sim-core", 0), a ModelConversion for ("praenora.model-conversion", 0), an
+        ArrayStore for ("praenora.array-store", 0), or None when the host has none (an optional
+        service without a provider, one the module does not declare, or one withdrawn from the
+        instance). Any other pair raises Error(Status.UNSUPPORTED), as does a table that cannot be
+        used; a name that is not a str or a major that is not an int (a bool is refused) raises
+        TypeError, a negative major ValueError.
 
         Get the service in a call, once (in __init__), and keep it: on a thread that module code
         starts no call runs, and get_service raises Error(Status.INVALID_STATE) there, as it does
@@ -197,5 +201,6 @@ class Module:
 
 # _services imports the names above.
 from . import _services  # noqa: E402
+from ._array_store import ArraySession, ArrayStore, StoreReader, StoreWriter  # noqa: E402
 from ._services import ModelConversion, SimCore  # noqa: E402
 from ._href import read_href  # noqa: E402

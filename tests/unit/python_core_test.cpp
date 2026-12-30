@@ -18,6 +18,7 @@
 #include "test_support.hpp"
 
 #include <praenora/sdk/abi.h>
+#include <praenora/sdk/array_store.h>
 #include <praenora/sdk/model_conversion.h>
 #include <praenora/sdk/python.h>
 #include <praenora/sdk/sim_core.h>
@@ -36,6 +37,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -130,6 +132,7 @@ struct ModuleHost {
     int cancel_after = -1; // never
     const void* sim_core = nullptr;
     const void* model_conversion = nullptr;
+    const void* array_store = nullptr;
     praenora_host_api api{};
 
     ModuleHost() {
@@ -167,6 +170,9 @@ struct ModuleHost {
         }
         if (asked == PRAENORA_MODEL_CONVERSION_SERVICE) {
             return self->model_conversion;
+        }
+        if (asked == PRAENORA_ARRAY_STORE_SERVICE) {
+            return self->array_store;
         }
         return nullptr;
     }
@@ -1153,6 +1159,78 @@ TEST(PythonCore, ServiceLookupKinds) {
                     message.get<std::string>().find(table.reason) != std::string::npos)
             << raised.dump();
     }
+}
+
+// A table of praenora.array-store@0 that has all of its functions, which no test here calls (the
+// calls are tested with the providers, tests/contract/python_array_store_test.cpp).
+praenora_array_store_v0 uncalled_array_store() {
+    praenora_array_store_v0 table{};
+    table.header.struct_size = static_cast<std::uint32_t>(sizeof table);
+    table.header.abi_major = PRAENORA_ARRAY_STORE_SERVICE_MAJOR;
+    const auto fill = [](auto& function) {
+        function = reinterpret_cast<std::decay_t<decltype(function)>>(+[] {});
+    };
+    fill(table.describe);
+    fill(table.open_session);
+    fill(table.open_store);
+    fill(table.open_path);
+    fill(table.read);
+    fill(table.release);
+    fill(table.close_reader);
+    fill(table.create_store);
+    fill(table.create_array);
+    fill(table.write);
+    fill(table.commit);
+    fill(table.close_writer);
+    fill(table.close_session);
+    return table;
+}
+
+// The table of the array store service: usable only with every one of its functions, and the
+// reason of one that is not names the function.
+TEST(PythonCore, ArrayStoreLookupKinds) {
+    ASSERT_STARTED();
+    Object services("core_fixtures.services:Services");
+    ASSERT_CREATED(services);
+    const json name = {{"name", PRAENORA_ARRAY_STORE_SERVICE}};
+    const praenora_array_store_v0 whole = uncalled_array_store();
+    ModuleHost served;
+    served.array_store = &whole;
+    EXPECT_EQ(called(services, "lookup", name, &served.api),
+              json({{"kind", 3}, {"value", "PyCapsule"}}));
+    EXPECT_EQ(called(services, "wrapped", name, &served.api), json("ArrayStore"));
+
+    const auto refused = [&](const praenora_array_store_v0& table, std::string_view reason) {
+        ModuleHost host;
+        host.array_store = &table;
+        const json seen = called(services, "lookup", name, &host.api);
+        EXPECT_EQ(member(seen, "kind"), json(2)) << reason;
+        EXPECT_NE(seen.dump().find(reason), std::string::npos) << seen.dump() << reason;
+        const json raised = called(services, "wrapped", name, &host.api);
+        EXPECT_EQ(member(raised, "code"), json(PRAENORA_STATUS_UNSUPPORTED)) << raised.dump();
+    };
+    praenora_array_store_v0 too_short = whole;
+    too_short.header.struct_size =
+        static_cast<std::uint32_t>(PRAENORA_ARRAY_STORE_V0_BASE_SIZE - 1);
+    refused(too_short, "struct_size");
+    const auto without = [&](auto praenora_array_store_v0::*function, std::string_view reason) {
+        praenora_array_store_v0 table = whole;
+        table.*function = nullptr;
+        refused(table, reason);
+    };
+    without(&praenora_array_store_v0::describe, " describe is NULL");
+    without(&praenora_array_store_v0::open_session, " open_session is NULL");
+    without(&praenora_array_store_v0::open_store, " open_store is NULL");
+    without(&praenora_array_store_v0::open_path, " open_path is NULL");
+    without(&praenora_array_store_v0::read, " read is NULL");
+    without(&praenora_array_store_v0::release, " release is NULL");
+    without(&praenora_array_store_v0::close_reader, " close_reader is NULL");
+    without(&praenora_array_store_v0::create_store, " create_store is NULL");
+    without(&praenora_array_store_v0::create_array, " create_array is NULL");
+    without(&praenora_array_store_v0::write, " write is NULL");
+    without(&praenora_array_store_v0::commit, " commit is NULL");
+    without(&praenora_array_store_v0::close_writer, " close_writer is NULL");
+    without(&praenora_array_store_v0::close_session, " close_session is NULL");
 }
 
 // The native functions refuse a table of the other service, another object and arguments that are

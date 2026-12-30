@@ -83,11 +83,11 @@
   ([ADR-0054](adr/ADR-0054-array-store-service.md)).
 - [specs/python-service.md](specs/python-service.md): the Python service `praenora.python@0` and
   Python modules: the directory digest of Python sources, the package `praenora.sdk` and its test
-  kit (with the runtime services `praenora.sim-core@0` and `praenora.model-conversion@0` that a
-  Python module calls, [ADR-0051](adr/ADR-0051-python-modules-call-runtime-services.md)), the
-  service's table, Python modules, the Python core and its interpreter, output and child
-  processes, the provider `python`, the providers that run Python and those implemented in Python,
-  and the process's environment.
+  kit (with the runtime services `praenora.sim-core@0`, `praenora.model-conversion@0` and
+  `praenora.array-store@0` that a Python module calls,
+  [ADR-0051](adr/ADR-0051-python-modules-call-runtime-services.md)), the service's table, Python
+  modules, the Python core and its interpreter, output and child processes, the provider `python`,
+  the providers that run Python and those implemented in Python, and the process's environment.
 - [specs/workflow-definitions.md](specs/workflow-definitions.md): workflow definitions and
   capabilities, graph rules, the schedule.
 - [specs/compatibility-policy.md](specs/compatibility-policy.md): versions and the compatibility
