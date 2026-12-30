@@ -115,7 +115,7 @@ A provider reads the arrays that use the features below, and MUST refuse the oth
 | Data types | `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `float16`, `float32`, `float64`, `complex64`, `complex128` |
 | Chunk grid | `regular` |
 | Chunk keys | `default` and `v2`, with either separator |
-| Codecs | A subset of `blosc` (without its compressor `snappy`), `bytes`, `crc32c`, `gzip`, `sharding_indexed`, `transpose` and `zstd`, which `describe` lists in `codecs`; `sharding_indexed` only as the one codec of an array, with none of its kind inside it |
+| Codecs | A subset of `blosc` (without its compressor `snappy`), `bytes`, `crc32c`, `gzip`, `sharding_indexed`, `transpose` and `zstd`, which `describe` lists in `codecs`; at most 16 in one list; `sharding_indexed` only as the one codec of an array of at most 31 axes (the index of a shard has one more), with none of its kind inside it, and with only `bytes` and `crc32c` for its index |
 | Storage transformers | None |
 | Axes | At most 32, each with an extent of at most 2^60 |
 
@@ -165,12 +165,12 @@ A view that a module passes to the service is checked before anything else uses 
 `struct_size`; `reserved`; `dtype`; `rank`; `shape`: every extent, and the number of elements times
 their size, at most `INT64_MAX`; `strides`: NULL, which means C-contiguous (the last axis varies
 fastest, without gaps), or strides that may be negative, zero or larger than the element, as long as
-the offset of every element fits an `int64_t`; `data`; and the alignment of `data` and of every
-stride of an axis longer than 1: a multiple of the element's size, for a complex number of its
-part's. An extent of 0 counts as 1 in the size, and the strides of an array without elements are not
-checked. The members are checked in the order `struct_size`, `reserved`, `dtype`, `rank`, `shape`,
-`strides`, `data`. A NULL view is refused in the same way, without `details.member`. The service
-cannot check that the memory is there.
+no byte of an element is further than 2^63 - 1 bytes from `data`, in either direction; `data`; and
+the alignment of `data` and of every stride of an axis longer than 1: a multiple of the element's
+size, for a complex number of its part's. An extent of 0 counts as 1 in the size, and neither the
+strides nor the `data` of an array without elements are checked. The members are checked in the
+order `struct_size`, `reserved`, `dtype`, `rank`, `shape`, `strides`, `data`. A NULL view is refused
+in the same way, without `details.member`. The service cannot check that the memory is there.
 
 The view that `read` fills is C-contiguous, with its strides given; for an array of rank 0 its
 `shape` and `strides` may be NULL.
@@ -249,11 +249,12 @@ exception or `longjmp` leaves a function of the provider.
 - **Documents** that a module passes are strict JSON objects of at most
   `PRAENORA_ARRAY_STORE_MAX_DOCUMENT_SIZE` bytes, nested at most 128 deep, the object itself being
   the first level, without a member given twice; empty bytes count as `{}`. An unknown member is
-  refused, so a module never gets a silent default; only of the create document does the provider
-  read one member, `directories`, and ignore the others. No member takes `null` where its
-  description does not say so (a member is left out instead). An integer of a document is a JSON
-  integer: `1.0` is refused. A document that breaks one of these rules is `INVALID_ARGUMENT`, a
-  larger one `RESOURCE_EXHAUSTED`. The files of a store have rules of their own ([Metadata of other
+  refused, so a module never gets a silent default; only of the create document, which the runtime
+  wrote, does the provider read one member, `directories`, and of that `base`, `work` and
+  `work_root`, and ignore the others. No member takes `null` where its description does not say so
+  (a member is left out instead). An integer of a document is a JSON integer: `1.0` is refused. A
+  document that breaks one of these rules is `INVALID_ARGUMENT`, a larger one `RESOURCE_EXHAUSTED`.
+  The files of a store have rules of their own ([Metadata of other
   software](#metadata-of-other-software)). The documents that the provider writes are canonical
   JSON: compact, object keys sorted ([reproducibility.md](reproducibility.md#canonical-json)).
 - **Sinks** belong to the module. The provider writes to them only while the call runs. Every sink
@@ -269,8 +270,8 @@ exception or `longjmp` leaves a function of the provider.
   `pmp-error` shape to `error_json`: `{"code": <the status>, "message": <text>, "details": {...}}`.
   `details` holds `"service": "praenora.array-store"` and, where they apply:
   - `pointer`: the JSON pointer of the wrong member in the call's document (`""` for the whole
-    document; in the create document of `open_session`, for example, `"/directories/work"`; for its
-    options, `"/options/concurrency"`);
+    document, `"/options"` for the whole options of `open_session`; in the create document of
+    `open_session`, for example, `"/directories/work"`; for its options, `"/options/concurrency"`);
   - `limit`, `size` and `maximum`: the limit that was exceeded ([Size limits](#size-limits)), the
     size that exceeds it (left out when it is too large to be exact) and the limit's value;
   - `store` and `array`: the store, as it was named to the service (its `href`, the `path` of
@@ -295,9 +296,10 @@ provider:
 3. for a call on a writer, its turn ([Threading](#threading)), then the writer's state
    (`INVALID_STATE`, [The writer's states](#the-writers-states));
 4. its documents, in the order of the parameters. Of each: its bytes and their number; whether they
-   are such an object (`details.pointer` `""`); the first unknown member, by the UTF-8 bytes of its
-   name; then its members in the order of the call's table, whether each is there, its type and its
-   value. An object that is a member is checked in the same way when its turn comes;
+   are such an object (`details.pointer` `""`, or `"/options"` for the options of `open_session`);
+   the first unknown member, by the UTF-8 bytes of its name; then its members in the order of the
+   call's table, whether each is there, its type and its value. An object that is a member is
+   checked in the same way when its turn comes;
 5. what else the call's section names, in the order in which it names it.
 
 ## Sessions, readers, writers and buffers
@@ -342,9 +344,11 @@ provider:
   bytes it read or wrote.
 - Every call that takes `host` polls `cancel_requested()` before it works on files, and while it
   does: at least every 100 ms while it reads, computes a digest or waits for another call, and
-  between pieces of at most 128 MiB while it writes. When the poll reports nonzero, the call stops
-  and returns `CANCELLED`. A cancelled `read` returns at once and leaves no buffer; a cancelled
-  `write` returns when the piece in progress is done, because it holds the module's memory.
+  between pieces of at most 128 MiB while it writes. Only the parsing of a document or of a store's
+  metadata, at most 16 MiB of either, is not interrupted. When the poll reports nonzero, the call
+  stops and returns `CANCELLED`. A cancelled `read` returns at once and leaves no buffer; a
+  cancelled `write` returns when the piece in progress is done, because it holds the module's
+  memory.
 - A step that moves much data SHOULD have a timeout that fits it
   ([time-cancellation-timeouts.md](time-cancellation-timeouts.md)).
 
@@ -426,24 +430,28 @@ order:
 - An array has its `dtype` and `shape`; `dimensions`, an array of `rank` entries, each a string or
   `null` for an axis without a name, or `null` when the array names no axis; `chunks`, the shape of
   a chunk; `shards`, the shape of a shard, or `null` when the array has none; and its `attributes`.
-- Attributes are the module's to interpret, and are passed on as they are.
+- Attributes are the module's to interpret, and are passed on as they are; only a number that is no
+  integer of 64 bits becomes the nearest `float64`, so that a longer integer loses digits.
 
 ### Metadata of other software
 
 A store that a reference or a parameter names may have been written by any software, or be damaged.
-Its metadata is parsed with the limits of the documents (128 levels, no member twice) and read so:
+Its metadata is parsed with the rules of the documents (strict JSON, 128 levels, no member twice)
+and read so:
 
 | What the provider finds | What follows |
 |---|---|
 | The group's `zarr.json` is missing, is not a JSON object, lacks a member that Zarr v3 requires or has a wrong value for one; or it is that of an array, not of a group | The call fails: `DATA_INVALID`, `details.reason` `"metadata"` |
 | A store of Zarr v2 (a `.zgroup`, `.zarray` or `.zmetadata` and no `zarr.json`), or a `zarr_format` other than 3 | The call fails: `UNSUPPORTED`, `details.reason` `"zarr-format"` |
-| A member that this specification's version of Zarr v3 does not define, in the group's `zarr.json` or an array's | It is ignored when it is an object with `"must_understand": false`, as `consolidated_metadata` is. Otherwise it is a feature that is not read: for the group the call fails with `UNSUPPORTED`, `details.reason` `"metadata"`, and an array is unreadable |
+| A member that this specification's version of Zarr v3 does not define, in the group's `zarr.json` or an array's | It is ignored when it is an object with `"must_understand": false`, as `consolidated_metadata` is; so is a `consolidated_metadata` that is `null`. Otherwise it is a feature that is not read: for the group the call fails with `UNSUPPORTED`, `details.reason` `"metadata"`, and an array is unreadable |
 | The metadata files of the store hold more than 16 MiB together | The call fails: `RESOURCE_EXHAUSTED`, `details.limit` `"metadata"` |
-| A file cannot be read | The call fails: `IO_ERROR` |
-| A directory in the group without a `zarr.json`, with that of a group, or with a name that is not listed ([Names](#names)) | It is left out |
+| A metadata file or the store's directory cannot be read, or where a link in it leads cannot be told | The call fails: `IO_ERROR`, `details.array` when the file is an array's |
+| A directory in the group without a `zarr.json`, with that of a group, or with a name that is not listed ([Names](#names)); a link that leads nowhere | It is left out |
 | An array's `zarr.json` is not a JSON object, lacks a member that Zarr v3 requires or has a wrong value for one | The array is unreadable: `DATA_INVALID`, `details.reason` `"metadata"` |
-| An array uses a feature that the provider does not read ([What a store may hold](#what-a-store-may-hold)) | The array is unreadable: `UNSUPPORTED`, `details.reason` `"dtype"`, `"codec"` or `"metadata"` (any other feature) |
+| An array uses a feature that the provider does not read ([What a store may hold](#what-a-store-may-hold)), or its data type, chunk grid, chunk keys or a codec has a member, or a member of its configuration, that is not known | The array is unreadable: `UNSUPPORTED`, `details.reason` `"dtype"`, `"codec"` or `"metadata"` (any other feature) |
 | An array exceeds a [size limit](#size-limits) | The array is unreadable: `RESOURCE_EXHAUSTED`, `details.limit` |
+
+A `dimension_names` that is `null` counts as one that is left out.
 
 An **unreadable** array does not keep the store from opening: a dataset often has a coordinate of
 strings beside its numbers. Its entry in `arrays` is `{"unreadable": <message>}`, and `read` of it
@@ -504,7 +512,7 @@ puts the tick in its name.
 | `dimensions` | The names of its axes, `null` for an axis without one; the empty string is a name, and two axes may have the same one. xarray opens a store only when every axis of every array has a name. | array of `rank` entries, each a string or `null` | none are named |
 | `attributes` | Its attributes. | object | `{}` |
 | `chunks` | The shape of a chunk, at most 128 MiB of elements. | array of `rank` integers of at least 1 | below |
-| `shards` | The shape of a shard, a file that holds several chunks: on each axis a multiple of `chunks`, which MUST be given too (`/shards` is wrong otherwise); at most 128 MiB of elements, and at most `PRAENORA_ARRAY_STORE_MAX_CHUNKS` chunks. | array of `rank` integers | no shards |
+| `shards` | The shape of a shard, a file that holds several chunks: on each axis a multiple of `chunks`, which MUST be given too (`/shards` is wrong otherwise); at most 128 MiB of elements, and at most `PRAENORA_ARRAY_STORE_MAX_CHUNKS` chunks. An array with 32 axes cannot have shards. | array of `rank` integers | no shards |
 | `compression` | `{"name": "zstd", "level": 1 to 22}`, `{"name": "gzip", "level": 1 to 9}`, each `level` 1 by default, or `{"name": "none"}`. | object | `zstd` at level 1 where the provider has it, otherwise `none` |
 | `fill_value` | What an element reads as that was never written: a boolean; an integer within the range of the data type; a number that does not round to infinity in the data type, `"NaN"`, `"Infinity"` or `"-Infinity"`; for a complex type an array of two of these. (In a store that is read it may also be the bits of a floating-point number, such as `"0x7fc00000"`, as Zarr v3 allows.) | by data type | not a number for floating-point and complex types, so that a gap shows; `false`; 0 |
 

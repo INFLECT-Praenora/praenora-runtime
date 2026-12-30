@@ -242,6 +242,11 @@ praenora_add_gtest(praenora_unit_tests LABEL unit WHITEBOX
         unit/python_c99_check.c
         unit/array_store_abi_test.cpp
         unit/array_store_c99_check.c
+        unit/array_store_documents_test.cpp
+        unit/array_store_failure_test.cpp
+        unit/array_store_files_test.cpp
+        unit/array_store_metadata_test.cpp
+        unit/array_store_view_test.cpp
         unit/antimony_source_checks_test.cpp
         ../src/providers/antimony/source_checks.hpp
         ../src/providers/antimony/source_checks.cpp
@@ -280,7 +285,7 @@ praenora_add_gtest(praenora_unit_tests LABEL unit WHITEBOX
         unit/otlp_json_test.cpp
         unit/otlp_exporter_test.cpp
         unit/otlp_runtime_test.cpp
-    LINK Praenora::ModuleSDK)
+    LINK Praenora::ModuleSDK praenora_array_store_common)
 # sdk_abi_c99_check.c, simulation_c99_check.c, model_conversion_c99_check.c, sim_core_c99_check.c,
 # python_c99_check.c, array_store_c99_check.c and provider_abi_c99_check.c prove that the SDK's C
 # headers (those of the simulation, model conversion, simulation core, Python and array store
@@ -293,7 +298,8 @@ set_target_properties(praenora_unit_tests PROPERTIES
 # is compiled into the unit tests of every build (unit/antimony_source_checks_test.cpp). The request
 # checks that every provider of the simulation core service shares are a header, tested in every
 # build (unit/sim_core_request_test.cpp), and so are the documents of the provider sim-core's glue,
-# which need no Python (unit/sim_core_documents_test.cpp).
+# which need no Python (unit/sim_core_documents_test.cpp). What the providers of the array store
+# service share is a library (src/providers/common/array_store).
 target_include_directories(praenora_unit_tests PRIVATE
     "${PROJECT_SOURCE_DIR}/src/providers/antimony"
     "${PROJECT_SOURCE_DIR}/src/providers/common"

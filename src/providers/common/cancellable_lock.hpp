@@ -7,6 +7,9 @@
 // conversions make of the wait test the code antimony runs too. The code is shared, the lock is
 // not: each provider library has its own mutex.
 //
+// The provider side of praenora.array-store@0 (src/providers/common/array_store) polls through this
+// header too, as often as the lock's wait does, and has locks of its own.
+//
 // Internal, header-only C++17 with the module SDK's C headers only; never installed.
 #ifndef PRAENORA_PROVIDERS_COMMON_CANCELLABLE_LOCK_HPP
 #define PRAENORA_PROVIDERS_COMMON_CANCELLABLE_LOCK_HPP
@@ -19,8 +22,8 @@
 
 namespace praenora::providers {
 
-// How long a call waits for the lock between two polls of cancel_requested(); the service allows
-// at most 50 ms.
+// How long a call waits between two polls of cancel_requested(): praenora.model-conversion@0 allows
+// at most 50 ms, praenora.array-store@0 100 ms.
 constexpr std::chrono::milliseconds kPollInterval{20};
 
 // Whether `host` can be polled: it is not NULL, its struct_size covers cancel_requested, and that

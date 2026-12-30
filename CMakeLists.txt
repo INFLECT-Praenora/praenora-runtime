@@ -89,6 +89,10 @@ if(PRAENORA_WITH_ANTIMONY)
 else()
     praenora_remove_build_tree_provider(antimony)
 endif()
+# What the providers of praenora.array-store@0 share (static, internal).
+if(PRAENORA_BUILD_TESTS)
+    add_subdirectory(src/providers/common/array_store)
+endif()
 # What runs Python, built only with PRAENORA_WITH_PYTHON_ENVIRONMENT (src/providers/python): the
 # Python core, the one library that embeds CPython, the loader that the providers that run Python
 # link, and the provider python, which offers praenora.python@0; and the provider sim-core
