@@ -97,11 +97,11 @@
 #      component must get both. A project that requests the version range <major>.0...<<major+1>.0
 #      of VERSION must find Praenora at VERSION, and one that requests the next minor alone,
 #      <major>.<minor+1>, must not (tests/cmake/check_package_version.cmake tries every form of
-#      request against the build tree's version files). consumer-module then installs its module
-#      into <WORK_DIR>/module-prefix through the installed praenora_add_module()
-#      (INSTALL_DESTINATION): manifest and library side by side; consumer-python-module its module
-#      into <WORK_DIR>/python-module-prefix: manifest, library and its Python sources
-#      (consumer-python-echo.python/, byte for byte) side by side.
+#      request against the build tree's version files). consumer-module then installs its two
+#      modules, consumer-echo and consumer-store, into <WORK_DIR>/module-prefix through the
+#      installed praenora_add_module() (INSTALL_DESTINATION): the manifest and library of each side
+#      by side; consumer-python-module its module into <WORK_DIR>/python-module-prefix: manifest,
+#      library and its Python sources (consumer-python-echo.python/, byte for byte) side by side.
 #   3. consumer-app runs with the installed module's directory and CATALOG_DIR: exit 0, and
 #      consumer-echo's describe document on standard output. With PYTHON_ENVIRONMENT, on POSIX
 #      hosts, it then runs the test catalog's test.single with fx-py-env (PYTHON_MODULES_DIR) in
@@ -121,7 +121,9 @@
 #      record says the step ran in process mode. With PYTHON_ENVIRONMENT it runs test.single with
 #      consumer-python-echo (step 2's) in its own process and, on POSIX hosts, in a module host:
 #      each run completes, echoes its input, and its run record found the service
-#      praenora.python@0 in the installation's provider directory.
+#      praenora.python@0 in the installation's provider directory. With tensorstore among PROVIDERS
+#      it runs consumer-store (step 2's) in the same way, with the service praenora.array-store@0:
+#      the module publishes a store below the run's work root and reads it back.
 #   6. With example modules: <prefix>/<BINDIR>/praenora modules list --json, without
 #      --module-path, lists them (example-predictor-python too, with PYTHON_ENVIRONMENT) from the
 #      installation's module directory, and praenora modules check passes for each installed
@@ -618,16 +620,55 @@ function(_run_single prefix step what tool dir mode)
     set(${prefix}_RECORD "${record}" PARENT_SCOPE)
 endfunction()
 
-# Where a Python step runs: in the tool's process, and, on POSIX hosts, in a module host.
-set(python_modes in-process)
+# Where a step runs: in the tool's process, and, on POSIX hosts, in a module host.
+set(run_modes in-process)
 if(NOT CMAKE_HOST_WIN32)
-    list(APPEND python_modes process)
+    list(APPEND run_modes process)
 endif()
+
+# Fails unless the run record `record` of `what` found `service` (<name>@<major>) in the
+# installation's provider directory, in the manifest <provider>/<provider>.provider.json.
+function(_expect_installed_service step what record service provider)
+    set(location execution manifests services "${service}")
+    string(JSON origin ERROR_VARIABLE origin_error GET "${record}" ${location} search_path origin)
+    string(JSON manifest ERROR_VARIABLE manifest_error GET "${record}" ${location} file)
+    if(origin_error OR manifest_error OR NOT origin STREQUAL "installation"
+       OR NOT manifest STREQUAL "${provider}/${provider}.provider.json")
+        message(FATAL_ERROR "${step}: the run record of ${what} did not find ${service} in the "
+            "installation's provider directory: ${origin_error}${manifest_error}${origin} "
+            "${manifest}")
+    endif()
+endfunction()
+
+# Step 5's runs of consumer-store (step 2's) with the installed tool `tool`.
+function(_check_store_module tool step)
+    set(dir "${WORK_DIR}/store")
+    _write_single_config("${dir}" consumer-store "")
+    foreach(mode IN LISTS run_modes)
+        _run_single(STORE "${step}" "praenora run with consumer-store" "${tool}" "${dir}" "${mode}"
+            --module-path "${store_module_dir}" --catalog-path "${CATALOG_DIR}")
+        string(JSON sum ERROR_VARIABLE sum_error GET "${STORE_DATA}" sum)
+        string(JSON href ERROR_VARIABLE href_error GET "${STORE_DATA}" store href)
+        string(JSON digest ERROR_VARIABLE digest_error GET "${STORE_DATA}" store directory_sha256)
+        string(LENGTH "${digest}" digest_length)
+        if(sum_error OR href_error OR digest_error OR NOT sum EQUAL 42
+           OR NOT href STREQUAL "a/numbers-1.zarr" OR NOT digest MATCHES "^[0-9a-f]+$"
+           OR NOT digest_length EQUAL 64
+           OR NOT EXISTS "${dir}/out-${mode}/work/${href}/numbers/zarr.json")
+            message(FATAL_ERROR "${step}: consumer-store (${mode}) did not publish its numbers and "
+                "read them back: ${STORE_DATA}")
+        endif()
+        _expect_installed_service("${step}" "consumer-store (${mode})" "${STORE_RECORD}"
+            "praenora.array-store@0" tensorstore)
+        message(STATUS "${step}: the installed tool ran consumer-store (${mode}) with the "
+            "installation's provider tensorstore: ${STORE_DATA}")
+    endforeach()
+endfunction()
 
 # Step 5's runs of consumer-python-echo (step 2's) with the installed tool `tool`.
 function(_check_python_module tool step)
     _write_single_config("${WORK_DIR}/python-echo" consumer-python-echo "")
-    foreach(mode IN LISTS python_modes)
+    foreach(mode IN LISTS run_modes)
         _run_single(ECHO "${step}" "praenora run with consumer-python-echo" "${tool}"
             "${WORK_DIR}/python-echo" "${mode}" --module-path "${python_module_dir}"
             --catalog-path "${CATALOG_DIR}")
@@ -638,16 +679,8 @@ function(_check_python_module tool step)
             message(FATAL_ERROR "${step}: consumer-python-echo (${mode}) did not echo its input "
                 "{\"value\": 42}: ${ECHO_DATA}")
         endif()
-        set(location execution manifests services "praenora.python@0")
-        string(JSON origin ERROR_VARIABLE origin_error GET "${ECHO_RECORD}" ${location}
-            search_path origin)
-        string(JSON manifest ERROR_VARIABLE manifest_error GET "${ECHO_RECORD}" ${location} file)
-        if(origin_error OR manifest_error OR NOT origin STREQUAL "installation"
-           OR NOT manifest STREQUAL "python/python.provider.json")
-            message(FATAL_ERROR "${step}: the run record of consumer-python-echo (${mode}) did not "
-                "find praenora.python@0 in the installation's provider directory: "
-                "${origin_error}${manifest_error}${origin} ${manifest}")
-        endif()
+        _expect_installed_service("${step}" "consumer-python-echo (${mode})" "${ECHO_RECORD}"
+            "praenora.python@0" python)
         message(STATUS "${step}: the installed tool ran consumer-python-echo (${mode}) with the "
             "installation's provider python: ${ECHO_DATA}")
     endforeach()
@@ -716,7 +749,7 @@ function(_check_python_fixtures root step)
     _write_single_config("${WORK_DIR}/python-env" fx-py-env "")
     _write_single_config("${WORK_DIR}/python-pool" fx-py-pool
         "parameters: { report_executables: true }")
-    foreach(mode IN LISTS python_modes)
+    foreach(mode IN LISTS run_modes)
         _run_single(ENV "${step}" "praenora run with fx-py-env" "${tool}" "${WORK_DIR}/python-env"
             "${mode}" --module-path "${PYTHON_MODULES_DIR}" --catalog-path "${CATALOG_DIR}")
         string(JSON seed ERROR_VARIABLE json_error GET "${ENV_DATA}" PYTHONHASHSEED)
@@ -844,6 +877,14 @@ function(_check_tool root step)
         list(JOIN PROVIDERS ", " listed_providers)
         message(STATUS "${step}: the installed tool lists ${listed_providers}, usable, from "
             "${providers_dir}")
+    endif()
+
+    # A module built outside this build (step 2) that uses the installation's provider tensorstore.
+    if("tensorstore" IN_LIST PROVIDERS)
+        _check_store_module("${tool}" "${step}")
+    else()
+        message(STATUS "${step}: the runs of consumer-store skipped (the build has no provider "
+            "tensorstore)")
     endif()
 
     # A Python module built outside this build (step 2), with the installation's provider python.
@@ -1286,25 +1327,36 @@ _run(RANGE "step 2: version requests"
     "-DPACKAGE_DIR=${package_dir}" ${generator_args})
 message(STATUS "step 2: find_package(Praenora ${next_minor_request}) does not find Praenora, and "
     "find_package(Praenora ${range_request}) finds it at ${VERSION}")
-# consumer-module installs its module with the installed praenora_add_module()
-# (INSTALL_DESTINATION), into a prefix of its own: its manifest and library, side by side.
+# consumer-module installs its two modules with the installed praenora_add_module()
+# (INSTALL_DESTINATION), into a prefix of its own: each one's manifest and library, side by side.
 set(module_prefix "${WORK_DIR}/module-prefix")
 _run(MODULE_INSTALL "step 2: cmake --install consumer-module"
     "${CMAKE_COMMAND}" --install "${WORK_DIR}/consumer-module" --prefix "${module_prefix}"
     ${config_args})
-file(GLOB_RECURSE module_manifest LIST_DIRECTORIES false "${module_prefix}/*.pmm.json")
-list(LENGTH module_manifest module_manifest_count)
-if(NOT module_manifest_count EQUAL 1)
+file(GLOB_RECURSE module_manifests LIST_DIRECTORIES false "${module_prefix}/*.pmm.json")
+list(LENGTH module_manifests module_manifest_count)
+if(NOT module_manifest_count EQUAL 2)
     message(FATAL_ERROR "step 2: consumer-module installed ${module_manifest_count} manifests, "
-        "expected 1: ${module_manifest}")
+        "expected 2: ${module_manifests}")
 endif()
-get_filename_component(module_dir "${module_manifest}" DIRECTORY)
-file(GLOB module_library LIST_DIRECTORIES false "${module_dir}/consumer-echo.*")
-list(REMOVE_ITEM module_library "${module_manifest}")
-if(NOT module_library)
-    message(FATAL_ERROR "step 2: consumer-module installed no library beside ${module_manifest}")
-endif()
-message(STATUS "step 2: consumer-module installed consumer-echo into ${module_dir}")
+foreach(name IN ITEMS consumer-echo consumer-store)
+    set(module_manifest ${module_manifests})
+    list(FILTER module_manifest INCLUDE REGEX "/${name}[.]pmm[.]json$")
+    if(NOT module_manifest)
+        message(FATAL_ERROR "step 2: consumer-module installed no manifest of ${name}: "
+            "${module_manifests}")
+    endif()
+    get_filename_component(${name}_dir "${module_manifest}" DIRECTORY)
+    file(GLOB module_library LIST_DIRECTORIES false "${${name}_dir}/${name}.*")
+    list(REMOVE_ITEM module_library "${module_manifest}")
+    if(NOT module_library)
+        message(FATAL_ERROR "step 2: consumer-module installed no library beside "
+            "${module_manifest}")
+    endif()
+    message(STATUS "step 2: consumer-module installed ${name} into ${${name}_dir}")
+endforeach()
+set(module_dir "${consumer-echo_dir}")
+set(store_module_dir "${consumer-store_dir}")
 # consumer-python-module installs its Python module with the installed
 # praenora_add_python_module(): its manifest, library and Python sources, side by side.
 set(python_module_prefix "${WORK_DIR}/python-module-prefix")
@@ -1399,7 +1451,7 @@ endif()
 file(GLOB_RECURSE scanned LIST_DIRECTORIES false "${package_dir}/*")
 file(GLOB_RECURSE manifests LIST_DIRECTORIES false "${prefix}/*.pmm.json"
     "${prefix}/*.provider.json" "${prefix}/python-environment.json")
-list(APPEND manifests "${module_manifest}" "${python_module_manifest}")
+list(APPEND manifests ${module_manifests} "${python_module_manifest}")
 list(APPEND scanned ${manifests})
 set(forbidden "")
 foreach(directory IN ITEMS "${BUILD_DIR}" "${SOURCE_DIR}" "${PYTHON_ENVIRONMENT}")

@@ -17,10 +17,10 @@ if(TARGET Praenora::Runtime)
     message(FATAL_ERROR "find_package(Praenora COMPONENTS ModuleSDK) defined Praenora::Runtime")
 endif()
 
-# The library and its manifest are built into <build>/consumer-echo/ (with a multi-config
-# generator, <build>/consumer-echo/<config>/), and installed together into
-# <prefix>/<libdir>/praenora/modules/consumer-echo/: in the prefix of a Praenora installation,
-# that is the installation's module directory, where the runtime finds modules by itself.
+# Each library and its manifest are built into <build>/<name>/ (with a multi-config generator,
+# <build>/<name>/<config>/), and installed together into <prefix>/<libdir>/praenora/modules/<name>/:
+# in the prefix of a Praenora installation, that is the installation's module directory, where the
+# runtime finds modules by itself.
 include(GNUInstallDirs)
 praenora_add_module(consumer_echo
     NAME consumer-echo
@@ -28,3 +28,10 @@ praenora_add_module(consumer_echo
     CAPABILITIES test.echo@0.1.0
     SOURCES consumer_echo.cpp
     INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/praenora/modules/consumer-echo")
+praenora_add_module(consumer_store
+    NAME consumer-store
+    VERSION 0.1.0
+    CAPABILITIES test.echo@0.1.0
+    SOURCES consumer_store.cpp
+    REQUIRES_SERVICES praenora.array-store@0.0
+    INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/praenora/modules/consumer-store")

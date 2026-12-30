@@ -1,18 +1,20 @@
 # Install test (label install). CTest test install.consumer runs run_install_test.cmake, which
 # installs this build into a new prefix below this directory's build tree and uses it from the
 # outside: three projects that are not part of this build are configured and built against the
-# installation with find_package(Praenora), consumer-module (COMPONENTS ModuleSDK: a module built
-# with praenora_add_module()), consumer-python-module (COMPONENTS ModuleSDK: a Python module built
-# with praenora_add_python_module(), without Python) and consumer-app (COMPONENTS Runtime: an
-# application that loads the first one, and runs a workflow), and the installed files (the
+# installation with find_package(Praenora), consumer-module (COMPONENTS ModuleSDK: two modules built
+# with praenora_add_module(), consumer-echo and consumer-store, which uses the array store service),
+# consumer-python-module (COMPONENTS ModuleSDK: a Python module built with
+# praenora_add_python_module(), without Python) and consumer-app (COMPONENTS Runtime: an
+# application that loads consumer-echo, and runs a workflow), and the installed files (the
 # service providers, the Python environment and the license files included) and the installed
-# praenora tool are checked. The driver lists every step. The consumers get this build's
-# generator, compilers, build type, macOS settings, dependency prefixes (CMAKE_PREFIX_PATH) and
-# compile and link flags, sanitizer options included, since they link the installed (in sanitizer
-# builds, instrumented) runtime library. install.package, below, checks the archive of an
-# installation that the target package makes, and install.examples_package the examples archive
-# that the target package_examples makes. With PRAENORA_WITH_PYTHON_ENVIRONMENT an installation
-# holds the environment, about a gigabyte, so they take longer.
+# praenora tool are checked; with the provider tensorstore, the tool runs consumer-store too. The
+# driver lists every step. The consumers get this build's generator, compilers, build type, macOS
+# settings, dependency prefixes (CMAKE_PREFIX_PATH) and compile and link flags, sanitizer options
+# included, since they link the installed (in sanitizer builds, instrumented) runtime library.
+# install.package, below, checks the archive of an installation that the target package makes, and
+# install.examples_package the examples archive that the target package_examples makes. With
+# PRAENORA_WITH_PYTHON_ENVIRONMENT an installation holds the environment, about a gigabyte, so they
+# take longer.
 
 get_property(_praenora_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 # The consumers' flags: this build's CMAKE_<LANG>_FLAGS and CMAKE_<KIND>_LINKER_FLAGS, plus its

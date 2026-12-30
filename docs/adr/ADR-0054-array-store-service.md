@@ -110,6 +110,76 @@ Facts that shape the decision:
 - **No version changes.** The service is new at 0.0; no ABI, schema, catalog, SDK or other service
   version moves.
 
+### Builder notes (Proposed)
+
+The service and its provider:
+
+- **An unreadable array does not fail the store.** An array whose metadata is wrong or not supported
+  is an entry that says why, since stores of other software often hold a coordinate of strings
+  beside the numbers. `open_store` fails for the group's own metadata, for any metadata file that
+  cannot be read, and when all of them together exceed the limit on their size.
+- **Metadata of other software is read leniently only where zarr-python is.** `null` for
+  `consolidated_metadata` and `dimension_names` counts as left out. Any other member that the
+  specification does not know makes the array `UNSUPPORTED`, since ignoring it could give wrong
+  values, unless it says itself that it may be ignored (`"must_understand": false`).
+- **Limits on codecs.** A list holds at most 16 codecs, since TensorStore builds them by recursion
+  and a long list ended the process. No compressor may follow `blosc`, or a `crc32c` that follows a
+  compressor: one changed byte in such a chunk made TensorStore allocate without limit on a thread
+  of its own. Shards need an array of fewer than 32 axes, since a shard's index has one more.
+- **Reads and writes go in pieces** of at most 128 MiB and 256 files, with a poll of the cancel flag
+  before each. A call cannot be cancelled within a piece, and one with a million small chunks would
+  otherwise run for minutes. The cost is a barrier after each piece, up to a fifth of the time of a
+  read whose files are all in memory.
+- **Each piece is written in a transaction of its own.** A plain write of TensorStore returned an
+  error while other files were still being written, which brought the removed staging directory back
+  and read the module's memory after the call. The commit of a transaction ends with the last file;
+  until then the encoded chunks of the piece are in memory.
+- **What is not checked, and said so.** A chunk file larger than memory can end the process: finding
+  it takes one more file operation for each chunk. A missing chunk reads as the fill value, as Zarr
+  defines it, and so does whatever is not a file in its place. A digest finds both, and a module
+  host contains the first.
+- **Names** of stores and arrays keep to the characters that every platform's file system takes, and
+  do not end with `.__lock`, which TensorStore keeps for itself; the rule holds for every provider,
+  so that a module's names do not depend on the engine.
+- **Error texts** of the engine name a store as the module named it, and the directories above it
+  relative to that (`a.zarr/..`), so that they bring no path of the run's directories into a message
+  or a trace. A store that a parameter names by an absolute path keeps that name.
+- **nlohmann/json is exactly 3.12.0** in a build with TensorStore, whose headers use its types: the
+  configuration stops when another version was found first.
+
+The timing:
+
+- **A NULL context is refused** by the forwarding functions of this service, as both of its
+  providers refuse it. Those of the older services, whose providers do not check it, are as they
+  were.
+
+The SDK for C++:
+
+- **Text that is not UTF-8 is refused**, never replaced, so that no name changes on its way into a
+  store. A parameter that takes JSON must be one JSON value; the header checks its brackets and
+  strings, so that it cannot add members to the request, and leaves the rest to the service.
+- **Constant elements stay constant.** A view of `const` memory, such as `view_of()` of any Eigen
+  object, gives out pointers to `const` only, checked when it is asked for them.
+
+The SDK for Python:
+
+- **A dataset is published in one call**, `publish_dataset()` of the session, because a store's
+  attributes are given when it is created and the dataset holds them. The chunks and compressors in
+  the encoding of its variables are not used: they come from the store the dataset was read from,
+  and a `StoreWriter` takes them explicitly. What can be told without loading a variable is checked
+  for all of them before the store is created; the rest shows when a variable is encoded, and the
+  store is dropped then. So a dataset larger than the memory can be published, at the price of an
+  error that may come after some work.
+- **A masked array is refused**, also one without a masked element: which data get through must not
+  depend on their values. Elements that are not aligned are copied, since numpy uses them like any
+  others and a module may not know that it has them.
+- **The test kit keeps stores in memory** and refuses what a provider refuses, so that a module's
+  tests need neither files nor an engine. `FakeHost` takes such stores only, and not an object of
+  the test's own, which would have to imitate handles, buffers and states. Its calls do not poll for
+  cancellation, and its digests are not a provider's.
+- **There is no such stand-in for C++**, where the SDK has no JSON parser: a C++ module is tested
+  with a provider.
+
 ## Alternatives considered
 
 - **Two services, one for stores and one for arrays.** An array service would allocate memory,

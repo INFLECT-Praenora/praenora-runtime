@@ -41,7 +41,7 @@ needs only a C or C++ compiler: no runtime library and no third-party package.
 | `praenora/sdk/simulation.h` | The table of the simulation service `praenora.simulation@0` (C99; [Using the simulation service](#using-the-simulation-service)). |
 | `praenora/sdk/model_conversion.h` | The table of the model conversion service `praenora.model-conversion@0` (C99; [Using the model conversion service](#using-the-model-conversion-service)). |
 | `praenora/sdk/sim_core.h` | The table of the simulation core service `praenora.sim-core@0` (C99; [Using the simulation core service](#using-the-simulation-core-service)). |
-| `praenora/sdk/array_store.h` | The table of the array store service `praenora.array-store@0` (C99; [array-store-service.md](specs/array-store-service.md)). |
+| `praenora/sdk/array_store.h` | The table of the array store service `praenora.array-store@0` (C99; [Using the array store service](#using-the-array-store-service)). |
 | `praenora/sdk/array.h` | The array view: an array in memory as a pointer, a data type, a shape and strides (C99; [array-store-service.md](specs/array-store-service.md#the-array-view)). |
 | `praenora/sdk/array_store.hpp` | C++ classes over that table: sessions, readers, writers and buffers that close themselves, array views and slices, failures as exceptions (header-only, C++17 standard library only). |
 | `praenora/sdk/eigen.hpp` | Array views as Eigen maps and Eigen objects as array views, without copies (header-only; the module brings Eigen 3.4 or later). |
@@ -1027,6 +1027,335 @@ const praenora_status status = sim_core->simulate(sim_core->context, host, reque
   ([`sim_core_module.cpp`](../tests/fixtures/modules/sim-core-module/sim_core_module.cpp))
   simulates with it in `invoke`.
 
+## Using the array store service
+
+Messages are JSON, which suits documents and not arrays of millions of numbers. The array store
+service `praenora.array-store@0` hands large arrays from step to step in Zarr v3 stores: a module
+opens a store, reads its arrays into memory that is its own, works on them with the library it
+likes, and publishes new arrays as another store. The message carries a short *store reference* that
+names the store. Neither the module nor its build needs a Zarr library: a service provider brings
+the engine. The normative specification is
+[specs/array-store-service.md](specs/array-store-service.md), and the table is declared in
+`praenora/sdk/array_store.h`. Require it in the manifest as any service
+([Requiring services](#requiring-services)):
+
+```cmake
+find_package(Praenora 0.4 REQUIRED COMPONENTS ModuleSDK)
+find_package(nlohmann_json 3.11 REQUIRED)
+find_package(Eigen3 CONFIG REQUIRED)  # only for a module that uses eigen.hpp
+
+praenora_add_module(anomaly
+    NAME anomaly VERSION 0.1.0 CAPABILITIES example.anomaly@0.1.0 SOURCES src/module.cpp
+    REQUIRES_SERVICES praenora.array-store@0.0
+    LINK_LIBRARIES nlohmann_json::nlohmann_json Eigen3::Eigen)
+```
+
+A module in Python gives the same `REQUIRES_SERVICES` to
+[`praenora_add_python_module()`](#praenora_add_python_module), and needs neither library.
+
+A C++ module uses the classes of `praenora/sdk/array_store.hpp`, a Python module those of
+`praenora.sdk`. The two modules below do the same: they read the array `concentration`, compute how
+far each element is from its cell's mean over time, and publish the result.
+
+In C++, with Eigen:
+
+```cpp
+#include <praenora/sdk/array_store.hpp>
+#include <praenora/sdk/eigen.hpp>
+#include <praenora/sdk/module.hpp>
+
+#include <Eigen/Core>
+#include <nlohmann/json.hpp>
+
+#include <string>
+#include <string_view>
+
+namespace sdk = praenora::sdk;
+using nlohmann::json;
+using Field = Eigen::Array<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+using Row = Eigen::Array<double, 1, Eigen::Dynamic>;
+
+class AnomalyModule final : public sdk::Module {
+public:
+    explicit AnomalyModule(const sdk::CreateContext& context) : stores_(context) {}
+
+    std::string invoke(std::string_view invocation_json) override {
+        const json invocation = json::parse(invocation_json);
+        const json& input = invocation.at("inputs").at("in").at("data");
+
+        // Zarr to Eigen: one copy, from the chunks into the buffer that `field` maps.
+        const sdk::StoreReader source = stores_.open(input.at("store").dump());
+        const sdk::ArrayBuffer buffer = source.read("concentration"); // [time, cell]
+        const auto field = sdk::as_eigen<const double>(buffer.view());
+
+        // Ordinary Eigen on that memory. Stores are row-major, so add up row by row.
+        const auto times = static_cast<double>(field.rows());
+        Row mean = Row::Zero(field.cols());
+        for (Eigen::Index t = 0; t < field.rows(); ++t) {
+            mean += field.row(t);
+        }
+        mean /= times;
+        Row deviation = Row::Zero(field.cols());
+        for (Eigen::Index t = 0; t < field.rows(); ++t) {
+            deviation += (field.row(t) - mean).square();
+        }
+        deviation = (deviation / times).sqrt();
+        const Field anomaly = (field.rowwise() - mean).rowwise() / deviation;
+
+        // Eigen to Zarr: written from Eigen's own memory.
+        const std::string name = "anomaly-" + std::to_string(invocation.at("tick").get<int>());
+        sdk::StoreWriter result = stores_.create(name + ".zarr");
+        result.write("mean", sdk::view_of(mean), {"cell"}, R"({"units":"mM"})");
+        result.write("deviation", sdk::view_of(deviation), {"cell"}, R"({"units":"mM"})");
+        result.write("anomaly", sdk::view_of(anomaly), {"time", "cell"});
+
+        // {"href": "<step>/anomaly-0.zarr", "directory_sha256": "..."}: what the next step opens.
+        json output;
+        output["outputs"]["out"]["data"]["store"] = json::parse(result.commit());
+        return output.dump();
+    }
+
+private:
+    sdk::ArrayStores stores_; // this instance's session; nothing is shared between instances
+};
+
+PRAENORA_SDK_DEFINE_MODULE(AnomalyModule)
+```
+
+In Python, with numpy:
+
+```python
+from praenora import sdk
+
+class Anomaly(sdk.Module):
+    def __init__(self, context):
+        super().__init__(context)
+        service = context.host.get_service("praenora.array-store", 0)
+        self.stores = service.session(context)  # this instance's session; nothing is shared
+
+    def invoke(self, document):
+        # Zarr to numpy: one copy, from the chunks into the memory of the numpy.ndarray.
+        with self.stores.open(document["inputs"]["in"]["data"]["store"]) as source:
+            field = source.read("concentration")          # [time, cell]
+
+        # Ordinary numpy on that memory.
+        mean = field.mean(axis=0)
+        deviation = field.std(axis=0)
+        anomaly = (field - mean) / deviation
+
+        # numpy to Zarr: written from the memory of the arrays.
+        with self.stores.create("anomaly-%d.zarr" % document["tick"]) as result:
+            result.write("mean", mean, ("cell",), {"units": "mM"})
+            result.write("deviation", deviation, ("cell",), {"units": "mM"})
+            result.write("anomaly", anomaly, ("time", "cell"))
+            reference = result.commit()
+
+        # {"href": "<step>/anomaly-0.zarr", "directory_sha256": "..."}: what the next step opens.
+        return {"outputs": {"out": {"data": {"store": reference}}}}
+```
+
+- **The message.** A store reference is an object that `commit` returns and `open` takes, both as
+  they are. No message type of the built-in catalog has a member for it: give a message type of your
+  own one, such as `store` here, or put it in an `x-` property of a built-in type
+  ([specs/protocol.md](specs/protocol.md#store-references)). Put in the message, beside the
+  reference, the few numbers that a reader of the trace wants to see.
+- **Sessions.** The class `ArrayStores` in C++ and `ArraySession` in Python is a session: an
+  instance opens one in its constructor and keeps it. All state belongs to it, so two instances
+  share only the stores that they published. Its options are the number of threads (8 that decode
+  and encode, with as many again for files and for digests) and the size of the largest array that
+  one read may return (8 GiB); neither changes a result.
+- **Reading.** `read(name)` returns the whole array, and with an origin and a shape a region of it.
+  The memory is the module's: change it, keep it after the reader is closed, and free it by letting
+  go of the object, in C++ the `ArrayBuffer`, which must outlive the views and Eigen maps made from
+  it. An array larger than memory is read region by region. `info` tells what a store holds, without
+  reading an array. Nothing is converted: in C++ the type that you ask of a view (`double` in
+  `as_eigen<const double>`) must be the array's, or the call fails.
+- **Writing.** `write` adds an array and all of its values; `create_array` and `write_region` do the
+  two apart ([Chunks, and arrays written in parts](#chunks-and-arrays-written-in-parts)). The values
+  may lie in memory with any strides (a transposed or sliced array), and are not converted: the
+  array gets their data type. Name every axis: xarray opens a store only then.
+- **Stores are published once.** A store appears under its name when `commit` succeeds, complete,
+  and never changes afterwards. A writer that is not committed removes its files when it is closed;
+  a process that is killed first (a module host at a deadline) leaves them in the step's work
+  directory, under a name that no reference can hold. After a call on a writer failed, start another
+  store. A name is taken for the rest of the run: a module that publishes a store in each tick puts
+  the tick in it, as above. All of these stores stay in the run's output directory; a run without
+  one removes them when it ends.
+- **A store that the parameters name** is opened with `open_path`, which takes a path, absolute or
+  relative to the step's `base`
+  ([Files a module reads and writes](#files-a-module-reads-and-writes)). Never pass it a path from a
+  message. The run fingerprint covers the parameter and not the store's files, unless the parameters
+  give its `directory_sha256` too: have your parameter schema offer it, and pass it on. A shell
+  command computes it for any store ([The directory
+  digest](specs/python-service.md#the-directory-digest)).
+- **Row by row.** Arrays are row-major, the last axis contiguous, in C++ and Python alike. Eigen's
+  own default is column-major: use `Eigen::RowMajor` for an array that you write, and avoid Eigen's
+  column-wise reductions (`field.colwise().mean()`), which jump over a row for each element.
+- **Eigen** is the module's own dependency, pinned in its build as its JSON library is: the SDK
+  neither ships Eigen nor looks for it. Its `eigen.hpp` needs 3.4 or later and stops the compilation
+  with an older one. Name no version in `find_package(Eigen3)`: Eigen 3.4 and Eigen 5 each answer
+  only to requests for their own major version. `as_eigen` maps an array of two axes,
+  `as_eigen_vector` one of one axis, and `slice` fixes the index of one axis, so that a matrix of an
+  array of three axes can be mapped (with `as_eigen_strided` when the last axis is the one fixed).
+  Without Eigen, an `ArrayView` gives the pointer, the shape and the strides.
+- **xarray**, in Python: `StoreReader.to_xarray()` returns the store as an `xarray.Dataset`, and
+  `ArraySession.publish_dataset(name, dataset)` publishes one, with times, coordinates and missing
+  values. `xarray.open_zarr(path, consolidated=False)` opens a published store in a notebook.
+- **Errors.** A call that fails raises the service's error (`sdk::Error`, `sdk.Error`), with its
+  code, message and details; let it end the call unless you expect it. `DATA_INVALID` with
+  `details.reason` `"digest"` means that the store's files changed after it was published.
+- **Threads and cancellation.** Threads of a module may share a session and a reader; calls on one
+  writer take turns. A call that reads, writes or publishes polls the step's cancel flag while it
+  works, and then ends with `CANCELLED`. In Python it does so only on the thread of the runtime's
+  call: on a thread that the module started, nothing cancels it
+  ([Runtime services from Python](#runtime-services-from-python)).
+
+### Chunks, and arrays written in parts
+
+A store keeps an array in *chunks*: blocks of one shape, each compressed by itself and stored in a
+file of its own. A read decodes every chunk that its region touches, the whole of it, and a write of
+a part of a chunk reads that chunk first. So the shape of the chunks decides how fast a part of an
+array is read or written, and never what is read.
+
+By default a chunk covers whole rows, as many as make at most 8 MiB. That suits steps that take an
+array whole or some rows at a time. Give a shape of your own (`chunks`) when the steps that read the
+array take small parts along another axis, such as the whole series of a few cells, or when you
+write the array in parts: then each part should be whole chunks. Chunks of some megabytes are a good
+size, since each costs an operation on a file; for smaller ones, `shards` puts several in one file.
+
+An array that is computed in parts need not be in memory as a whole. In C++:
+
+```cpp
+sdk::StoreWriter result = stores_.create("field.zarr");
+sdk::ArrayOptions options;
+options.chunks = {100, 5000}; // 100 times of 5000 cells: 4 MB
+result.create_array("field", PRAENORA_DTYPE_FLOAT64, {times, 5000}, {"time", "cell"}, options);
+for (std::uint64_t first = 0; first < times; first += 100) {
+    const Field part = compute(first, std::min<std::uint64_t>(100, times - first));
+    result.write_region("field", sdk::view_of(part), {first, 0}); // where the part begins
+}
+const std::string reference = result.commit();
+```
+
+In Python:
+
+```python
+with self.stores.create("field.zarr") as result:
+    result.create_array("field", "float64", (times, 5000), ("time", "cell"), chunks=(100, 5000))
+    for first in range(0, times, 100):
+        part = compute(first, min(100, times - first))
+        result.write_region("field", part, (first, 0))  # where the part begins
+    reference = result.commit()
+```
+
+The parts must have the array's data type. What is never written reads as the array's fill value, by
+default NaN for floating-point numbers, so that a gap shows. The defaults and limits, compression
+and shards included, are in
+[specs/array-store-service.md](specs/array-store-service.md#create_store-create_array-and-write).
+
+### Performance or reproducibility: the digest
+
+By default `commit` reads the store's files once more, computes one SHA-256 over all of them, and
+puts these 64 characters in the reference as `directory_sha256`. A step that opens the store by that
+reference computes it again and refuses a store that differs. No array data goes into messages,
+traces or logs, with the digest or without. You may turn it off for a store, and which is right
+depends on what the store is for:
+
+| | With the digest (default) | Without |
+|---|---|---|
+| Two runs whose arrays differ | have different messages, so comparing their traces or outputs shows it | can have equal traces and outputs: nothing shows it |
+| A file of the store that changed, was truncated or lost | makes the next step fail with `DATA_INVALID` | gives wrong values or fill values, or an error where a chunk cannot be decoded |
+| Publishing | reads and hashes all files once: writing and publishing took about 1.8 times as long | costs nothing more |
+| Opening | reads and hashes all files, about 1.5 GB per second, in each step that opens the store, also to read a small region | took 2 milliseconds |
+| Runs on two platforms, or with two versions of the engine | can have different digests though the values agree, since the digest covers the compressed files | have equal messages when the values in them are equal |
+
+The figures were measured on one Linux machine, with 8 threads, for 0.27 GB whose files the system
+had in memory ([specs/array-store-service.md](specs/array-store-service.md#the-digest)); on a
+network file system the second reading weighs more.
+
+- **Keep it** for a store that is a result, that other steps' results rest on, that is copied or
+  kept after the run, or that is small beside the work of the steps. When in doubt, keep it: a step
+  that is slower is noticed, a trace that hides a difference is not.
+- **Leave it out** for large intermediate stores that are written and read once within a run, for
+  stores from which many steps read a small part each, and for outputs that are compared between
+  platforms.
+- **Let the workflow's author decide.** Make it a parameter of your module, `true` by default, and
+  pass it on: `sdk::StoreOptions` with `digest` in C++, `create(name, digest=...)` in Python.
+- **Without it, say something about the data.** Put a value in the output that changes when the
+  arrays do, such as a norm, a sum or a few statistics, so that the trace still shows a difference.
+  It costs one pass over memory rather than over files. It shows less than the digest does, and
+  protects no file.
+- **A reader can skip the check** without changing the message: remove `directory_sha256` from the
+  reference before you pass it to `open`. The trace keeps the digest, and this step gives up only
+  its own check. This suits a step that reads a small part of a large store.
+
+### Testing a module that uses stores
+
+In a Python module's tests, `praenora.sdk.testing.MemoryStores` stands for the service, without
+files or an engine. One object holds the stores of all steps, so the test publishes what an earlier
+step would, and reads what the module published. For the class `Anomaly` above, in a package
+`anomaly`:
+
+```python
+import unittest
+import numpy
+from anomaly.module import Anomaly
+from praenora.sdk import testing
+
+class AnomalyTest(unittest.TestCase):
+    def test_anomaly(self):
+        stores = testing.MemoryStores()
+        with stores.session().create("fields.zarr") as fields:      # as an earlier step does
+            values = numpy.array([[1.0, 2.0], [3.0, 6.0]])
+            fields.write("concentration", values, ("time", "cell"))
+            reference = fields.commit()
+
+        host = testing.FakeHost(services={"praenora.array-store@0": stores})
+        driver = testing.ModuleDriver(Anomaly, step="analysis", host=host)
+        driver.create()
+        driver.initialize()
+        result = driver.invoke({"in": {"store": reference}}, tick=0)
+
+        output = result["outputs"]["out"]["data"]["store"]
+        with stores.session().open(output) as store:                # as a later step does
+            self.assertEqual(store.read("mean").tolist(), [2.0, 4.0])
+            self.assertEqual(store.read("anomaly").tolist(), [[-1.0, -1.0], [1.0, 1.0]])
+```
+
+`open_path` finds the stores that the test names in `stores.paths`, a dict from the path, as the
+module gives it, to a store's reference (`stores.paths["field.zarr"] = reference`). The digests are
+not those of a provider: never write one in a test as a constant. The other differences from a run
+are in the class's documentation string.
+
+A C++ module is tested with a provider, in a run or by the contract checks of an installation that
+has `tensorstore`, as a released archive does ([user-guide.md](user-guide.md)): test the module's
+own computation apart from it, as a function on views.
+
+Test vectors give a module its inputs as JSON, and no earlier step publishes a store for it. Let the
+module read a store that a parameter names, with `open_path`, when its input has none; keep a small
+store beside the vectors, and name it by a relative path ([Test vectors](#test-vectors)). An
+expected output with a digest holds on one platform with one version of the engine only: give the
+vectors the parameter that leaves the digest out, and expect numbers, which have a tolerance.
+
+`TEST_VECTORS` copies the vectors file beside the module's manifest, and not the store. Either name
+the vectors of your source tree when you check the module (`--vectors <source>/vectors.json`), or
+copy the store as well, and install it where the module goes, so that anyone can check it:
+
+```cmake
+add_custom_command(TARGET anomaly POST_BUILD VERBATIM
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/field.zarr" "$<TARGET_FILE_DIR:anomaly>/field.zarr")
+install(DIRECTORY field.zarr DESTINATION <the module's INSTALL_DESTINATION>)
+```
+
+The modules above are fixture modules of the repository:
+[`anomaly-eigen-module`](../tests/fixtures/modules/anomaly-eigen-module/anomaly_eigen_module.cpp)
+and [`fx-py-anomaly`](../tests/fixtures/modules/python/fx-py-anomaly/fx_py_anomaly.py). The latter,
+and [`anomaly-module`](../tests/fixtures/modules/anomaly-module/anomaly_module.cpp), the same in C++
+without Eigen, also have the parameters `path`, `directory_sha256` and `digest`, and pass the
+contract checks with the vectors
+[`anomaly-vectors.json`](../tests/fixtures/stores/anomaly-vectors.json).
+
 ## The test kit
 
 `praenora/sdk/testing.hpp` drives a module in process, with no library loaded, from any test
@@ -1346,9 +1675,9 @@ A Python module calls three runtime services through its host: the simulation co
 `praenora.sim-core@0` ([Using the simulation core service](#using-the-simulation-core-service)) and
 the model conversion service `praenora.model-conversion@0`
 ([Using the model conversion service](#using-the-model-conversion-service)), with documents as dicts
-and models as text, and the array store service `praenora.array-store@0`, with numpy arrays and
-xarray datasets ([specs/python-service.md](specs/python-service.md#the-array-store-classes)). No
-other service is reachable from Python
+and models as text, and the array store service `praenora.array-store@0`
+([Using the array store service](#using-the-array-store-service)), with numpy arrays and xarray
+datasets. No other service is reachable from Python
 ([specs/python-service.md](specs/python-service.md#the-python-package-praenorasdk)). Declare each
 service as a native module does ([Requiring services](#requiring-services)), with
 `REQUIRES_SERVICES` or `OPTIONAL_SERVICES`:
@@ -1460,8 +1789,9 @@ class SimulatingTest(unittest.TestCase):
 ```
 
 The repository's fixture `fx-py-service`
-([`fx_py_service.py`](../tests/fixtures/modules/python/fx-py-service/fx_py_service.py)) calls both
-services in runs.
+([`fx_py_service.py`](../tests/fixtures/modules/python/fx-py-service/fx_py_service.py)) calls
+`praenora.sim-core@0` and `praenora.model-conversion@0` in runs, and `fx-py-anomaly` calls
+`praenora.array-store@0`.
 
 ### Determinism and seeds
 
@@ -1588,7 +1918,9 @@ passes, as does the `bool` of `values.size > 0`.) Convert the others first (`flo
 self test as the runtime runs it, on the class alone. `FakeHost(cancel_after=N)` reports
 cancellation after `N` polls, and records every log record in `logs`; pass it as `host=` to the
 driver to inspect or to cancel. `FakeHost(services={...})` serves fakes of the runtime services
-([Runtime services from Python](#runtime-services-from-python)). The driver makes every call on
+([Runtime services from Python](#runtime-services-from-python)), and `testing.MemoryStores` in place
+of the array store service ([Testing a module that uses
+stores](#testing-a-module-that-uses-stores)). The driver makes every call on
 the test's thread; the runtime makes an instance's calls on one thread too
 ([The class](#the-class)).
 
