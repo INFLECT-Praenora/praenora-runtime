@@ -1,5 +1,19 @@
 include(GoogleTest)
 
+# Eigen, which nothing but the tests of the SDK's eigen.hpp uses: with version 3.4 or later found
+# (CMAKE_PREFIX_PATH or Eigen3_DIR), the fixture module anomaly-eigen-module and the executable
+# praenora_sdk_eigen_tests are built; without it they are left out. It is never downloaded, and
+# nothing that is installed uses it.
+find_package(Eigen3 CONFIG QUIET)
+set(PRAENORA_TEST_EIGEN OFF)
+if(TARGET Eigen3::Eigen AND Eigen3_VERSION VERSION_GREATER_EQUAL 3.4)
+    set(PRAENORA_TEST_EIGEN ON)
+    message(STATUS "Praenora: the tests of praenora/sdk/eigen.hpp use Eigen ${Eigen3_VERSION}")
+else()
+    message(STATUS "Praenora: no Eigen 3.4 or later (Eigen3_DIR), so the tests of "
+        "praenora/sdk/eigen.hpp are left out")
+endif()
+
 add_subdirectory(support)
 # Fixture modules, built into ${PRAENORA_TEST_MODULES_DIR}/<name>/ for the tests to load.
 add_subdirectory(fixtures/modules)
@@ -254,6 +268,7 @@ praenora_add_gtest(praenora_unit_tests LABEL unit WHITEBOX
         ../src/providers/antimony/source_checks.cpp
         ../src/providers/common/antimony_import_check.hpp
         unit/sdk_adapter_test.cpp
+        unit/sdk_array_store_test.cpp
         unit/sdk_href_test.cpp
         unit/sdk_testkit_test.cpp
         unit/sdk_windows_macros_test.cpp
@@ -318,7 +333,8 @@ praenora_embed_resources(TARGET praenora_unit_tests NAME praenora_test
 
 # The one executable compiled as C++20, which deprecates std::filesystem::u8path: the SDK's
 # href.hpp compiles there without warnings, so a module built as C++20 with warnings as errors can
-# include it, and its reads of a non-ASCII path work (unit/sdk_href_cxx20_test.cpp).
+# include it, and its reads of a non-ASCII path work (unit/sdk_href_cxx20_test.cpp); and so does
+# array_store.hpp.
 praenora_add_gtest(praenora_sdk_cxx20_tests LABEL unit
     SOURCES unit/sdk_href_cxx20_test.cpp
     LINK Praenora::ModuleSDK)
@@ -326,6 +342,14 @@ set_target_properties(praenora_sdk_cxx20_tests PROPERTIES
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF)
+
+# The SDK's eigen.hpp, in a build that finds Eigen (PRAENORA_TEST_EIGEN, above): the one test
+# executable that uses it (unit/sdk_eigen_test.cpp).
+if(PRAENORA_TEST_EIGEN)
+    praenora_add_gtest(praenora_sdk_eigen_tests LABEL unit
+        SOURCES unit/sdk_eigen_test.cpp
+        LINK Praenora::ModuleSDK Eigen3::Eigen)
+endif()
 
 praenora_add_gtest(praenora_protocol_tests LABEL protocol WHITEBOX
     SOURCES
@@ -447,7 +471,8 @@ praenora_add_gtest(praenora_contract_tests LABEL contract WHITEBOX
         contract/sim_core_service_test.cpp
         contract/array_store_service_checks.hpp
         contract/array_store_service_checks.cpp
-        contract/array_store_service_test.cpp)
+        contract/array_store_service_test.cpp
+        contract/sdk_array_store_test.cpp)
 # The service checks compare a provider's refusals with the request checks that all providers of the
 # simulation core service share (src/providers/common/sim_core_request.hpp).
 target_include_directories(praenora_contract_tests PRIVATE
@@ -537,11 +562,13 @@ add_subdirectory(isolation)
 # Integration tests: the public API through the shared library only, with the fixture modules and
 # the test catalog (integration/api_test.cpp), steps in module hosts
 # (integration/isolation_test.cpp), where the time of a run goes (integration/timings_test.cpp),
-# runs that use the simulation core service (integration/sim_core_run_test.cpp) and, when the
-# examples are built, the example workflow end to end
-# (integration/example_test.cpp), in module hosts too (integration/isolation_example_test.cpp).
+# runs that use the simulation core service (integration/sim_core_run_test.cpp) or the array store
+# service (integration/array_store_run_test.cpp) and, when the examples are built, the example
+# workflow end to end (integration/example_test.cpp), in module hosts too
+# (integration/isolation_example_test.cpp).
 set(_praenora_integration_sources integration/api_test.cpp integration/isolation_test.cpp
-    integration/timings_test.cpp integration/sim_core_run_test.cpp)
+    integration/timings_test.cpp integration/sim_core_run_test.cpp
+    integration/array_store_run_test.cpp)
 if(PRAENORA_BUILD_EXAMPLES)
     list(APPEND _praenora_integration_sources integration/example_test.cpp
         integration/isolation_example_test.cpp)
@@ -596,6 +623,9 @@ endif()
 if(PRAENORA_WITH_TENSORSTORE)
     target_compile_definitions(praenora_integration_tests PRIVATE PRAENORA_TEST_WITH_TENSORSTORE)
     add_dependencies(praenora_integration_tests praenora_provider_tensorstore)
+endif()
+if(PRAENORA_TEST_EIGEN)
+    target_compile_definitions(praenora_integration_tests PRIVATE PRAENORA_TEST_WITH_EIGEN)
 endif()
 
 # The control API's server core (src/server), through the shared library: addresses, scopes,

@@ -23,6 +23,7 @@ with `find_package` in CONFIG mode:
 | spdlog (with fmt) | 1.10 | the runtime |
 | cpp-httplib, header-only | 0.67 (0.67.x only) | the runtime's OTLP export, the control API, and the tests that open local listeners ([platforms.md](platforms.md#cpp-httplib)) |
 | GoogleTest | 1.11 | the tests |
+| Eigen (`Eigen3`, header-only) | 3.4 | the tests of the SDK's `eigen.hpp` only, which are left out when it is not found |
 | SWIG | 4.0 | the Python bindings |
 | Python, with its headers | 3.10 | the Python bindings |
 | libRoadRunner (C++, `roadrunner-static`) and the LLVM it was built with | 2.11 | the roadrunner provider, with `PRAENORA_WITH_ROADRUNNER` only ([platforms.md](platforms.md#the-roadrunner-provider)) |
@@ -206,12 +207,14 @@ Their other cache variables stay as [Local presets](#local-presets) gives them.
 ([The roadrunner provider](#the-roadrunner-provider)), and `dev-antimony-local`
 `<bundle>/roadrunner`, `<bundle>/roadrunner/lib/cmake` and `<bundle>/antimony`
 ([The antimony provider](#the-antimony-provider)); `dev-tensorstore-local` takes
-`<bundle>/tensorstore` ([The tensorstore provider](#the-tensorstore-provider)). On Windows the list
-also holds `<bundle>/roadrunner/cmake` (not yet verified in a `dev-local` preset; the Windows CI
-presets' list holds it too); the manifest's `consumer.cmake_prefix_path` lists each platform's
-directories in their order. On macOS these are the directories of the presets with which this guide
-was checked, against a bundle built locally from praenora-runtime-deps, but for
-`dev-tensorstore-local`, which is not yet verified there.
+`<bundle>/tensorstore` ([The tensorstore provider](#the-tensorstore-provider)). With
+`<bundle>/eigen` at the end of the list of any of them, the tests of the SDK's `eigen.hpp` are built
+too; the configuration prints whether they are. On Windows the list also holds
+`<bundle>/roadrunner/cmake` (not yet verified in a `dev-local` preset; the Windows CI presets' list
+holds it too); the manifest's `consumer.cmake_prefix_path` lists each platform's directories in
+their order. On macOS these are the directories of the presets with which this guide was checked,
+against a bundle built locally from praenora-runtime-deps, but for `dev-tensorstore-local`, which is
+not yet verified there.
 
 ## CI presets
 
@@ -231,12 +234,13 @@ environment bundle's from `PRAENORA_RUNTIME_PYENV` (below), and set these cache 
 | `PRAENORA_RUNTIME_DEPS` | `$env{PRAENORA_RUNTIME_DEPS}`, which the configuration checks (below). |
 | `PRAENORA_RUNTIME_PYENV` | `$env{PRAENORA_RUNTIME_PYENV}`, which the configuration checks too. |
 | `PraenoraRuntimePyenv_DIR` | `$env{PRAENORA_RUNTIME_PYENV}/lib/cmake/PraenoraRuntimePyenv`, the Python environment's CMake package. |
-| `CMAKE_PREFIX_PATH` | The bundle's `json-schema-validator`, `jsoncons`, `roadrunner`, `roadrunner/lib/cmake`, `roadrunner/lib/cmake/Poco`, `llvm`, `antimony` and `tensorstore`, in the order of the manifest's `consumer.cmake_prefix_path`; on Windows also `roadrunner/cmake`, after `roadrunner/lib/cmake/Poco`. |
+| `CMAKE_PREFIX_PATH` | The bundle's `json-schema-validator`, `jsoncons`, `roadrunner`, `roadrunner/lib/cmake`, `roadrunner/lib/cmake/Poco`, `llvm`, `antimony`, `tensorstore` and `eigen`, in the order of the manifest's `consumer.cmake_prefix_path`; on Windows also `roadrunner/cmake`, after `roadrunner/lib/cmake/Poco`. |
 | `LLVM_INSTALL_PREFIX` | The bundle's `llvm`. |
 | `PRAENORA_THIRD_PARTY_LICENSE_DIRS` | The bundle's `licenses` ([License files](#license-files)). |
 | `PRAENORA_WITH_ROADRUNNER`, `PRAENORA_WITH_ANTIMONY`, `PRAENORA_WITH_TENSORSTORE`, `PRAENORA_WITH_PYTHON_ENVIRONMENT`, `PRAENORA_BUILD_PYTHON`, `PRAENORA_WARNINGS_AS_ERRORS`, `PRAENORA_FETCH_DEPENDENCIES` | `ON` |
 | `CMAKE_DISABLE_FIND_PACKAGE_yaml-cpp`, `CMAKE_DISABLE_FIND_PACKAGE_spdlog`, `CMAKE_DISABLE_FIND_PACKAGE_googletest`, `CMAKE_DISABLE_FIND_PACKAGE_httplib` | `ON` |
 | `CMAKE_REQUIRE_FIND_PACKAGE_jsoncons` | `ON`: jsoncons must come from the bundle; a bundle without it stops the configuration instead of a download. |
+| `CMAKE_REQUIRE_FIND_PACKAGE_Eigen3` | `ON`: the tests of the SDK's `eigen.hpp` are built, with the bundle's Eigen; a bundle without it stops the configuration instead of leaving them out. |
 | `CMAKE_OSX_DEPLOYMENT_TARGET` | `ci-macos-arm64-release` only: `15.0`, the macOS Python environment bundle's (the dependency bundle's is 14.0). |
 | `CMAKE_TRY_COMPILE_CONFIGURATION` | `ci-windows-x64-*` only: `Release` or `Debug`, the configuration of the bundle. The antimony provider's probe links the bundle's libraries when the build is configured, and the Visual Studio generator builds such a program in Debug unless this says otherwise, with another MSVC runtime library than a Release bundle's. |
 

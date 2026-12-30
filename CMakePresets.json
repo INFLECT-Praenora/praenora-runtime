@@ -84,7 +84,7 @@
       "hidden": true,
       "cacheVariables": {
         "PRAENORA_RUNTIME_DEPS": "$env{PRAENORA_RUNTIME_DEPS}",
-        "CMAKE_PREFIX_PATH": "$env{PRAENORA_RUNTIME_DEPS}/json-schema-validator;$env{PRAENORA_RUNTIME_DEPS}/jsoncons;$env{PRAENORA_RUNTIME_DEPS}/roadrunner;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake/Poco;$env{PRAENORA_RUNTIME_DEPS}/llvm;$env{PRAENORA_RUNTIME_DEPS}/antimony;$env{PRAENORA_RUNTIME_DEPS}/tensorstore",
+        "CMAKE_PREFIX_PATH": "$env{PRAENORA_RUNTIME_DEPS}/json-schema-validator;$env{PRAENORA_RUNTIME_DEPS}/jsoncons;$env{PRAENORA_RUNTIME_DEPS}/roadrunner;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake/Poco;$env{PRAENORA_RUNTIME_DEPS}/llvm;$env{PRAENORA_RUNTIME_DEPS}/antimony;$env{PRAENORA_RUNTIME_DEPS}/tensorstore;$env{PRAENORA_RUNTIME_DEPS}/eigen",
         "LLVM_INSTALL_PREFIX": "$env{PRAENORA_RUNTIME_DEPS}/llvm",
         "PRAENORA_WITH_ROADRUNNER": "ON",
         "PRAENORA_WITH_ANTIMONY": "ON",
@@ -97,6 +97,7 @@
         "CMAKE_DISABLE_FIND_PACKAGE_googletest": "ON",
         "CMAKE_DISABLE_FIND_PACKAGE_httplib": "ON",
         "CMAKE_REQUIRE_FIND_PACKAGE_jsoncons": "ON",
+        "CMAKE_REQUIRE_FIND_PACKAGE_Eigen3": "ON",
         "PRAENORA_THIRD_PARTY_LICENSE_DIRS": "$env{PRAENORA_RUNTIME_DEPS}/licenses",
         "PRAENORA_WITH_PYTHON_ENVIRONMENT": "ON",
         "PRAENORA_RUNTIME_PYENV": "$env{PRAENORA_RUNTIME_PYENV}",
@@ -108,7 +109,7 @@
       "hidden": true,
       "inherits": "ci",
       "cacheVariables": {
-        "CMAKE_PREFIX_PATH": "$env{PRAENORA_RUNTIME_DEPS}/json-schema-validator;$env{PRAENORA_RUNTIME_DEPS}/jsoncons;$env{PRAENORA_RUNTIME_DEPS}/roadrunner;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake/Poco;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/cmake;$env{PRAENORA_RUNTIME_DEPS}/llvm;$env{PRAENORA_RUNTIME_DEPS}/antimony;$env{PRAENORA_RUNTIME_DEPS}/tensorstore"
+        "CMAKE_PREFIX_PATH": "$env{PRAENORA_RUNTIME_DEPS}/json-schema-validator;$env{PRAENORA_RUNTIME_DEPS}/jsoncons;$env{PRAENORA_RUNTIME_DEPS}/roadrunner;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake/Poco;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/cmake;$env{PRAENORA_RUNTIME_DEPS}/llvm;$env{PRAENORA_RUNTIME_DEPS}/antimony;$env{PRAENORA_RUNTIME_DEPS}/tensorstore;$env{PRAENORA_RUNTIME_DEPS}/eigen"
       }
     },
     {

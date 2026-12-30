@@ -74,8 +74,8 @@ Dependencies and how to install them on each platform:
 [docs/developer-guide.md](docs/developer-guide.md#dependencies) and
 [docs/platforms.md](docs/platforms.md). jsoncons must be exactly 1.10.0 and cpp-httplib 0.67.x.
 A default build never uses the network; `-DPRAENORA_FETCH_DEPENDENCIES=ON` downloads the missing
-ones at pinned commits. libRoadRunner, libAntimony, TensorStore and the Python environment bundle
-are never downloaded by the build
+ones at pinned commits. libRoadRunner, libAntimony, TensorStore, Eigen (which only tests use) and
+the Python environment bundle are never downloaded by the build
 ([dependency bundles](docs/developer-guide.md#using-a-dependency-bundle),
 [the Python environment](docs/developer-guide.md#the-python-environment)).
 

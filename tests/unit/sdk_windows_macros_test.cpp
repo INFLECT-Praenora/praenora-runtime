@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -29,6 +30,7 @@
 #define min(a, b) (((a) < (b)) ? (a) : (b))
 #define max(a, b) (((a) > (b)) ? (a) : (b))
 
+#include <praenora/sdk/array_store.hpp>
 #include <praenora/sdk/href.hpp>
 #include <praenora/sdk/module.hpp>
 #include <praenora/sdk/testing.hpp>
@@ -63,4 +65,10 @@ TEST(SdkHref, CompilesWithWindowsMinAndMaxMacros) {
     // Compiling href.hpp after the macros is the test: read_href() caps its limit for a file with
     // std::min and std::numeric_limits<>::max. A data: URI needs no file.
     EXPECT_EQ(praenora::sdk::read_href("data:,x", praenora::sdk::sha256_hex("x"), {}), "x");
+}
+
+TEST(SdkArrayView, CompilesWithWindowsMinAndMaxMacros) {
+    // Compiling array_store.hpp after the macros is the test.
+    const double element = 2;
+    EXPECT_EQ(praenora::sdk::ArrayView(&element, {1, 1}).size(), 1u);
 }

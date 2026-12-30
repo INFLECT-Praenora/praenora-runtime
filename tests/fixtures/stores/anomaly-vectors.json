@@ -1,0 +1,37 @@
+{
+  "kind": "module-test-vectors",
+  "format_version": "0.1.0",
+  "cases": [
+    {
+      "name": "a-store-beside-the-vectors",
+      "capability": {
+        "id": "test.echo",
+        "version": "0.1.0"
+      },
+      "parameters": {
+        "path": "field.zarr",
+        "digest": false
+      },
+      "ticks": [
+        {
+          "inputs": {},
+          "expect": {
+            "outputs": {
+              "out": {
+                "mean": [
+                  2.0,
+                  2.5,
+                  3.0,
+                  3.5
+                ],
+                "store": {
+                  "href": "check/anomaly-0.zarr"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

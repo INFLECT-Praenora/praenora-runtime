@@ -816,6 +816,30 @@ TEST(ModuleCheck, SimCoreModulePasses) {
         << shown(refused);
 }
 
+TEST(ModuleCheck, AnomalyModuleReadsTheStoreBesideTheVectors) {
+    // The parameter `path` of the test vectors names the store field.zarr beside their file. The
+    // module publishes its store in its work directory, empty for each instance, so the checks that
+    // create several instances never find a store of that name.
+    const std::string vectors = PRAENORA_TEST_FIXTURES_DIR "/stores/anomaly-vectors.json";
+    std::vector<std::string> providers{PRAENORA_TEST_PROVIDERS_DIR "/test-array-store"};
+#ifdef PRAENORA_TEST_TENSORSTORE_MANIFEST
+    providers.push_back(fs::u8path(PRAENORA_TEST_TENSORSTORE_MANIFEST).parent_path().u8string());
+#endif
+    for (const std::string& provider : providers) {
+        SCOPED_TRACE(provider);
+        const auto context =
+            praenora::test::make_test_context({PRAENORA_TEST_MODULES_DIR}, {}, {provider});
+        const ModuleCheckReport report = praenora::detail::check_module(
+            fixture_manifest("anomaly-module"), fs::u8path(vectors), *context, nullptr);
+        EXPECT_EQ(ids_of(report), kCheckIds);
+        EXPECT_TRUE(report.passed()) << shown(report);
+        for (const char* id : {"library.load", "lifecycle.full", "invoke.result_schema",
+                               "invoke.expected_outputs", "invoke.determinism"}) {
+            EXPECT_EQ(check_of(report, id).status, "pass") << id << "\n" << shown(report);
+        }
+    }
+}
+
 namespace {
 
 // A call into fixture module `name`'s library that was abandoned, as an unresponsive invoke of

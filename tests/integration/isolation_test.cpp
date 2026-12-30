@@ -1056,17 +1056,18 @@ TEST(IsolationValidation, LoadChecksRunInAModuleHost) {
 // Service providers in module hosts: a step in process mode has the providers of its module's
 // services loaded and started in its module host, before its module; the runtime's process loads
 // only those of its own steps (the white-box test Isolation.TheRuntimesProcessLoadsOnlyTheProviders
-// OfItsSteps checks that). The fixture providers test-simulation, test-conversion and
-// test-sim-core are on the caller's provider paths.
+// OfItsSteps checks that). The fixture providers test-simulation, test-conversion, test-sim-core
+// and test-array-store are on the caller's provider paths.
 namespace {
 
-// options_logging_to(), with the fixture providers test-simulation, test-conversion and
-// test-sim-core.
+// options_logging_to(), with the fixture providers test-simulation, test-conversion, test-sim-core
+// and test-array-store.
 RuntimeOptions provider_options_logging_to(const fs::path& log_file) {
     RuntimeOptions options = options_logging_to(log_file);
     options.provider_paths = {PRAENORA_TEST_PROVIDERS_DIR "/test-simulation",
                               PRAENORA_TEST_PROVIDERS_DIR "/test-conversion",
-                              PRAENORA_TEST_PROVIDERS_DIR "/test-sim-core"};
+                              PRAENORA_TEST_PROVIDERS_DIR "/test-sim-core",
+                              PRAENORA_TEST_PROVIDERS_DIR "/test-array-store"};
     return options;
 }
 
@@ -1133,6 +1134,10 @@ const ProviderCase kProviderCases[] = {
      "times: [0, 1, 2], quantities: [total] } } }",
      {"test-conversion", "test-simulation"}},
     {"SimCoreModule", "sim-core-module", "{ }", {"test-sim-core"}},
+    {"AnomalyModule",
+     "anomaly-module",
+     "{ path: \"" PRAENORA_TEST_FIXTURES_DIR "/stores/field.zarr\" }",
+     {"test-array-store"}},
 };
 
 class IsolationRunProviders : public testing::TestWithParam<ProviderCase> {};
@@ -1166,7 +1171,13 @@ fs::path expect_the_results_of_the_runtimes_process(
     const fs::path& in_process = outs.at(IsolationMode::in_process);
     const fs::path& process = outs.at(IsolationMode::process);
     const auto files = result_files(in_process);
-    EXPECT_EQ(files, (std::vector<std::string>{"outputs/result.jsonl", "trace/messages.jsonl"}));
+    // Beside what step a wrote in its work directory, for a module that writes there.
+    std::vector<std::string> documents = files;
+    documents.erase(std::remove_if(documents.begin(), documents.end(),
+                                   [](const std::string& f) { return f.rfind("work/a/", 0) == 0; }),
+                    documents.end());
+    EXPECT_EQ(documents,
+              (std::vector<std::string>{"outputs/result.jsonl", "trace/messages.jsonl"}));
     EXPECT_EQ(result_files(process), files);
     for (const std::string& file : files) {
         EXPECT_EQ(read_text(process / file), read_text(in_process / file)) << file;

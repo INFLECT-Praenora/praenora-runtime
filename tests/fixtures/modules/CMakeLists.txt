@@ -207,6 +207,25 @@ praenora_add_fixture_module(sim-core-module
     TEST_VECTORS vectors.json
     REQUIRES_SERVICES praenora.sim-core@0.0)
 
+# anomaly-module requires the array store service praenora.array-store@0.0, which the fixture
+# provider test-array-store and the provider tensorstore offer: it reads an array of a store and
+# publishes a new one, through the SDK's array_store.hpp. Its test vectors name the store beside
+# them, so they stay in the source tree (tests/fixtures/stores/anomaly-vectors.json, used by
+# contract/module_check_test.cpp).
+praenora_add_fixture_module(anomaly-module
+    SOURCES anomaly-module/anomaly_module.cpp
+    LINK_LIBRARIES nlohmann_json::nlohmann_json
+    REQUIRES_SERVICES praenora.array-store@0.0)
+
+# anomaly-eigen-module does the same with Eigen, through the SDK's eigen.hpp, in a build that finds
+# Eigen (PRAENORA_TEST_EIGEN, tests/CMakeLists.txt).
+if(PRAENORA_TEST_EIGEN)
+    praenora_add_fixture_module(anomaly-eigen-module
+        SOURCES anomaly-eigen-module/anomaly_eigen_module.cpp
+        LINK_LIBRARIES nlohmann_json::nlohmann_json Eigen3::Eigen
+        REQUIRES_SERVICES praenora.array-store@0.0)
+endif()
+
 # The fixture modules that use the Python service praenora.python@0: Python modules, built with
 # praenora_add_python_module(), and a C++ module that calls the service itself, below
 # ${PRAENORA_TEST_PYTHON_MODULES_DIR} (tests/fixtures/modules/python). They build in every tree:

@@ -1,7 +1,8 @@
 # The module SDK: the C ABI headers (abi.h, status.h, the generated version.h), the optional
-# header-only C++ adapter (module.hpp), the helper that reads a model's href (href.hpp) and the
-# in-process test kit (testing.hpp). Module projects link Praenora::ModuleSDK and need only a C/C++
-# compiler.
+# header-only C++ adapter (module.hpp), the helper that reads a model's href (href.hpp), the C++
+# classes over the array store service (array_store.hpp) and the in-process test kit (testing.hpp).
+# Module projects link Praenora::ModuleSDK and need only a C/C++ compiler; one that includes
+# eigen.hpp brings Eigen itself.
 add_library(praenora_module_sdk INTERFACE)
 add_library(Praenora::ModuleSDK ALIAS praenora_module_sdk)
 set_target_properties(praenora_module_sdk PROPERTIES EXPORT_NAME ModuleSDK)

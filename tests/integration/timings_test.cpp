@@ -1185,6 +1185,7 @@ namespace {
 constexpr const char* kSimulation = "praenora.simulation@0";
 constexpr const char* kConversion = "praenora.model-conversion@0";
 constexpr const char* kSimCore = "praenora.sim-core@0";
+constexpr const char* kArrayStore = "praenora.array-store@0";
 
 // The fixture modules and providers `providers` (directories below the test providers').
 RuntimeOptions provider_options(const std::vector<std::string>& providers) {
@@ -1220,6 +1221,18 @@ std::string sim_core_single(const fs::path& dir, int ticks, const std::string& o
                         step("a", "sim-core-module"),
                         "outputs: { directory: out" + (outputs.empty() ? "" : ", " + outputs) +
                             " }\n");
+}
+
+// test.single with step a bound to anomaly-module, which opens a session of the array store service
+// in create and, each tick, reads an array of the store fixtures/stores/field.zarr and publishes a
+// new one through test-array-store, for `ticks` ticks, its output written to out/ below `dir`.
+std::string anomaly_single(const fs::path& dir, int ticks, const std::string& run = "") {
+    fs::copy(fs::path(PRAENORA_TEST_FIXTURES_DIR) / "stores" / "field.zarr", dir / "field.zarr",
+             fs::copy_options::recursive);
+    return write_config(dir, "test.single",
+                        "run: { ticks: " + std::to_string(ticks) + ", seed: 7" + run + " }\n",
+                        step("a", "anomaly-module", "{ path: field.zarr }"),
+                        "outputs: { directory: out }\n");
 }
 
 // What step `id` of `status` used of the service `key`; the test fails when it is not listed.
@@ -1398,6 +1411,56 @@ TEST(RunTimings, SimCoreServiceTimedInTheModuleHost) {
               sim_core.total_ns);
     const json recorded = final_step(*workflow, "a").at("timings").at("services").at(kSimCore);
     EXPECT_EQ(recorded.at("calls"), sim_core.calls);
+}
+#endif
+
+namespace {
+
+// What the array store service's timings are after a run of anomaly_single() for 2 ticks, wherever
+// its step ran: the calls that anomaly-module makes, all counted and none outside the calls of the
+// module.
+void expect_array_store_timings(const Workflow& workflow) {
+    const StatusSnapshot status = workflow.status();
+    const praenora::StepTimings& timings = step_status(status, "a").timings;
+    EXPECT_EQ(timings.services.size(), 1u);
+    const ServiceTimings store = service_of(status, "a", kArrayStore);
+    // open_session in create and close_session in destroy; in each invoke open_path, read,
+    // create_store, create_array and write for each of four arrays, commit, close_writer and
+    // close_reader. The buffer's release is not a timed call.
+    EXPECT_EQ(store.calls, 2u + 2u * 14u);
+    EXPECT_GT(store.total_ns, 0);
+    EXPECT_GE(store.lookups, 1u);
+    EXPECT_GE(store.lookup_ns, 0);
+    EXPECT_GT(timings.invocations.services_ns, 0);
+    EXPECT_LE(timings.invocations.services_ns, store.total_ns);
+    EXPECT_GE(timings.invocations.module_ns, 0);
+    const json recorded = final_step(workflow, "a").at("timings").at("services").at(kArrayStore);
+    EXPECT_EQ(recorded.at("calls"), store.calls);
+    EXPECT_EQ(recorded.at("total_ns"), store.total_ns);
+    EXPECT_EQ(recorded.at("lookups"), store.lookups);
+}
+
+} // namespace
+
+TEST(RunTimings, ArrayStoreServiceTimeIsCounted) {
+    ScratchDir dir;
+    const Runtime runtime(provider_options({"test-array-store"}));
+    const std::unique_ptr<Workflow> workflow = runtime.open(anomaly_single(dir.path(), 2));
+    EXPECT_EQ(service_of(workflow->status(), "a", kArrayStore).calls, 0u);
+    ASSERT_EQ(workflow->run().final_state, WorkflowState::completed);
+    expect_array_store_timings(*workflow);
+}
+
+#ifndef _WIN32
+TEST(RunTimings, ArrayStoreServiceTimedInTheModuleHost) {
+    ScratchDir dir;
+    const Runtime runtime(provider_options({"test-array-store"}));
+    const std::unique_ptr<Workflow> workflow =
+        runtime.open(anomaly_single(dir.path(), 2, ", isolation: { mode: process }"));
+    ASSERT_EQ(workflow->run().final_state, WorkflowState::completed);
+    workflow->close();
+    expect_array_store_timings(*workflow);
+    EXPECT_GT(step_status(workflow->status(), "a").timings.invocations.transport_ns, 0);
 }
 #endif
 

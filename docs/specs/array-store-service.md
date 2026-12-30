@@ -45,6 +45,10 @@ const praenora_array_store_v0* stores =
         PRAENORA_ARRAY_STORE_SERVICE_MAJOR);
 ```
 
+A C++ module can use the classes of `praenora/sdk/array_store.hpp` instead, which are this table with
+owners for its handles and exceptions for its failures, and `praenora/sdk/eigen.hpp` for Eigen; they
+add no rule to this document's.
+
 The service's name, `praenora.array-store`, is 20 bytes long. A module MUST use the table only when
 it is not NULL, `header.abi_major` is 0, `header.reserved` is 0 and `header.struct_size` is at least
 `PRAENORA_ARRAY_STORE_V0_BASE_SIZE`. `header.abi_minor` is the minor the provider implements: a
