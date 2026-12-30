@@ -15,27 +15,27 @@
 # with every archive name and SHA-256 of that release, or corrected within one
 # (docs/releasing.md).
 
-set(PRAENORA_RUNTIME_PYENV_VERSION "0.3.1")
+set(PRAENORA_RUNTIME_PYENV_VERSION "0.4.0")
 set(PRAENORA_RUNTIME_PYENV_REPOSITORY "https://github.com/INFLECT-Praenora/praenora-runtime-pyenv")
 set(PRAENORA_RUNTIME_PYENV_PLATFORMS
     "linux-x64-release;macos-arm64-release;windows-x64-release;windows-x64-debug")
 
 set(PRAENORA_RUNTIME_PYENV_LINUX_X64_RELEASE_ARCHIVE
-    "praenora-runtime-pyenv-0.3.1-linux-x86_64-cp312-gcc13-release.tar.xz")
+    "praenora-runtime-pyenv-0.4.0-linux-x86_64-cp312-gcc13-release.tar.xz")
 set(PRAENORA_RUNTIME_PYENV_LINUX_X64_RELEASE_SHA256
-    "ef6aad7d1665bf15091d1d18fd70183ca98af3ef57b08b6ec45da8c9019766d7")
+    "3acac7c1662cba51e158ceacf437bcf04a71bf1054de1e24836693a888567040")
 
 set(PRAENORA_RUNTIME_PYENV_MACOS_ARM64_RELEASE_ARCHIVE
-    "praenora-runtime-pyenv-0.3.1-macos-arm64-cp312-appleclang21-release.tar.xz")
+    "praenora-runtime-pyenv-0.4.0-macos-arm64-cp312-appleclang21-release.tar.xz")
 set(PRAENORA_RUNTIME_PYENV_MACOS_ARM64_RELEASE_SHA256
-    "670780f72cda07f7bc185e816a39fb157714e634f53e89b85cda9a49ae8e080d")
+    "9037a81fd66812bb235b63492bdff6bb4082b93768e8e6fee46da423719d2733")
 
 set(PRAENORA_RUNTIME_PYENV_WINDOWS_X64_RELEASE_ARCHIVE
-    "praenora-runtime-pyenv-0.3.1-windows-x86_64-cp312-msvc143-release.zip")
+    "praenora-runtime-pyenv-0.4.0-windows-x86_64-cp312-msvc143-release.zip")
 set(PRAENORA_RUNTIME_PYENV_WINDOWS_X64_RELEASE_SHA256
-    "2155c012dad55cdb42b97712b16ed89b26c6b2bef45cd464da88ef1c285d4734")
+    "266d00e647b6d09eca29690a22127b6659a9aae02ecfc1ff9f5697cb09d46e5a")
 
 set(PRAENORA_RUNTIME_PYENV_WINDOWS_X64_DEBUG_ARCHIVE
-    "praenora-runtime-pyenv-0.3.1-windows-x86_64-cp312-msvc143-release.zip")
+    "praenora-runtime-pyenv-0.4.0-windows-x86_64-cp312-msvc143-release.zip")
 set(PRAENORA_RUNTIME_PYENV_WINDOWS_X64_DEBUG_SHA256
-    "2155c012dad55cdb42b97712b16ed89b26c6b2bef45cd464da88ef1c285d4734")
+    "266d00e647b6d09eca29690a22127b6659a9aae02ecfc1ff9f5697cb09d46e5a")

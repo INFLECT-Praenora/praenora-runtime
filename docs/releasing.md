@@ -56,6 +56,10 @@ and CPack thereby handled the environment's paths beyond 259 characters
 ([The workflow](#the-workflow)). The release job, which runs only with `publish`, last ran for the
 release v0.4.0: it checked the archives and ran the Linux archive's tool for the release notes.
 
+No run has built against the bundles that the pins name now, the dependency bundles 0.3.0 and the
+Python environment bundles 0.4.0; what was built against them locally is in
+[platforms.md](platforms.md#the-ci-presets).
+
 The runs do not verify: the other Linux presets (Debug and the sanitizer builds); other compilers;
 the distributions' or vcpkg's packages; a wheel build; whether a provider's results are the same on
 other machines of one architecture, or the same across platforms beyond the tests' committed
@@ -316,6 +320,10 @@ praenora-runtime-pyenv, or corrected within one. Then, in one pull request:
 2. **Update the pin file**: `PRAENORA_RUNTIME_PYENV_VERSION`, and for every key the archive's name
    and SHA-256, all together; both Windows keys name the Windows archive while the environment is
    built in Release only. The names carry the bundles' platforms, CPython versions and compilers.
+   If the minor version changed, also raise the version that
+   [`cmake/PraenoraPythonEnvironment.cmake`](../cmake/PraenoraPythonEnvironment.cmake) asks
+   `find_package()` for: the environment's CMake package accepts only the same minor version while
+   its major version is 0.
 3. **Check the runner labels and the environment's requirements**: if that release moved one of
    its jobs to another runner image or compiler, or raised its macOS deployment target, the
    runtime's jobs and presets must still meet them (the environment's CMake package says what it

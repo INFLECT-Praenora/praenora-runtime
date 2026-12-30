@@ -2,10 +2,10 @@
 
 The adapter turns the service's checked request into a call of the simulation library's simulate()
 and the library's result into the service's result document. The tests run against stub libraries
-of both shapes the library has had (stubs/old: the shape of the pinned Python environment;
-stubs/new: the shape of the next release), with the standard library only: the interpreter runs
-isolated, and support.py puts the directories of praenora.sdk, of the adapter and of the stub of
-the shape a test asks for on the import path.
+of both shapes the library has had (stubs/old: the older shape, that of the Python environment
+0.1.0; stubs/new: the newer shape, that of the library's commit 3a5ef6c and later), with the
+standard library only: the interpreter runs isolated, and support.py puts the directories of
+praenora.sdk, of the adapter and of the stub of the shape a test asks for on the import path.
 """
 
 import dataclasses
@@ -1016,7 +1016,7 @@ class ServiceCase(LibraryCase):
 
 
 class OldShape:
-    """The library shape of the pinned environment, and what its results hold."""
+    """The older library shape, and what its results hold."""
 
     SHAPE = "old"
     COMPARED = None
@@ -1064,7 +1064,7 @@ class OldShapeTests(OldShape):
 
 
 class NewShape:
-    """The library shape of the next release, and what its results hold."""
+    """The newer library shape, and what its results hold."""
 
     SHAPE = "new"
     COMPARED = ["S1"]

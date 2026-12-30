@@ -1,4 +1,4 @@
-"""A stub of the contract of the older library shape (the one the pinned environment holds).
+"""A stub of the contract of the older library shape (that of the Python environment 0.1.0).
 
 Its request has no card_validation member, its verification report has no reproduces_card, its
 verify() has no cross_error argument and a failed cross-engine run is a string that simulate()

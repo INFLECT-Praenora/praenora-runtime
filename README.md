@@ -116,7 +116,7 @@ environment has its provider `sim-core`, which runs the environment's library
 [inflect-sim-core](https://github.com/INFLECT-Praenora/inflect-sim-core) in the process's
 interpreter, without HTTP; its engine object names the library's commit, so the run fingerprint
 follows the library's code. Steps that use it should run in module hosts, since some of its
-engines cannot share a process. Verified on macOS arm64 locally, against the pinned environment
+engines cannot share a process. Verified on macOS arm64 locally, against the environment
 0.3.1, and by CI on Linux x86-64, macOS arm64 and Windows x86-64
 ([docs/platforms.md](docs/platforms.md#verification-status)).
 

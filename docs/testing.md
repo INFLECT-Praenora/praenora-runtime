@@ -460,13 +460,14 @@ embed Python, every one with the environment the build uses:
 - `python.sim_core_adapter_environment` (label `python`): the `unittest` tests of the Python adapter
   of the provider `sim-core`, `praenora_sim_core` (`tests/python_sim_core/test_adapter.py`), run by
   the environment's interpreter, isolated and with the standard library only (`-I -S -B`), against
-  stub libraries instead of inflect-sim-core: `tests/python_sim_core/stubs/old/` has the shape of
-  the library that the pinned environment holds (a table of runners, a failed cross-engine run left
-  as text in the results) and `tests/python_sim_core/stubs/new/` the shape of the next release (a
-  table of the engines' capabilities, the report on a card, a failed run in the notes), and
-  `tests/python_sim_core/stubs/sbml/` a stub of the environment's `libsbml` that reads the first
-  element of a text with the standard library. Every test that applies runs against both shapes, and
-  the module removes the stub it does not use from the import path and from `sys.modules`. They
+  stub libraries instead of inflect-sim-core: `tests/python_sim_core/stubs/old/` has the
+  library's older shape, that of the environment 0.1.0 (a table of runners, a failed cross-engine
+  run left as text in the results), `tests/python_sim_core/stubs/new/` its newer shape, that of the
+  commit `3a5ef6c` and later (a table of the engines' capabilities, the report on a card, a failed
+  run in the notes), and `tests/python_sim_core/stubs/sbml/` a stub of the environment's `libsbml`
+  that reads the first element of a text with the standard library. Every test that applies runs
+  against both shapes, and the module removes the stub it does not use from the import path and
+  from `sys.modules`. They
   cover `describe` (engines sorted by bytes, the kinds, never `composite`, `curated` only with its
   database), the arguments of the library's `simulate()` (the model's text with a line feed, the
   service's grid, the check `finite` that the adapter makes itself), the refusals of step 6 of the

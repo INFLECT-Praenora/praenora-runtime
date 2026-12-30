@@ -106,15 +106,16 @@ The repository [praenora-runtime-deps](https://github.com/INFLECT-Praenora/praen
 builds the dependencies that no package manager offers ready to use into a bundle, one per
 platform: nlohmann/json (in its `json-schema-validator` directory, next to the validator that the
 runtime no longer uses), jsoncons 1.10.0 (in its `jsoncons` directory, since 0.2.0),
-libRoadRunner with its dependencies, the LLVM it was built with, and libAntimony, with their
-license files and a manifest, `praenora-runtime-deps.json`. Its releases publish each bundle as an
-archive.
+libRoadRunner with its dependencies, the LLVM it was built with, libAntimony, and since 0.3.0
+TensorStore 0.1.87 with the libraries it links (in `tensorstore`) and Eigen 5.0.1 (in `eigen`), with
+their license files and a manifest, `praenora-runtime-deps.json`. Its releases publish each bundle
+as an archive.
 [`cmake/PraenoraRuntimeDepsPin.cmake`](../cmake/PraenoraRuntimeDepsPin.cmake) pins the release
 that this repository builds against and, for each platform key of
 `PRAENORA_RUNTIME_DEPS_PLATFORMS` (such as `macos-arm64-release`), the archive's name and SHA-256.
 The archive's name gives the bundle's version, platform, compiler and build type; for example, for
-0.2.0 and `macos-arm64-release`:
-`praenora-runtime-deps-0.2.0-macos-arm64-appleclang21-release.tar.xz`.
+0.3.0 and `macos-arm64-release`:
+`praenora-runtime-deps-0.3.0-macos-arm64-appleclang21-release.tar.xz`.
 
 The script [`cmake/praenora_fetch_runtime_deps.cmake`](../cmake/praenora_fetch_runtime_deps.cmake),
 which needs only CMake, downloads one platform's archive from the release into a directory of your
@@ -128,10 +129,10 @@ cmake -DPLATFORM=macos-arm64-release -DDESTINATION="$HOME/praenora-runtime-deps"
 ```
 
 It prints one line to standard output, which names the bundle's directory, an absolute path
-(here, for 0.2.0):
+(here, for 0.3.0):
 
 ```text
-PRAENORA_RUNTIME_DEPS=<DESTINATION>/praenora-runtime-deps-0.2.0-macos-arm64-appleclang21-release
+PRAENORA_RUNTIME_DEPS=<DESTINATION>/praenora-runtime-deps-0.3.0-macos-arm64-appleclang21-release
 ```
 
 Its other messages go to standard error, so a Linux or macOS shell sets the variable with
@@ -150,11 +151,11 @@ archives; a download from the release is verified by CI, whose jobs download the
 
 **The bundle's compiler.** A bundle is built with one compiler, which its name gives (such as
 `appleclang21`; the manifest's `compiler` member gives its full version). Build the runtime with
-that compiler or a newer one of the same family. The macOS bundle of 0.2.0 is built with
+that compiler or a newer one of the same family. The macOS bundle of 0.3.0 is built with
 AppleClang 21, so with an older Xcode, build the bundle locally from a clone of
 praenora-runtime-deps instead (its `docs/building.md` says how) and use the directory it installs
 (`install/<preset>` of that clone) as the bundle below. On macOS, `CMAKE_OSX_DEPLOYMENT_TARGET`
-must also be at least the bundle's (the manifest's `platform.os_min_version`, 14.0 for 0.2.0).
+must also be at least the bundle's (the manifest's `platform.os_min_version`, 14.0 for 0.3.0).
 jsoncons and nlohmann/json are header-only, so a build without the providers can take them from
 a released bundle with an older Xcode (checked with AppleClang 17 against the macOS bundle of
 0.2.0, every test passing).
@@ -259,7 +260,9 @@ cmake/praenora_fetch_runtime_deps.cmake (docs/developer-guide.md).
 
 A tree configured with other presets does not define the variable and is not checked, whatever the
 environment holds. `cmake --preset` reads the environment variable each time it runs, and passes
-every value of the preset again.
+every value of the preset again. The packages found in a bundle stay in the tree's cache all the
+same: a tree configured with another bundle goes on using the old one's packages. After a pin
+changes, configure with `cmake --fresh --preset <preset>`, or in a new tree.
 
 The Python environment bundle is checked in the same place, before any dependency is looked up,
 so that a job without it stops before anything is downloaded: with
@@ -296,17 +299,17 @@ cmake -DPLATFORM=macos-arm64-release -DDESTINATION="$HOME/praenora-runtime-pyenv
 ```
 
 It prints one line to standard output, which names the bundle's directory, an absolute path (here,
-for 0.3.1), and appends it to the file that `GITHUB_ENV` names, when it names one:
+for 0.4.0), and appends it to the file that `GITHUB_ENV` names, when it names one:
 
 ```text
-PRAENORA_RUNTIME_PYENV=<DESTINATION>/praenora-runtime-pyenv-0.3.1-macos-arm64-cp312-appleclang21-release
+PRAENORA_RUNTIME_PYENV=<DESTINATION>/praenora-runtime-pyenv-0.4.0-macos-arm64-cp312-appleclang21-release
 ```
 
 The test `ci.fetch_runtime_pyenv` ([testing.md](testing.md#labels)) runs the script on local
 archives; every build job of CI downloads the pinned release through the pin
 ([releasing.md](releasing.md#the-python-environment-bundles)). The environment's
 CMake package refuses a build for another platform, a macOS deployment target older than the
-bundle's (15.0 for 0.3.1) or an older MSVC toolset.
+bundle's (15.0 for 0.4.0) or an older MSVC toolset.
 
 **Running one locally.** With a dependency bundle for your platform and compiler
 ([The bundle's compiler](#using-a-dependency-bundle)) and a Python environment bundle, on macOS:
@@ -364,7 +367,8 @@ of them skipped (`TargetDescriptorSchema.IsTheOneThatOdeUqSpecPublishes` and
 `SimCore/SimCoreService.CompositeWhenOffered/SimCore`); with deployment target 14.0 the
 configuration stops at the Python environment's CMake package
 ([platforms.md](platforms.md#the-ci-presets)). CI ran them with the environment 0.3.1 too (run
-50539659801, [releasing.md](releasing.md#what-the-runs-verified)).
+50539659801, [releasing.md](releasing.md#what-the-runs-verified)); it has not yet run them with the
+bundles that the pins name now ([platforms.md](platforms.md#the-ci-presets)).
 
 **Their test presets.** The CI test presets set the environment variable
 `PRAENORA_TESTS_REQUIRE_LISTENERS=1`: a test that opens a local listener then fails where the
@@ -485,7 +489,7 @@ its own license, so installations hold license files in `share/praenora/licenses
 | `praenora-runtime/LICENSE` | This repository's license. |
 | `ode-uq-spec/LICENSE` | The MIT license of [ode-uq-spec](https://github.com/INFLECT-Praenora/ode-uq-spec) (copyright ODE-UQ Specification contributors), whose target descriptor schema is embedded in the runtime library as published: a copy of `spec/ode-uq/LICENSE` ([spec/ode-uq/README.md](../spec/ode-uq/README.md#license-and-attribution)). In every installation, whatever the build's options. |
 | `<name>/` | For each dependency built in the tree with FetchContent (`nlohmann_json`, `jsoncons`, `yaml-cpp`, `spdlog`, `httplib`, which is header-only and compiled into the runtime; never GoogleTest, which only the tests link), the files at the top of its sources whose names begin with `LICENSE`, `COPYING` or `NOTICE`, in any case, for jsoncons also the four headers that carry the license text of code they include (MIT: `a5hash.hpp`, `grisu3.hpp`; Apache 2.0: the BSON headers `bson_decimal128.hpp` and `bson_oid.hpp`), and, for spdlog, the license of the fmt library it bundles (a file whose name holds `license` in `include/spdlog/fmt/bundled/`), each under its path in the sources. A dependency built in the tree without a `LICENSE` or `COPYING` file stops the configuration. Checked with the sources of jsoncons 1.10.0, nlohmann/json 3.12.0 and cpp-httplib 0.67.0 (`httplib/LICENSE`); not yet verified with fetched yaml-cpp and spdlog sources, nor the name of spdlog 1.17.0's fmt license file (`fmt.license.rst` is expected: a file named otherwise is not installed, and nothing says so). |
-| the entries of each directory of `PRAENORA_THIRD_PARTY_LICENSE_DIRS` | Its contents, as they are. A dependency bundle's `licenses/` directory holds `<component>/` with the license files of each library in the bundle (libRoadRunner, LLVM, libroadrunner-deps' libraries, libAntimony, nlohmann/json, jsoncons since 0.2.0, with the same files at the same paths as a fetched jsoncons above, and the json-schema-validator the runtime no longer uses) and `praenora-runtime-deps/LICENSE`. An entry that is not the absolute path of a directory stops the configuration. |
+| the entries of each directory of `PRAENORA_THIRD_PARTY_LICENSE_DIRS` | Its contents, as they are. A dependency bundle's `licenses/` directory holds `<component>/` with the license files of each library in the bundle (libRoadRunner, LLVM, libroadrunner-deps' libraries, libAntimony, nlohmann/json, jsoncons since 0.2.0, with the same files at the same paths as a fetched jsoncons above, TensorStore with the libraries it links and Eigen since 0.3.0, and the json-schema-validator the runtime no longer uses) and `praenora-runtime-deps/LICENSE`. An entry that is not the absolute path of a directory stops the configuration. |
 | `python-environment/` | With `PRAENORA_WITH_PYTHON_ENVIRONMENT`, a copy of the Python environment's `licenses/` directory: the licenses of CPython, of each package of the environment and of the environment's build, as the environment ships them (they are in `lib/praenora/python-environment/licenses/` too). |
 
 With the example modules (`PRAENORA_BUILD_EXAMPLES`), the component `Examples` holds the same
@@ -763,7 +767,7 @@ with `dev-python-release`, `dev-python-asan` and `dev-python-tsan` likewise, fro
 `macos-arm64-release`, `-asan` and `-tsan`, and build and test presets of the same names. The
 `CMAKE_PREFIX_PATH` of `dev-python-local` replaces the one of `dev-local`, so it lists the other
 dependency prefixes too, and the macOS deployment target must be at least the bundle's (15.0 for
-0.3.1): the bundle's CMake package refuses an older one, another platform and an older MSVC
+0.4.0): the bundle's CMake package refuses an older one, another platform and an older MSVC
 toolset. For the Python environment with both providers in one build, where
 `PythonRoadrunner.CoexistInOneProcess` runs, add a hidden preset whose `CMAKE_PREFIX_PATH` joins
 the three lists, with `LLVM_INSTALL_PREFIX` and the three options, and a preset that inherits it

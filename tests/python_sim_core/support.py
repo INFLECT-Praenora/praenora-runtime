@@ -2,10 +2,10 @@
 
 The interpreter runs isolated (-I), so the directories of praenora.sdk and of the adapter come from
 the environment variables of the test's registration, and the stub libraries are on the import
-path only for the shape a test asks for: stubs/old holds a library of the shape the pinned Python
-environment has, stubs/new one of the shape of the next release. stubs/sbml holds a stub of the
-environment's libsbml, with which the adapter reads an SBML text; it is on the import path with
-either shape.
+path only for the shape a test asks for: stubs/old holds a library of the older shape, that of the
+Python environment 0.1.0, stubs/new one of the newer shape, that of the library's commit 3a5ef6c
+and later. stubs/sbml holds a stub of the environment's libsbml, with which the adapter reads an
+SBML text; it is on the import path with either shape.
 """
 
 import contextlib

@@ -51,7 +51,7 @@ distributing the providers stay open. The builder notes are Proposed.
   `v<version>` of the built commit with every archive. An administrator publishes it, which
   creates the tag. Each action is pinned to a commit, with its version in a comment.
 - **The pin.** [`cmake/PraenoraRuntimeDepsPin.cmake`](../../cmake/PraenoraRuntimeDepsPin.cmake)
-  pins a release of praenora-runtime-deps (now 0.2.0) and the names and SHA-256 of its four
+  pins a release of praenora-runtime-deps (now 0.3.0) and the names and SHA-256 of its four
   archives, and
   [`cmake/praenora_fetch_runtime_deps.cmake`](../../cmake/praenora_fetch_runtime_deps.cmake)
   downloads, checks and unpacks one of them, for the jobs and for developers. The pin is changed
@@ -107,9 +107,9 @@ distributing the providers stay open. The builder notes are Proposed.
 - **The runners follow praenora-runtime-deps.** A bundle holds static libraries built with the
   compiler of its runner image, and the runtime must be built with that compiler or a newer one of
   the same family; the same fixed labels give the same images, so the runtime's jobs use exactly
-  the labels of praenora-runtime-deps' jobs, never `-latest`. The macOS bundles of 0.1.1 and
-  0.2.0 are named `appleclang21`, although praenora-runtime-deps' documentation expects
-  AppleClang 17 on `macos-26`: the name, not that documentation, gives the compiler of the image
+  the labels of praenora-runtime-deps' jobs, never `-latest`. The macOS bundles are named
+  `appleclang21`; the documentation of praenora-runtime-deps 0.1.1 still expected AppleClang 17 on
+  `macos-26`, so the name, not the documentation, gives the compiler of the image
   ([releasing.md](../releasing.md#the-dependency-bundles)).
 - **Windows** uses the Visual Studio 2022 generator of the project's Windows presets, which finds
   MSVC itself, so the jobs need neither Ninja nor the developer environment that
