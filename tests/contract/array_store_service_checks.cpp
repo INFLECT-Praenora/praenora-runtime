@@ -587,6 +587,9 @@ TEST_P(ArrayStoreService, WhatWasNotWrittenReadsAsTheFillValue) {
     create("largest", "uint64", {{"fill_value", UINT64_MAX}});
     create("complex", "complex128", {{"fill_value", {"NaN", 2}}});
     create("true", "bool", {{"fill_value", true}});
+    // Rounded to float32 first, these would become infinity and 0.
+    create("half-largest", "float16", {{"fill_value", 65519.99999999999}});
+    create("half-smallest", "float16", {{"fill_value", 2.980232238769532e-08}});
     // One element of the middle chunk.
     const double seven = 7;
     write(writer, {{"array", "number"}, {"origin", {3}}},
@@ -609,6 +612,9 @@ TEST_P(ArrayStoreService, WhatWasNotWrittenReadsAsTheFillValue) {
         EXPECT_TRUE(std::isnan(value.real()) && value.imag() == 2);
     }
     EXPECT_EQ(values("true").bytes(), std::string(5, '\1'));
+    EXPECT_EQ(values("half-largest").values<std::uint16_t>(),
+              std::vector<std::uint16_t>(5, 0x7BFF));
+    EXPECT_EQ(values("half-smallest").values<std::uint16_t>(), std::vector<std::uint16_t>(5, 1));
 }
 
 TEST_P(ArrayStoreService, ANumberThatOnlyEqualsTheFillValueIsKept) {

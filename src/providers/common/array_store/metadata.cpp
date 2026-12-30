@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <initializer_list>
 #include <string_view>
 #include <utility>
@@ -481,6 +482,21 @@ void check_limits(const ArrayMetadata& array) {
     }
 }
 
+// The fill value for the engine, `element` being its bytes. A number of the type float16 goes by
+// its bits, since an engine may round it to a float32 first and get another one.
+json fill_for_engine(std::uint32_t dtype, const json& value, const std::string& element) {
+    if (dtype != PRAENORA_DTYPE_FLOAT16 || !value.is_number()) {
+        return value;
+    }
+    std::uint16_t bits = 0;
+    std::memcpy(&bits, element.data(), sizeof bits);
+    std::string text = "0x";
+    for (const int shift : {12, 8, 4, 0}) {
+        text += "0123456789abcdef"[bits >> shift & 0xF];
+    }
+    return text;
+}
+
 json dimensions_json(const std::optional<Dimensions>& dimensions) {
     if (!dimensions) {
         return nullptr;
@@ -543,7 +559,7 @@ ArrayMetadata read_array_metadata(const json& document, const Capabilities& capa
                     {"data_type", praenora_dtype_name(array.dtype)},
                     {"chunk_grid", extension_json("regular", {{"chunk_shape", grid}})},
                     {"chunk_key_encoding", keys},
-                    {"fill_value", fill_value},
+                    {"fill_value", fill_for_engine(array.dtype, fill_value, array.fill)},
                     {"codecs", codecs}};
     return array;
 }

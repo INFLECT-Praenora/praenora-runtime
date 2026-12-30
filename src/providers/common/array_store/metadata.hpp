@@ -30,8 +30,8 @@ struct ArrayMetadata {
     std::optional<Extents> shards; // what is one file, when it holds several chunks
     std::string fill;              // the bytes of one element
     // The metadata for the engine: the members of the zarr.json that shape the data, each checked,
-    // in their long form and with the defaults written out. Not the attributes, nor the names of
-    // the axes, which an engine may want to differ.
+    // in their long form and with the defaults written out, and a fill value of the type float16 as
+    // its bits. Not the attributes, nor the names of the axes, which an engine may want to differ.
     json engine;
 };
 
