@@ -1,14 +1,15 @@
-// The process-wide lock with which a provider of praenora.model-conversion@0 serializes its
-// translations, and the cancellable wait for it that docs/specs/model-conversion-service.md
-// prescribes: a call polls the calling instance's cancel_requested() once before it takes the
-// lock and, while it waits, again every kPollInterval. Used by the provider antimony
-// (src/providers/antimony) and the fixture provider test-conversion
-// (tests/fixtures/providers/test-conversion), so that the checks that test-conversion's held
-// conversions make of the wait test the code antimony runs too. The code is shared, the lock is
-// not: each provider library has its own mutex.
+// The cancellable wait for a lock, as the services prescribe it: a call polls the calling
+// instance's cancel_requested() once before it takes the lock and, while it waits, again every
+// kPollInterval.
 //
-// The provider side of praenora.array-store@0 (src/providers/common/array_store) polls through this
-// header too, as often as the lock's wait does, and has locks of its own.
+// - With a process-wide lock, a provider of praenora.model-conversion@0 serializes its translations
+//   (docs/specs/model-conversion-service.md): the provider antimony (src/providers/antimony) and
+//   the fixture provider test-conversion (tests/fixtures/providers/test-conversion), so that the
+//   checks that test-conversion's held conversions make of the wait test the code antimony runs
+//   too. The code is shared, the lock is not: each provider library has its own mutex.
+// - With a lock for each writer, the calls of praenora.array-store@0 on one writer take turns
+//   (src/providers/common/array_store, docs/specs/array-store-service.md). Its other waits poll
+//   through this header too, as often.
 //
 // Internal, header-only C++17 with the module SDK's C headers only; never installed.
 #ifndef PRAENORA_PROVIDERS_COMMON_CANCELLABLE_LOCK_HPP
@@ -40,11 +41,10 @@ inline bool cancel_requested(const praenora_host_api* host) noexcept {
     return can_poll(host) && host->cancel_requested(host->context) != 0;
 }
 
-// Holds `mutex`, the provider's process-wide lock, for a scope. The constructor polls `host` once,
-// then waits for the lock, polling `host` again after each kPollInterval it waited; once the host
-// asks the call to stop, it gives up, and held() is false: the caller then ends the call with
-// CANCELLED. A host that cannot be polled waits without polling. A call that finds the lock free
-// polls exactly once.
+// Holds `mutex` for a scope. The constructor polls `host` once, then waits for the lock, polling
+// `host` again after each kPollInterval it waited; once the host asks the call to stop, it gives
+// up, and held() is false: the caller then ends the call with CANCELLED. A host that cannot be
+// polled waits without polling. A call that finds the lock free polls exactly once.
 class CancellableLock {
 public:
     CancellableLock(std::timed_mutex& mutex, const praenora_host_api* host) : mutex_(mutex) {

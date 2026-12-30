@@ -59,6 +59,10 @@ std::string name_error(std::string_view name, NameOf what) {
     if (is_device(std::string_view(lower).substr(0, lower.find('.')))) {
         return "it is the name of a device on Windows";
     }
+    constexpr std::string_view lock = ".__lock";
+    if (lower.size() >= lock.size() && lower.substr(lower.size() - lock.size()) == lock) {
+        return "it ends with '.__lock', as the temporary files of an engine do";
+    }
     if (what == NameOf::array) {
         if (name.substr(0, 2) == "__") {
             return "it starts with '__', which Zarr reserves";

@@ -196,6 +196,21 @@ bool taken(const std::error_code& ec) {
 
 } // namespace
 
+fs::path plain_directory(const fs::path& directory) {
+    fs::path plain;
+    for (const fs::path& part : directory) {
+        if (part == "." || part == "..") {
+            std::error_code ec;
+            const fs::path resolved = fs::canonical(directory, ec);
+            return ec ? directory : resolved;
+        }
+        if (!part.empty()) { // what follows a separator at the end
+            plain /= part;
+        }
+    }
+    return plain;
+}
+
 StoreMetadata read_store(const fs::path& directory, const Capabilities& capabilities,
                          const Poll& poll) {
     MetadataFiles files(poll);

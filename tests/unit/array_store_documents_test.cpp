@@ -288,6 +288,7 @@ TEST(ArrayStoreNames, PortableNamesOnly) {
     for (const std::string& name :
          {std::string("a"), std::string("A-1_b.zarr"), std::string("0"), std::string("a..b"),
           std::string("console"), std::string("com10"), std::string("com"), std::string("lpt0"),
+          std::string("a__lock"), std::string("a.__lock.b"), std::string("a.lock"),
           std::string(128, 'x')}) {
         EXPECT_EQ(store::name_error(name, store::NameOf::store), "") << name;
         EXPECT_EQ(store::name_error(name, store::NameOf::array), "") << name;
@@ -297,7 +298,8 @@ TEST(ArrayStoreNames, PortableNamesOnly) {
           std::string("a/b"), std::string("a\\b"), std::string("a b"), std::string("a:b"),
           std::string("\xc3\xa4"), std::string("a\0b", 3), std::string("con"), std::string("CON"),
           std::string("nul.zarr"), std::string("Com1.a.b"), std::string("LPT9"),
-          std::string("aux"), std::string("prn.x"), std::string(129, 'x')}) {
+          std::string("aux"), std::string("prn.x"), std::string("a.__lock"),
+          std::string("a.zarr.__LOCK"), std::string(129, 'x')}) {
         EXPECT_NE(store::name_error(name, store::NameOf::store), "") << name;
         EXPECT_NE(store::name_error(name, store::NameOf::array), "") << name;
     }

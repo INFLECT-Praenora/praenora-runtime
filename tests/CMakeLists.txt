@@ -242,10 +242,12 @@ praenora_add_gtest(praenora_unit_tests LABEL unit WHITEBOX
         unit/python_c99_check.c
         unit/array_store_abi_test.cpp
         unit/array_store_c99_check.c
+        unit/array_store_cells_test.cpp
         unit/array_store_documents_test.cpp
         unit/array_store_failure_test.cpp
         unit/array_store_files_test.cpp
         unit/array_store_metadata_test.cpp
+        unit/array_store_service_test.cpp
         unit/array_store_view_test.cpp
         unit/antimony_source_checks_test.cpp
         ../src/providers/antimony/source_checks.hpp
@@ -421,8 +423,9 @@ add_dependencies(praenora_negative_tests praenora_test_modules praenora_test_pro
 # Contract tests: manifests and discovery, the loader, module instances, the engine and the
 # contract checks, through the real loader and the fixture modules; and the service checks of the
 # simulation service (contract/simulation_service_checks.hpp), of the model conversion service
-# (contract/model_conversion_service_checks.hpp) and of the simulation core service
-# (contract/sim_core_service_checks.hpp), one instantiation per provider.
+# (contract/model_conversion_service_checks.hpp), of the simulation core service
+# (contract/sim_core_service_checks.hpp) and of the array store service
+# (contract/array_store_service_checks.hpp), one instantiation per provider.
 praenora_add_gtest(praenora_contract_tests LABEL contract WHITEBOX
     SOURCES
         contract/discovery_test.cpp
@@ -441,7 +444,10 @@ praenora_add_gtest(praenora_contract_tests LABEL contract WHITEBOX
         contract/model_conversion_service_test.cpp
         contract/sim_core_service_checks.hpp
         contract/sim_core_service_checks.cpp
-        contract/sim_core_service_test.cpp)
+        contract/sim_core_service_test.cpp
+        contract/array_store_service_checks.hpp
+        contract/array_store_service_checks.cpp
+        contract/array_store_service_test.cpp)
 # The service checks compare a provider's refusals with the request checks that all providers of the
 # simulation core service share (src/providers/common/sim_core_request.hpp).
 target_include_directories(praenora_contract_tests PRIVATE

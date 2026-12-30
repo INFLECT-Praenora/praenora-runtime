@@ -14,6 +14,11 @@
 
 namespace praenora::detail::array_store {
 
+// `directory` without '.', '..' and separators that follow each other, which an engine may not take
+// in a path. It names the same directory: links are followed where there is a '..' behind them. A
+// directory that is not there is returned as it is.
+std::filesystem::path plain_directory(const std::filesystem::path& directory);
+
 // Reads the metadata of the store in `directory`: its group and the arrays that are direct members
 // of it. Throws Failure: NOT_FOUND, DATA_INVALID, UNSUPPORTED, RESOURCE_EXHAUSTED, IO_ERROR or
 // CANCELLED. An array that cannot be read is an entry that says why.

@@ -2,8 +2,10 @@
 # JSON comparison with a tolerance; scoped_environment.hpp, environment variables set for a scope;
 # the header-only temp_dir.hpp, temporary directories and a guard that gives a path its
 # permissions back; module_fixtures.hpp for tests that use the fixture modules,
-# provider_fixtures.hpp for tests that use the fixture providers and
-# directory_checks.hpp for tests of the directories that the files of a run name). It uses
+# provider_fixtures.hpp for tests that use the fixture providers,
+# directory_checks.hpp for tests of the directories that the files of a run name and
+# array_store_client.hpp for tests that call a table of praenora.array-store@0, which also link
+# Praenora::ModuleSDK). It uses
 # only the standard library, nlohmann/json and GoogleTest, so black-box tests (linked to the
 # shared library) can use it too.
 # Its compile definitions give tests the locations of sources, fixtures and built modules.
@@ -16,6 +18,7 @@ add_library(praenora_test_support STATIC
     module_fixtures.hpp
     provider_fixtures.hpp
     directory_checks.hpp
+    array_store_client.hpp
     scoped_environment.hpp
     scoped_environment.cpp)
 target_include_directories(praenora_test_support PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")

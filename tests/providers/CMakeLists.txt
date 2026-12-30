@@ -17,7 +17,10 @@
 #   describe's document and both texts and reports verbatim; praenora_sim_core_print
 #   (sim_core_print.cpp) loads a provider of praenora.sim-core@0 and runs one simulation of a
 #   model and of observables it names on a grid of 5 points, printing describe's document and the
-#   result verbatim;
+#   result verbatim; praenora_array_store_print (array_store_print.cpp) loads a provider of
+#   praenora.array-store@0, publishes a store with an array of every data type and reads it back,
+#   printing describe's document, the store's reference with the digest of its files, the info and
+#   the SHA-256 of what it read;
 #   praenora_python_print (python_print.cpp) loads a provider of praenora.python@0, prints the
 #   provider's and the service's describe documents, creates an object of a Python class and
 #   prints what one of its methods returns; in its provider mode it loads a provider of test.echo@0
@@ -31,7 +34,8 @@
 # antimony provider (with tests/fixtures/models/antimony/decay.ant, Antimony to SBML and back),
 # both with praenora_conversion_print, for the fixture provider test-sim-core (with
 # tests/fixtures/models/sbml/decay.xml and its species x and y as the observables), with
-# praenora_sim_core_print, and, with PRAENORA_WITH_PYTHON_ENVIRONMENT, for the provider sim-core
+# praenora_sim_core_print, for the fixture provider test-array-store, with
+# praenora_array_store_print, and, with PRAENORA_WITH_PYTHON_ENVIRONMENT, for the provider sim-core
 # (the same model and observables), with praenora_sim_core_print, whose two processes each import
 # inflect-sim-core, for the provider
 # python, with praenora_python_print and the fixture class core_fixtures.facts:Facts of
@@ -44,7 +48,7 @@
 
 # The tools load providers through the runtime's provider loader, an internal API, so they link
 # the runtime's object library, as the white-box tests do.
-set(_praenora_prints simulation conversion sim_core)
+set(_praenora_prints simulation conversion sim_core array_store)
 if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
     list(APPEND _praenora_prints python)
 endif()
@@ -59,6 +63,8 @@ foreach(_praenora_print IN LISTS _praenora_prints)
     praenora_copy_runtime_dlls(${_praenora_target})
     add_dependencies(${_praenora_target} praenora_test_providers)
 endforeach()
+# array_store_client.hpp and what it needs.
+target_link_libraries(praenora_array_store_print PRIVATE praenora_test_support)
 
 set(_praenora_providers_dir "${CMAKE_CURRENT_SOURCE_DIR}")
 if(APPLE)
@@ -70,14 +76,16 @@ endif()
 # praenora_add_provider_file_tests(<name> <target> <print target> <first> <second> <third>
 #                                  [<fourth>])
 # providers.<name>.exports, and providers.<name>.processes, which runs <print target>
-# (praenora_simulation_print, praenora_conversion_print, praenora_sim_core_print or
-# praenora_python_print) with the provider's manifest and its three arguments after it: the model
-# format, the model file and the end time of praenora_simulation_print, the format to convert from,
-# the source file and the format to convert to of praenora_conversion_print, the model kind, the
-# model file (or id) and the duration of praenora_sim_core_print, or the directory of the Python
-# sources, the class and the method of praenora_python_print (in its provider mode, --provider, the
-# service and the text to echo); and <fourth>, when given: the observables of
-# praenora_sim_core_print's request, separated by commas, whose numbers the result must hold.
+# (praenora_simulation_print, praenora_conversion_print, praenora_sim_core_print,
+# praenora_array_store_print or praenora_python_print) with the provider's manifest and its three
+# arguments after it: the model format, the model file and the end time of
+# praenora_simulation_print, the format to convert from, the source file and the format to convert
+# to of praenora_conversion_print, the model kind, the model file (or id) and the duration of
+# praenora_sim_core_print, the compression, the rows and the columns of praenora_array_store_print,
+# or the directory of the Python sources, the class and the method of praenora_python_print (in its
+# provider mode, --provider, the service and the text to echo); and <fourth>, when given: the
+# observables of praenora_sim_core_print's request, separated by commas, whose numbers the result
+# must hold.
 function(praenora_add_provider_file_tests name target print first second third)
     set(more "")
     if(ARGC GREATER 6)
@@ -118,6 +126,8 @@ praenora_add_provider_file_tests(test-conversion test_conversion praenora_conver
     test-decay)
 praenora_add_provider_file_tests(test-sim-core test_sim_core praenora_sim_core_print
     sbml "${PROJECT_SOURCE_DIR}/tests/fixtures/models/sbml/decay.xml" 120 "x,y")
+praenora_add_provider_file_tests(test-array-store test_array_store praenora_array_store_print
+    none 20 2500)
 if(PRAENORA_WITH_ROADRUNNER)
     add_dependencies(praenora_simulation_print praenora_provider_roadrunner)
     praenora_add_provider_file_tests(roadrunner praenora_provider_roadrunner

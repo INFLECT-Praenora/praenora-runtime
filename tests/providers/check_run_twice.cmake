@@ -12,8 +12,8 @@
 # standard error, and checks nothing.
 # When the printed file has a companion <file>.stderr, it prints that file's text to standard error
 # before that line; when it has a companion <file>.fails, it then exits with an error, which CMake
-# reports on standard error after that line. In cases 1 to 13 and 15 run_twice.cmake must fail, and
-# its report is checked line by line, all but the command's arguments: each line must be shown
+# reports on standard error after that line. In cases 1 to 13, 15 and 16 run_twice.cmake must fail,
+# and its report is checked line by line, all but the command's arguments: each line must be shown
 # whole, with no other line between them. When no run fails, no line may follow them; otherwise
 # CMake's report of the error follows, of which only the start is checked. A report that shows the
 # second run's command, exit code and outputs shows the first run's standard output and standard
@@ -54,9 +54,12 @@
 #    run_twice.cmake must pass, and count every byte.
 # 15. Both outputs are the line of a simulation core print's describe without its simulation line:
 #    the first run fails.
+# 16. Both outputs are the lines of an array store print whose store's reference has no digest: the
+#    first run fails.
 # Case 5 runs run_twice.cmake as praenora_conversion_print's driver
-# (TOOL=praenora_conversion_print) and case 15 as praenora_sim_core_print's
-# (TOOL=praenora_sim_core_print); the others run it without TOOL, as praenora_simulation_print's
+# (TOOL=praenora_conversion_print), case 15 as praenora_sim_core_print's
+# (TOOL=praenora_sim_core_print) and case 16 as praenora_array_store_print's
+# (TOOL=praenora_array_store_print); the others run it without TOOL, as praenora_simulation_print's
 # driver.
 cmake_minimum_required(VERSION 3.24)
 
@@ -387,3 +390,11 @@ message(STATUS "14: run_twice.cmake passes two runs that printed the same ${size
 set(sim_core_text "describe {\"model_kinds\":[\"sbml\"],\"service\":\"praenora.sim-core\"}\n")
 _check(15 praenora_sim_core_print "" "${sim_core_text}" "${sim_core_text}" first
     "praenora_sim_core_print (first run): no describe and simulation result in the output")
+
+# 16. The lines of an array store print, whose reference lacks the digest.
+string(CONCAT array_store_text "describe {\"service\":\"praenora.array-store\"}\n"
+    "reference {\"href\":\"analysis/store\"}\nread uint8 0123456789abcdef\n")
+string(CONCAT problem "praenora_array_store_print (first run): no store with a digest and no "
+    "array read in the output")
+_check(16 praenora_array_store_print "" "${array_store_text}" "${array_store_text}" first
+    "${problem}")

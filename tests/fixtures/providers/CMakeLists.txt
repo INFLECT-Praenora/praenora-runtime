@@ -10,13 +10,15 @@
 # test-sim-core is the reference provider of the simulation core service praenora.sim-core@0.0
 # (include/praenora/sdk/sim_core.h) for the model kinds "sbml" and "composite" and the engines
 # "test-exact" and "test-alternate"; its service checks
-# (tests/contract/sim_core_service_checks.hpp) run against it. test-store offers test.echo@0.0 and
-# drives the shared compiled models of its provider host (test-store/test_store_provider.cpp). The
-# others are built from variants/variant_provider.c: those with a FIXTURE_* definition, all but
-# test-reordered and test-negative-zero, break one rule of the provider interface on purpose;
-# test-conflict, test-retry and test-order have none and are correct. test-simulation,
-# test-conversion, test-sim-core and test-store are C++17 (with nlohmann/json); the others are C99.
-# All are compiled with the project's warnings. With
+# (tests/contract/sim_core_service_checks.hpp) run against it. test-array-store is the reference
+# provider of the array store service praenora.array-store@0.0 (include/praenora/sdk/array_store.h)
+# for stores with raw chunks; its service checks (tests/contract/array_store_service_checks.hpp) run
+# against it. test-store offers test.echo@0.0 and drives the shared compiled models of its provider
+# host (test-store/test_store_provider.cpp). The others are built from variants/variant_provider.c:
+# those with a FIXTURE_* definition, all but test-reordered and test-negative-zero, break one rule
+# of the provider interface on purpose; test-conflict, test-retry and test-order have none and are
+# correct. test-simulation, test-conversion, test-sim-core, test-array-store and test-store are
+# C++17 (with nlohmann/json); the others are C99. All are compiled with the project's warnings. With
 # PRAENORA_WITH_PYTHON_ENVIRONMENT, test-python-echo offers test.echo@0.0 too, its echo
 # implemented by a Python class (below).
 
@@ -76,6 +78,12 @@ praenora_add_fixture_provider(test-sim-core
 # Its request checks are the ones every provider of the service shares
 # (src/providers/common/sim_core_request.hpp).
 target_include_directories(test_sim_core PRIVATE "${PROJECT_SOURCE_DIR}/src/providers/common")
+# All but its engine is what every provider of the service shares
+# (src/providers/common/array_store).
+praenora_add_fixture_provider(test-array-store
+    SOURCES test-array-store/test_array_store_provider.cpp
+    SERVICES praenora.array-store@0.0
+    LINK_LIBRARIES praenora_array_store_common)
 
 set(variant variants/variant_provider.c)
 praenora_add_fixture_provider(test-null-table SOURCES ${variant} DEFINITIONS FIXTURE_NULL_TABLE)

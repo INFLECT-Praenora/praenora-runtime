@@ -5,7 +5,8 @@
   [`array_store.h`](../../include/praenora/sdk/array_store.h), with the array view of
   [`array.h`](../../include/praenora/sdk/array.h), of the module SDK 0.2.0
 - **Status:** Normative. Proposed ([ADR-0054](../adr/ADR-0054-array-store-service.md)). No
-  provider of this repository offers the service yet.
+  provider that this repository installs offers the service yet; the fixture provider
+  `test-array-store` offers it to the tests ([below](#the-test-provider-test-array-store)).
 - **Requirement keywords:** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as described in
   [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
@@ -94,13 +95,14 @@ nor checks its digest: the module that receives the reference does, with this se
 
 The name of a store or of an array that a module creates is one path segment that every platform
 accepts: 1 to 128 bytes, each an ASCII letter or digit, `_`, `-` or `.`, not starting or ending with
-`.`, and not a device name of Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to
-`LPT9`, in any case of letters, alone or before a first `.`). The name of an array besides does not
-start with `__`, which Zarr reserves, is not `zarr.json` in any case of letters, and does not differ
-from another array's name of the store only in the case of letters. A name that breaks a rule is
-`INVALID_ARGUMENT` at `/name`, on every platform alike. Whether two *stores* of a step may have
-names that differ only in case is up to the file system: where it does not tell them apart, the
-second is refused as one that exists.
+`.`, not a device name of Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`,
+in any case of letters, alone or before a first `.`), and not ending with `.__lock` in any case of
+letters, as the temporary files of TensorStore do. The name of an array besides does not start with
+`__`, which Zarr reserves, is not `zarr.json` in any case of letters, and does not differ from
+another array's name of the store only in the case of letters. A name that breaks a rule is
+`INVALID_ARGUMENT` at `/name`, on every platform and with every provider alike. Whether two *stores*
+of a step may have names that differ only in case is up to the file system: where it does not tell
+them apart, the second is refused as one that exists.
 
 A store that other software wrote may have arrays with other names. `open_path` and `open_store`
 list every array whose name is valid UTF-8 and does not start with `.` or `__`.
@@ -282,7 +284,8 @@ exception or `longjmp` leaves a function of the provider.
   - `engine_error`: the text of a failure that the engine raised.
 
   No document names a directory of the run by its absolute path: in a text of the engine or of the
-  operating system, the provider replaces the store's directory by the store's name.
+  operating system, the provider replaces the store's directory by the store's name, and a directory
+  above it by the name followed by `/..`, `/../..` and so on.
 - **Text** that the provider writes in a document is valid UTF-8: a sequence that is not is replaced
   by U+FFFD.
 
@@ -344,11 +347,11 @@ provider:
   bytes it read or wrote.
 - Every call that takes `host` polls `cancel_requested()` before it works on files, and while it
   does: at least every 100 ms while it reads, computes a digest or waits for another call, and
-  between pieces of at most 128 MiB while it writes. Only the parsing of a document or of a store's
-  metadata, at most 16 MiB of either, is not interrupted. When the poll reports nonzero, the call
-  stops and returns `CANCELLED`. A cancelled `read` returns at once and leaves no buffer; a
-  cancelled `write` returns when the piece in progress is done, because it holds the module's
-  memory.
+  between pieces of at most 128 MiB in at most 256 files while it writes. Only the parsing of a
+  document or of a store's metadata, at most 16 MiB of either, is not interrupted. When the poll
+  reports nonzero, the call stops and returns `CANCELLED`. A cancelled `read` returns at once and
+  leaves no buffer; a cancelled `write` returns when the piece in progress is done, because it holds
+  the module's memory.
 - A step that moves much data SHOULD have a timeout that fits it
   ([time-cancellation-timeouts.md](time-cancellation-timeouts.md)).
 
@@ -703,6 +706,67 @@ Not in this version: changing or appending to a published store, Zarr v2, string
 types (a time axis is an integer or floating-point array with attributes that say so, as the CF
 conventions define it), remote stores, and removing stores. How messages carry large arrays in
 general is open ([open-questions.md](../open-questions.md), OQ-7).
+
+## The test provider `test-array-store`
+
+The fixture provider `test-array-store` (`tests/fixtures/providers/test-array-store/`, built for the
+tests only and never installed) offers `praenora.array-store@0.0` with an engine of its own, so that
+the service checks and modules using the service run in every build. Its engine object is
+`{"name":"test-array-store-engine","version":"1.0.0"}`, and its `describe` document is:
+
+```json
+{"codecs":["bytes"],"compressions":["none"],"dtypes":["bool","complex128","complex64","float16","float32","float64","int16","int32","int64","int8","uint16","uint32","uint64","uint8"],"engine":{"name":"test-array-store-engine","version":"1.0.0"},"service":"praenora.array-store","sharding":false,"version":{"major":0,"minor":0}}
+```
+
+Everything but the engine is the implementation that the providers of this repository share
+(`src/providers/common/array_store/`). The engine keeps each chunk in a file of its elements as they
+are, in either byte order; a chunk that holds the fill value alone has no file. It uses the caller's
+thread only, and polls `cancel_requested()` before each chunk that it reads.
+
+## Service checks
+
+The service checks are a GoogleTest suite, `ArrayStoreService` (CTest label `contract`;
+[`tests/contract/array_store_service_checks.hpp`](../../tests/contract/array_store_service_checks.hpp)),
+that load a provider through the runtime's provider loader and test this document against its table.
+A **parameter set** names the provider's manifest. What a provider may leave out, the checks take
+from its `describe` document: a compression or shards that it does not offer must be refused. The
+checks cover:
+
+- the table's header and functions, and `describe` against the manifest;
+- arrays of every data type, bit for bit, of the ranks 0 to 32 and without elements; views in rows,
+  in columns, backwards, with gaps and with a stride of 0;
+- that the bytes of a store do not depend on the strides, on how a write was cut into calls nor on
+  the concurrency; that memory passed to `write` may be freed at once;
+- regions, by comparing each with the elements it holds; fill values, given and by default, also
+  against numbers that only compare equal to them;
+- each compression and shards, offered or refused;
+- the info document, the store reference, and the digest, compared with one that the checks compute
+  themselves: a file that is changed, lost or added, a link, and a reference without the digest;
+- `open_path`, relative and absolute, and the paths that `open_store` refuses;
+- stores of other software, written file by file: both chunk key encodings with both separators,
+  both byte orders, names that no module could give, arrays without axes, members that need not be
+  understood, arrays that are unreadable beside one that is not, stores that cannot be opened, and
+  chunks that are damaged or may not be read;
+- a write that fails: its error, its writer, and that the module's memory may be freed at once;
+- buffers: their alignment, that nothing shares them, and their release after everything else was
+  closed, on another thread;
+- a writer's states and turns, the names that are taken, and that nothing is there before `commit`
+  nor after a writer was closed;
+- NULL and refusing sinks, NULL handles and out pointers, bytes with a size and no data, a NULL
+  host and host APIs whose `struct_size` ends before a callback; the documents of every call, and
+  the order of the checks;
+- each limit of [Size limits](#size-limits), and that it holds before anything is allocated;
+- cancellation of every call at its first poll, its second, and so on until the call succeeds: no
+  handle, no buffer, no store and no writer that could still publish is left; and of calls that
+  would take long, which end soon after;
+- that no error document and no log record names a directory of the run, in whatever way an engine
+  quotes a path;
+- reading, opening and publishing from eight threads at once.
+
+A provider is checked by instantiating the suite in a source file of its own, as
+`tests/contract/array_store_service_test.cpp` does for `test-array-store`. What a module sees of an
+engine that fails, throws or keeps memory is tested with a scripted engine
+(`ArrayStoreEngine`, `tests/unit/array_store_service_test.cpp`).
 
 ## References
 

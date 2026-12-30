@@ -4,17 +4,19 @@
 #
 #   PRINT=<file>      the print tool's executable
 #   TOOL=<name>       optional: the print tool PRINT is, praenora_simulation_print (the default),
-#                     praenora_conversion_print, praenora_sim_core_print or
-#                     praenora_python_print; any other name is an error
+#                     praenora_conversion_print, praenora_sim_core_print,
+#                     praenora_array_store_print or praenora_python_print; any other name is an
+#                     error
 #   MANIFEST=<file>   the provider manifest
 #   FORMAT=<value>    the print tool's three arguments after the manifest: for
 #   MODEL=<file>      praenora_simulation_print, the model format, the model file and the end time
 #   END=<value>       of its runs; for praenora_conversion_print, the format to convert from, the
 #                     source file and the format to convert to; for praenora_sim_core_print, the
 #                     model kind, the model file (or id) and the duration; for
-#                     praenora_python_print, the directory of the Python sources, the class and
-#                     the method (in its provider mode, --provider, the service and the text to
-#                     echo)
+#                     praenora_array_store_print, the compression, the rows and the columns of its
+#                     arrays; for praenora_python_print, the directory of the Python sources, the
+#                     class and the method (in its provider mode, --provider, the service and the
+#                     text to echo)
 #   MORE=<value>      optional: a fourth argument of the print tool, when not empty: for
 #                     praenora_sim_core_print, the observables its request names, separated by
 #                     commas, each of which the result must hold numbers of
@@ -25,6 +27,7 @@
 # (tests/support/run_command.cmake) or prints no result (praenora_simulation_print: no simulation
 # and batch; praenora_conversion_print: no conversion and conversion back; praenora_sim_core_print:
 # no describe and simulation result, or, with MORE, no numbers of one of its observables;
+# praenora_array_store_print: no store with a digest and no array read;
 # praenora_python_print: no service describe and method call), or when the two
 # standard outputs differ in any byte. Those checks of each run read its outputs as CMake captures
 # them, without the carriage return of each carriage return and line feed and without NUL bytes;
@@ -113,13 +116,18 @@ elseif(TOOL STREQUAL "praenora_sim_core_print")
     set(shows_1 "^describe [{]")
     set(shows_2 "\nsimulate [^\n]*: result [{]")
     set(shows_nothing "no describe and simulation result in the output")
+elseif(TOOL STREQUAL "praenora_array_store_print")
+    set(shows_1 "\nreference [{]\"directory_sha256\":\"[0-9a-f]+\"")
+    set(shows_2 "\nread uint8 [0-9a-f]+\n")
+    set(shows_nothing "no store with a digest and no array read in the output")
 elseif(TOOL STREQUAL "praenora_python_print")
     set(shows_1 "\nservice [{]")
     set(shows_2 "\ncall [^\n]*: [{]")
     set(shows_nothing "no service describe and method call in the output")
 else()
     message(FATAL_ERROR "run_twice.cmake: TOOL '${TOOL}' is not praenora_simulation_print, "
-        "praenora_conversion_print, praenora_sim_core_print or praenora_python_print")
+        "praenora_conversion_print, praenora_sim_core_print, praenora_array_store_print or "
+        "praenora_python_print")
 endif()
 
 set(command "${PRINT}" "${MANIFEST}" "${FORMAT}" "${MODEL}" "${END}")

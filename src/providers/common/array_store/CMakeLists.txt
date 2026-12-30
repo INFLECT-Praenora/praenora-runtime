@@ -1,13 +1,15 @@
 # What every provider of praenora.array-store@0 (include/praenora/sdk/array_store.h) shares: the
 # checks of the documents, names, views, regions and limits, the metadata and the files of a store,
-# and its digest (docs/specs/array-store-service.md). Linked statically into each provider and into
-# the unit tests, and never installed.
+# its digest, and the service's table over an engine (docs/specs/array-store-service.md). Linked
+# statically into each provider and into the unit tests, and never installed.
 add_library(praenora_array_store_common STATIC
     cancel.hpp
+    cells.hpp
     digest.cpp
     digest.hpp
     documents.cpp
     documents.hpp
+    engine.hpp
     failure.cpp
     failure.hpp
     fill_value.cpp
@@ -18,6 +20,10 @@ add_library(praenora_array_store_common STATIC
     names.hpp
     parse.cpp
     parse.hpp
+    redact.cpp
+    redact.hpp
+    service.cpp
+    service.hpp
     shape.cpp
     shape.hpp
     store.cpp
