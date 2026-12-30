@@ -1,9 +1,9 @@
 # Versioning and compatibility policy
 
 - **Version:** applies to runtime 0.4.1, SDK 0.2.0, PMP 0.1.0, ABI 0.0, the provider interface 0.0,
-  the services `praenora.simulation`, `praenora.model-conversion`, `praenora.sim-core` and
-  `praenora.python` at 0.0 and the document formats `module-manifest` and `run-record` at 0.2.0
-  and every other kind at 0.1.0
+  the services `praenora.simulation`, `praenora.model-conversion`, `praenora.sim-core`,
+  `praenora.python` and `praenora.array-store` at 0.0 and the document formats `module-manifest`
+  and `run-record` at 0.2.0 and every other kind at 0.1.0
 - **Status:** Normative, MVP. Semantic versions for the packages and an ABI version independent of
   them are Accepted; the compatibility rules are Proposed
   ([ADR-0014](../adr/ADR-0014-versioning-and-compatibility-policy.md)).
@@ -32,6 +32,7 @@ and identity.
 | Simulation service `praenora.simulation` | `major.minor` | 0.0 | [`simulation.h`](../../include/praenora/sdk/simulation.h); the table header; a provider manifest's `services` | A requirement is satisfied by the same major at a minor of at least the required one; a module uses only the functions that the table's `struct_size` covers ([simulation-service.md](simulation-service.md#evolution)). |
 | Model conversion service `praenora.model-conversion` | `major.minor` | 0.0 | [`model_conversion.h`](../../include/praenora/sdk/model_conversion.h); the table header; a provider manifest's `services` | As for the simulation service ([model-conversion-service.md](model-conversion-service.md#evolution)). |
 | Simulation core service `praenora.sim-core` | `major.minor` | 0.0 | [`sim_core.h`](../../include/praenora/sdk/sim_core.h); the table header; a provider manifest's `services` | As for the simulation service ([sim-core-service.md](sim-core-service.md#evolution)). |
+| Array store service `praenora.array-store`, its array view included | `major.minor` | 0.0 | [`array_store.h`](../../include/praenora/sdk/array_store.h), and [`array.h`](../../include/praenora/sdk/array.h) for the view; the table header; a provider manifest's `services` | As for the simulation service ([array-store-service.md](array-store-service.md#evolution)). |
 | Python service `praenora.python` | `major.minor` | 0.0 | [`python.h`](../../include/praenora/sdk/python.h); the table header; a provider manifest's `services` | As for the simulation service ([python-service.md](python-service.md#the-service-praenorapython0)). |
 
 `praenora version --json` prints `{"ok": true, "result": ...}`, whose `result` holds the runtime,
@@ -177,6 +178,7 @@ above, which the runtime enforces whatever the versions.
 | A change to the simulation service | `PRAENORA_SIMULATION_SERVICE_MAJOR` (breaking) or `PRAENORA_SIMULATION_SERVICE_MINOR` (appended functions, optional document fields) in [`simulation.h`](../../include/praenora/sdk/simulation.h), and the SDK version | An ADR; [simulation-service.md](simulation-service.md) and the service checks together. |
 | A change to the model conversion service | `PRAENORA_MODEL_CONVERSION_SERVICE_MAJOR` (breaking) or `PRAENORA_MODEL_CONVERSION_SERVICE_MINOR` (appended functions, optional option and report fields) in [`model_conversion.h`](../../include/praenora/sdk/model_conversion.h), and the SDK version | An ADR; [model-conversion-service.md](model-conversion-service.md) and the service checks together. |
 | A change to the simulation core service | `PRAENORA_SIM_CORE_SERVICE_MAJOR` (breaking) or `PRAENORA_SIM_CORE_SERVICE_MINOR` (appended functions, optional request members, result and `describe` members a module can ignore) in [`sim_core.h`](../../include/praenora/sdk/sim_core.h), and the SDK version | An ADR; [sim-core-service.md](sim-core-service.md) and the service checks together. |
+| A change to the array store service or its array view | `PRAENORA_ARRAY_STORE_SERVICE_MAJOR` (breaking) or `PRAENORA_ARRAY_STORE_SERVICE_MINOR` (appended functions and view members, optional request members, info and `describe` members a module can ignore) in [`array_store.h`](../../include/praenora/sdk/array_store.h), and the SDK version | An ADR; [array-store-service.md](array-store-service.md) and the service checks together. |
 | A change to the Python service | `PRAENORA_PYTHON_SERVICE_MAJOR` (breaking) or `PRAENORA_PYTHON_SERVICE_MINOR` (appended functions) in [`python.h`](../../include/praenora/sdk/python.h), and the SDK version | An ADR; [python-service.md](python-service.md) and the service checks together. |
 | A runtime release | `project(VERSION)` | Rebuilt service providers: a provider is usable only with the runtime version it was built with. |
 
@@ -210,6 +212,7 @@ above, which the runtime enforces whatever the versions.
 - [ADR-0044](../adr/ADR-0044-python-modules-and-providers-through-an-embedded-environment.md): the
   Python service and its version.
 - [ADR-0049](../adr/ADR-0049-sim-core-service.md): the simulation core service and its version.
+- [ADR-0054](../adr/ADR-0054-array-store-service.md): the array store service and its version.
 - [open-questions.md](../open-questions.md): OQ-4 (module pins), OQ-7 (evolution of message types),
   OQ-14 (module lock files).
 - [module-developer-guide.md](../module-developer-guide.md#versioning): versioning a module.

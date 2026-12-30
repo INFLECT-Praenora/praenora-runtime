@@ -24,6 +24,8 @@ do with threads of its own, and how the public C++ API may be used from several 
 | Instance (`praenora_instance*`) | module | from `create` until `destroy` | Allocated by `create` and freed by `destroy`, with the module's own allocator. |
 | Function table and `describe()` output | module | while the library is loaded | Static data; never changed. |
 | Service tables (`get_service`) | host (a service provider's tables: the provider) | while the instance exists; a provider's tables until the process ends | Never freed by the module. A service's own objects follow the service's specification. |
+| Buffers of the array store service | provider | from `read` until `release` | The module may change the memory, and frees it with `release`, on any thread, also after `destroy` ([array-store-service.md](array-store-service.md#sessions-readers-writers-and-buffers)). |
+| Array memory passed to the array store service | module | during the call to `write` | The service reads it during the call only, also when the call fails or is cancelled. |
 
 - Nothing else crosses the boundary: no `malloc`/`free` pairing between host and module, no
   `FILE*`, no C++ object, no exception and no `longjmp`.
@@ -64,8 +66,8 @@ same library take turns as the next section says.
   service's table, and the objects it hands out, is the service's specification's to say (for the
   simulation service: [simulation-service.md](simulation-service.md#threading)); a provider's engine
   is shared by every module of the process that uses its services. Objects a service hands out to a
-  module (the simulation service's sessions, plans and kernels) are the module's to close before its
-  `destroy` returns, like its threads.
+  module (the simulation service's sessions, plans and kernels, the array store service's sessions,
+  readers and writers) are the module's to close before its `destroy` returns, like its threads.
 - A module that starts threads MUST stop and join them, and finish any work it handed to other
   threads, before `destroy` returns. After `destroy` returns no thread of the module may touch the
   instance or its host API.

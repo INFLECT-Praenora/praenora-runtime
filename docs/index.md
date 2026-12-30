@@ -75,6 +75,11 @@
   and the checks every provider shares, threading, cancellation, limits, errors, engines that cannot
   share a process, the provider `sim-core`, the test provider and the service checks
   ([ADR-0049](adr/ADR-0049-sim-core-service.md)).
+- [specs/array-store-service.md](specs/array-store-service.md): the array store service
+  `praenora.array-store@0`: stores of the format Zarr v3 and store references, the array view,
+  sessions, readers, writers and buffers, threading, cancellation, opening, reading, writing and
+  publishing, what the digest of a store gives and costs, limits, errors and reproducibility
+  ([ADR-0054](adr/ADR-0054-array-store-service.md)).
 - [specs/python-service.md](specs/python-service.md): the Python service `praenora.python@0` and
   Python modules: the directory digest of Python sources, the package `praenora.sdk` and its test
   kit (with the runtime services `praenora.sim-core@0` and `praenora.model-conversion@0` that a

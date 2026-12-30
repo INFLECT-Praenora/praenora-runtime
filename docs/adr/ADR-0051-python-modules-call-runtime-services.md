@@ -6,6 +6,9 @@
 - Superseded by: none
 - Amends: [ADR-0049](ADR-0049-sim-core-service.md) (Python modules get `praenora.sim-core@0`
   through `praenora.sdk`)
+- Amended by: [ADR-0054](ADR-0054-array-store-service.md) (Python modules get
+  `praenora.array-store@0` as well, a service that hands out objects: sessions, readers, writers
+  and buffers)
 
 ## Context
 

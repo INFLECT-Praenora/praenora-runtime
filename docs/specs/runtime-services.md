@@ -66,7 +66,11 @@ when something needs one of their services, starts once and keeps loaded for the
     composite or curated model named by its id, on an engine of the provider, with the result and
     its verification as one document, offered by the provider `sim-core`, which a build with
     `PRAENORA_WITH_PYTHON_ENVIRONMENT` has ([sim-core-service.md](sim-core-service.md);
-    [`sim_core.h`](../../include/praenora/sdk/sim_core.h)).
+    [`sim_core.h`](../../include/praenora/sdk/sim_core.h));
+  - `praenora.array-store@0`, reading arrays from Zarr v3 stores into native memory and publishing
+    new stores, which no provider of this repository offers yet
+    ([array-store-service.md](array-store-service.md);
+    [`array_store.h`](../../include/praenora/sdk/array_store.h)).
   - [LS NOTE: If the above are examples, that's great, but the actual description of what they do and the format they're adhering to needs to be in this document.  I think.]
 
 ## Provider manifest
@@ -530,6 +534,8 @@ of its own ([python-service.md](python-service.md#providers-implemented-in-pytho
 - [sim-core-service.md](sim-core-service.md) and
   [ADR-0049](../adr/ADR-0049-sim-core-service.md): the simulation core service and the provider
   `sim-core`.
+- [array-store-service.md](array-store-service.md) and
+  [ADR-0054](../adr/ADR-0054-array-store-service.md): the array store service.
 - [module-abi.md](module-abi.md): the module ABI and its host API.
 - [manifest.md](manifest.md): module manifests, their service requirements and their discovery.
 - [reproducibility.md](reproducibility.md): the run fingerprint.

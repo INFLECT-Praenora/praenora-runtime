@@ -3,7 +3,8 @@
 // capability test.echo@0.1.0 without a JSON library, so it does not read its input: every
 // invocation writes an empty object to output out. The install test loads it and reads its
 // describe document. It also includes the headers of the simulation, model conversion, simulation
-// core and Python services, which an installed SDK holds, though it uses none of them.
+// core, Python and array store services, which an installed SDK holds, though it uses none of them.
+#include <praenora/sdk/array_store.h>
 #include <praenora/sdk/model_conversion.h>
 #include <praenora/sdk/module.hpp>
 #include <praenora/sdk/python.h>
@@ -22,6 +23,10 @@ static_assert(PRAENORA_SIM_CORE_SERVICE_MAJOR == 0u,
               "the installed praenora/sdk/sim_core.h declares praenora.sim-core@0");
 static_assert(PRAENORA_PYTHON_SERVICE_MAJOR == 0u,
               "the installed praenora/sdk/python.h declares praenora.python@0");
+static_assert(PRAENORA_ARRAY_STORE_SERVICE_MAJOR == 0u &&
+                  PRAENORA_ARRAY_VIEW_V0_SIZE == sizeof(praenora_array_view),
+              "the installed praenora/sdk/array_store.h and array.h declare "
+              "praenora.array-store@0");
 
 namespace {
 

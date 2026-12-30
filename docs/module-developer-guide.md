@@ -41,6 +41,8 @@ needs only a C or C++ compiler: no runtime library and no third-party package.
 | `praenora/sdk/simulation.h` | The table of the simulation service `praenora.simulation@0` (C99; [Using the simulation service](#using-the-simulation-service)). |
 | `praenora/sdk/model_conversion.h` | The table of the model conversion service `praenora.model-conversion@0` (C99; [Using the model conversion service](#using-the-model-conversion-service)). |
 | `praenora/sdk/sim_core.h` | The table of the simulation core service `praenora.sim-core@0` (C99; [Using the simulation core service](#using-the-simulation-core-service)). |
+| `praenora/sdk/array_store.h` | The table of the array store service `praenora.array-store@0` (C99; [array-store-service.md](specs/array-store-service.md)). |
+| `praenora/sdk/array.h` | The array view: an array in memory as a pointer, a data type, a shape and strides (C99; [array-store-service.md](specs/array-store-service.md#the-array-view)). |
 | `praenora/sdk/version.h` | The SDK and protocol versions the SDK was built with. |
 | `praenora/sdk/module.hpp` | The optional C++ adapter (header-only, C++17 standard library only). |
 | `praenora/sdk/href.hpp` | `read_href()` and `sha256_hex()`: what the `href` of a model names, checked against its `sha256` (header-only; [Files a module reads and writes](#files-a-module-reads-and-writes)). |

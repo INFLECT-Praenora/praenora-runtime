@@ -240,6 +240,8 @@ praenora_add_gtest(praenora_unit_tests LABEL unit WHITEBOX
         ../src/providers/sim-core/sim_core_documents.cpp
         unit/python_abi_test.cpp
         unit/python_c99_check.c
+        unit/array_store_abi_test.cpp
+        unit/array_store_c99_check.c
         unit/antimony_source_checks_test.cpp
         ../src/providers/antimony/source_checks.hpp
         ../src/providers/antimony/source_checks.cpp
@@ -280,9 +282,9 @@ praenora_add_gtest(praenora_unit_tests LABEL unit WHITEBOX
         unit/otlp_runtime_test.cpp
     LINK Praenora::ModuleSDK)
 # sdk_abi_c99_check.c, simulation_c99_check.c, model_conversion_c99_check.c, sim_core_c99_check.c,
-# python_c99_check.c and provider_abi_c99_check.c prove that the SDK's C headers (those of the
-# simulation, model conversion, simulation core and Python services included) and the provider
-# interface header are valid C99.
+# python_c99_check.c, array_store_c99_check.c and provider_abi_c99_check.c prove that the SDK's C
+# headers (those of the simulation, model conversion, simulation core, Python and array store
+# services included) and the provider interface header are valid C99.
 set_target_properties(praenora_unit_tests PROPERTIES
     C_STANDARD 99
     C_STANDARD_REQUIRED ON

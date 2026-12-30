@@ -112,6 +112,29 @@ which replaces [ADR-0008](../adr/ADR-0008-json-schema-draft-07-embedded-schemas.
 | [`workflow-config.0.1.schema.json`](../../spec/schemas/workflow-config.0.1.schema.json) | `workflow-config` | `format_version` | A workflow configuration (YAML or JSON). | [ADR-0010](../adr/ADR-0010-workflow-definitions-as-catalog-data.md) |
 | [`workflow-definition.0.1.schema.json`](../../spec/schemas/workflow-definition.0.1.schema.json) | `workflow-definition` | `format_version` | A catalog entry: a workflow definition. | [workflow-definitions.md](workflow-definitions.md) |
 
+### Store references
+
+A large array does not fit a JSON message. A module that hands one to a later step publishes it in
+a store, a directory below its own work directory, and sends a store reference
+([ADR-0054](../adr/ADR-0054-array-store-service.md)):
+
+```json
+{"directory_sha256": "<64 lowercase hexadecimal digits>", "href": "analysis/anomaly-0.zarr"}
+```
+
+- `href` is a relative path with the rules above for the `href` of a model, resolved against the
+  run's work root, without a segment that starts with `.`. A `data:` URI is not one.
+- `directory_sha256`, which is optional, is the directory digest of the store
+  ([python-service.md](python-service.md#the-directory-digest)). It is not the `sha256` of a model:
+  that is the digest of the bytes an `href` yields, and a directory yields none.
+
+The service `praenora.array-store@0` writes store references and opens the stores they name, and
+checks the digest of a reference that has one
+([array-store-service.md](array-store-service.md#store-references)). No message type of the
+[catalog](#message-types) below holds a store reference: a module puts it in a message type of its
+own catalog, or in an `x-` property of one of these types. The runtime takes it for data like any
+other: it never opens a store that a message names, and never checks its digest.
+
 ## Identifiers
 
 | Identifier | Pattern | Examples |

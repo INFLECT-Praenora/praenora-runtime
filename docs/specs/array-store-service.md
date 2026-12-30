@@ -1,0 +1,707 @@
+# Array store service `praenora.array-store@0`
+
+- **Version:** service `praenora.array-store` 0.0 (`PRAENORA_ARRAY_STORE_SERVICE_MAJOR` 0,
+  `PRAENORA_ARRAY_STORE_SERVICE_MINOR` 0), declared in
+  [`array_store.h`](../../include/praenora/sdk/array_store.h), with the array view of
+  [`array.h`](../../include/praenora/sdk/array.h), of the module SDK 0.2.0
+- **Status:** Normative. Proposed ([ADR-0054](../adr/ADR-0054-array-store-service.md)). No
+  provider of this repository offers the service yet.
+- **Requirement keywords:** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as described in
+  [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+
+The array store service lets a module read arrays from a store in the format Zarr v3 ([the Zarr
+specifications](https://github.com/zarr-developers/zarr-specs)) into native memory, and publish
+arrays in a new store that later steps read, through an engine that the runtime owns. Large arrays
+then travel between steps as files below the run's work root, and the messages carry only a
+reference to them ([Store references](#store-references)). It is a runtime service offered by
+service providers ([runtime-services.md](runtime-services.md)): a module declares that it requires
+it, the runtime finds and loads a provider that offers it, and the module calls the provider's
+engine through the C table this document specifies. The module links no engine and may be built with
+any compiler.
+
+No type of an engine or of an array library crosses the table. Arrays cross it as a pointer, a data
+type, a shape and strides ([The array view](#the-array-view)), which is what a `numpy.ndarray` and a
+strided Eigen map are made of, so either uses the memory as it is, without a copy.
+
+## Getting the service
+
+A module declares the service in its manifest
+([module-developer-guide.md](../module-developer-guide.md#requiring-services)):
+
+```cmake
+praenora_add_module(anomaly NAME anomaly VERSION 0.1.0
+    CAPABILITIES example.anomaly@0.1.0 SOURCES src/module.cpp
+    REQUIRES_SERVICES praenora.array-store@0.0)
+```
+
+and gets the table from its host API, usually once, in `create`:
+
+```c
+const praenora_array_store_v0* stores =
+    (const praenora_array_store_v0*)host->get_service(
+        host->context, PRAENORA_ARRAY_STORE_SERVICE, 20,
+        PRAENORA_ARRAY_STORE_SERVICE_MAJOR);
+```
+
+The service's name, `praenora.array-store`, is 20 bytes long. A module MUST use the table only when
+it is not NULL, `header.abi_major` is 0, `header.reserved` is 0 and `header.struct_size` is at least
+`PRAENORA_ARRAY_STORE_V0_BASE_SIZE`. `header.abi_minor` is the minor the provider implements: a
+later minor only appends functions to the table (and members to the documents, see
+[Evolution](#evolution)), and a module uses an appended function only when `struct_size` covers it.
+The table lives until the process ends.
+
+## Stores
+
+A **store** is a directory that holds a Zarr v3 group: a `zarr.json` with the group's attributes,
+and one directory for each array, with a `zarr.json` and the array's chunks. Tools that read Zarr v3
+open it; xarray (`xarray.open_zarr(path, consolidated=False)`) needs besides that every axis of
+every array has a name, and that axes with one name have one length
+([`dimensions`](#create_store-create_array-and-write)). The service handles the arrays that are
+direct members of the group. A group inside the group is not listed; it is a store of its own,
+opened by its own path.
+
+A store is **write-once**. A writer fills a staging directory beside the store's final place, and
+`commit` renames it into place when everything is written. Before that no store reference can name
+it, since the staging directory's name starts with `.`; after that the service has no function that
+changes it. A module MUST NOT change the files of a published store by other means either.
+
+### Store references
+
+A **store reference** names a published store. It is the document that `commit` writes, that a
+message carries, and that `open_store` takes:
+
+```json
+{"directory_sha256":"9f2c...64 digits...","href":"analysis/anomaly-0.zarr"}
+```
+
+- `href` is a path relative to the run's work root (`directories.work_root` of the
+  [create document](protocol.md#create-document)), in the first of the two forms that the `href` of
+  a model has ([protocol.md](protocol.md#documents-and-schemas)), without a segment that starts with
+  `.`. The store of the step `analysis` named `anomaly-0.zarr` is `analysis/anomaly-0.zarr`.
+- `directory_sha256`, which is optional, is the
+  [directory digest](python-service.md#the-directory-digest) of the store: one SHA-256 value, 64
+  lowercase hexadecimal digits, that covers the names and the bytes of its files
+  ([The digest](#the-digest)). That digest leaves out directories named `__pycache__`, which cannot
+  hold an array of the store ([Names](#names)).
+
+It is not the reference of a model (`href` with `sha256`): that `sha256` is the digest of the bytes
+an `href` yields, and a directory yields none. A module puts a store reference in a message type of
+its own catalog, or in an `x-` property of a message type that the runtime ships
+([protocol.md](protocol.md#store-references)). The runtime never opens a store that a message names,
+nor checks its digest: the module that receives the reference does, with this service.
+
+### Names
+
+The name of a store or of an array that a module creates is one path segment that every platform
+accepts: 1 to 128 bytes, each an ASCII letter or digit, `_`, `-` or `.`, not starting or ending with
+`.`, and not a device name of Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to
+`LPT9`, in any case of letters, alone or before a first `.`). The name of an array besides does not
+start with `__`, which Zarr reserves, is not `zarr.json` in any case of letters, and does not differ
+from another array's name of the store only in the case of letters. A name that breaks a rule is
+`INVALID_ARGUMENT` at `/name`, on every platform alike. Whether two *stores* of a step may have
+names that differ only in case is up to the file system: where it does not tell them apart, the
+second is refused as one that exists.
+
+A store that other software wrote may have arrays with other names. `open_path` and `open_store`
+list every array whose name is valid UTF-8 and does not start with `.` or `__`.
+
+### What a store may hold
+
+A provider reads the arrays that use the features below, and MUST refuse the others
+([Metadata of other software](#metadata-of-other-software)), before its engine sees them:
+
+| Feature | Accepted |
+|---|---|
+| Data types | `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `float16`, `float32`, `float64`, `complex64`, `complex128` |
+| Chunk grid | `regular` |
+| Chunk keys | `default` and `v2`, with either separator |
+| Codecs | A subset of `blosc` (without its compressor `snappy`), `bytes`, `crc32c`, `gzip`, `sharding_indexed`, `transpose` and `zstd`, which `describe` lists in `codecs`; `sharding_indexed` only as the one codec of an array, with none of its kind inside it |
+| Storage transformers | None |
+| Axes | At most 32, each with an extent of at most 2^60 |
+
+A chunk that a store does not hold reads as the array's fill value, as Zarr defines it. Two axes of
+an array may have the same name, as those of a covariance matrix do; a provider whose engine wants
+them to differ does not tell it the names.
+
+## The array view
+
+```c
+#define PRAENORA_ARRAY_MAX_RANK 32u
+
+typedef struct praenora_array_view {
+    uint32_t struct_size;
+    uint32_t dtype;
+    uint32_t rank;
+    uint32_t reserved;
+    void* data;
+    const uint64_t* shape;
+    const int64_t* strides;
+} praenora_array_view;
+```
+
+A view describes an array in memory and never owns it.
+
+- `struct_size` is the size of the struct as the caller compiled it. The caller sets it, also in a
+  view that a function fills: the function writes only the members that size covers, and sets
+  `struct_size` to the size of those it filled. It MUST be at least `PRAENORA_ARRAY_VIEW_V0_SIZE`. A
+  later minor of the service MAY append members, for which 0 means what a view without them means. A
+  provider that is passed a view larger than the one it knows MUST refuse it (`struct_size`) unless
+  every byte after the members it knows is 0, so that it never ignores what a module says. No view
+  is larger than 4096 bytes.
+- `dtype` is one of the fourteen `PRAENORA_DTYPE_*` values, 1 to 14, one for each data type of the
+  table above. `praenora_dtype_name()` gives its name in the documents and
+  `praenora_dtype_size()` the size of an element. Elements are in the machine's byte order; a `bool`
+  is one byte, 0 or 1 (what is stored for another value is not defined); a complex number is its
+  real and its imaginary part; a `float16` is an IEEE 754 binary16 number.
+- `rank` is the number of axes, 0 to 32. An array of rank 0 has one element.
+- `reserved` is 0.
+- `data` points at the element whose indices are all 0, which with a negative stride is not the
+  lowest address. It MAY be NULL only when an extent is 0.
+- `shape` holds `rank` extents, `strides` as many strides in bytes. The element `[i, j, ...]` is at
+  `data + i * strides[0] + j * strides[1] + ...`. `shape` MAY be NULL when `rank` is 0.
+
+A view that a module passes to the service is checked before anything else uses it
+(`INVALID_ARGUMENT`, `details.reason` `"view"`, `details.member` the member that is wrong):
+`struct_size`; `reserved`; `dtype`; `rank`; `shape`: every extent, and the number of elements times
+their size, at most `INT64_MAX`; `strides`: NULL, which means C-contiguous (the last axis varies
+fastest, without gaps), or strides that may be negative, zero or larger than the element, as long as
+the offset of every element fits an `int64_t`; `data`; and the alignment of `data` and of every
+stride of an axis longer than 1: a multiple of the element's size, for a complex number of its
+part's. An extent of 0 counts as 1 in the size, and the strides of an array without elements are not
+checked. The members are checked in the order `struct_size`, `reserved`, `dtype`, `rank`, `shape`,
+`strides`, `data`. A NULL view is refused in the same way, without `details.member`. The service
+cannot check that the memory is there.
+
+The view that `read` fills is C-contiguous, with its strides given; for an array of rank 0 its
+`shape` and `strides` may be NULL.
+
+## The table
+
+The header is authoritative; this is its declaration, without comments:
+
+```c
+#define PRAENORA_ARRAY_STORE_SERVICE "praenora.array-store"
+#define PRAENORA_ARRAY_STORE_SERVICE_MAJOR 0u
+#define PRAENORA_ARRAY_STORE_SERVICE_MINOR 0u
+#define PRAENORA_ARRAY_STORE_MAX_DOCUMENT_SIZE ((size_t)16 * 1024 * 1024)
+#define PRAENORA_ARRAY_STORE_MAX_METADATA_SIZE ((size_t)16 * 1024 * 1024)
+#define PRAENORA_ARRAY_STORE_MAX_READ_CHUNK_SIZE ((uint64_t)512 * 1024 * 1024)
+#define PRAENORA_ARRAY_STORE_MAX_WRITE_CHUNK_SIZE ((uint64_t)128 * 1024 * 1024)
+#define PRAENORA_ARRAY_STORE_MAX_CHUNKS ((uint64_t)1 << 20)
+#define PRAENORA_ARRAY_STORE_DEFAULT_CONCURRENCY 8u
+#define PRAENORA_ARRAY_STORE_DEFAULT_MAX_BUFFER_SIZE ((uint64_t)8 * 1024 * 1024 * 1024)
+
+typedef struct praenora_array_store_v0 {
+    praenora_api_header header;
+    void* context;
+    praenora_status (PRAENORA_CALL *describe)(void* context, praenora_sink* out_json);
+    praenora_status (PRAENORA_CALL *open_session)(void* context, const praenora_host_api* host,
+        praenora_bytes create_json, praenora_bytes options_json,
+        praenora_array_store_session** out_session, praenora_sink* error_json);
+    praenora_status (PRAENORA_CALL *open_store)(praenora_array_store_session* session,
+        const praenora_host_api* host, praenora_bytes reference_json,
+        praenora_array_store_reader** out_reader, praenora_sink* info_json,
+        praenora_sink* error_json);
+    praenora_status (PRAENORA_CALL *open_path)(praenora_array_store_session* session,
+        const praenora_host_api* host, praenora_bytes path_json,
+        praenora_array_store_reader** out_reader, praenora_sink* info_json,
+        praenora_sink* error_json);
+    praenora_status (PRAENORA_CALL *read)(praenora_array_store_reader* reader,
+        const praenora_host_api* host, praenora_bytes request_json,
+        praenora_array_store_buffer** out_buffer, praenora_array_view* out_view,
+        praenora_sink* error_json);
+    void (PRAENORA_CALL *release)(praenora_array_store_buffer* buffer);
+    void (PRAENORA_CALL *close_reader)(praenora_array_store_reader* reader);
+    praenora_status (PRAENORA_CALL *create_store)(praenora_array_store_session* session,
+        const praenora_host_api* host, praenora_bytes store_json,
+        praenora_array_store_writer** out_writer, praenora_sink* error_json);
+    praenora_status (PRAENORA_CALL *create_array)(praenora_array_store_writer* writer,
+        const praenora_host_api* host, praenora_bytes array_json, praenora_sink* error_json);
+    praenora_status (PRAENORA_CALL *write)(praenora_array_store_writer* writer,
+        const praenora_host_api* host, praenora_bytes request_json,
+        const praenora_array_view* view, praenora_sink* error_json);
+    praenora_status (PRAENORA_CALL *commit)(praenora_array_store_writer* writer,
+        const praenora_host_api* host, praenora_sink* reference_json, praenora_sink* error_json);
+    void (PRAENORA_CALL *close_writer)(praenora_array_store_writer* writer);
+    void (PRAENORA_CALL *close_session)(praenora_array_store_session* session);
+} praenora_array_store_v0;
+```
+
+The header also defines `PRAENORA_ARRAY_STORE_V0_BASE_SIZE`, the size of the v0.0 table up to the
+end of `close_session`, frozen at that layout as `PRAENORA_HOST_API_V0_BASE_SIZE` is. Both headers
+are C99, depend only on each other, `abi.h`, `status.h`, `<stddef.h>` and `<stdint.h>`, and are
+installed with the SDK. Every function of the table is required; `context` is the provider's, passed
+to `describe` and `open_session`.
+
+## Conventions
+
+The conventions of the module ABI apply ([module-abi.md](module-abi.md#conventions)): only
+fixed-width integers, `size_t`, pointers, length-delimited UTF-8 and sinks cross the table, and no
+exception or `longjmp` leaves a function of the provider.
+
+- **Borrowed inputs.** `praenora_bytes` are borrowed for the call; the provider copies what it
+  keeps. Their data MAY be NULL only when their size is 0; otherwise the call returns
+  `INVALID_ARGUMENT`.
+- **Borrowed array memory.** The memory of the view passed to `write`, its `shape` and its `strides`
+  are borrowed for the call. Once `write` has returned, whatever it returned, the provider and its
+  engine MUST NOT read them, and MUST NOT have work of the call left to do. So a module may free or
+  change the memory right after the call, also after an error or a cancellation.
+- **Documents** that a module passes are strict JSON objects of at most
+  `PRAENORA_ARRAY_STORE_MAX_DOCUMENT_SIZE` bytes, nested at most 128 deep, the object itself being
+  the first level, without a member given twice; empty bytes count as `{}`. An unknown member is
+  refused, so a module never gets a silent default; only of the create document does the provider
+  read one member, `directories`, and ignore the others. No member takes `null` where its
+  description does not say so (a member is left out instead). An integer of a document is a JSON
+  integer: `1.0` is refused. A document that breaks one of these rules is `INVALID_ARGUMENT`, a
+  larger one `RESOURCE_EXHAUSTED`. The files of a store have rules of their own ([Metadata of other
+  software](#metadata-of-other-software)). The documents that the provider writes are canonical
+  JSON: compact, object keys sorted ([reproducibility.md](reproducibility.md#canonical-json)).
+- **Sinks** belong to the module. The provider writes to them only while the call runs. Every sink
+  argument is required: a NULL sink, or one whose `write` is NULL, makes the call return
+  `INVALID_ARGUMENT` (and when that sink is `error_json`, nothing is written). When a sink refuses a
+  write, the call stops and returns the status `write` returned, after writing an error document to
+  `error_json` when the refusing sink is another one. An error document that `error_json` refuses
+  leaves the call's status as it is.
+- **Statuses** are `PRAENORA_STATUS_OK` and the general codes 1 to 12 of
+  [`status.h`](../../include/praenora/sdk/status.h), except that a call ended by a refusing sink
+  returns the status that sink's `write` returned, whatever its value.
+- **Error documents.** A call that returns a status other than OK writes one document of the
+  `pmp-error` shape to `error_json`: `{"code": <the status>, "message": <text>, "details": {...}}`.
+  `details` holds `"service": "praenora.array-store"` and, where they apply:
+  - `pointer`: the JSON pointer of the wrong member in the call's document (`""` for the whole
+    document; in the create document of `open_session`, for example, `"/directories/work"`; for its
+    options, `"/options/concurrency"`);
+  - `limit`, `size` and `maximum`: the limit that was exceeded ([Size limits](#size-limits)), the
+    size that exceeds it (left out when it is too large to be exact) and the limit's value;
+  - `store` and `array`: the store, as it was named to the service (its `href`, the `path` of
+    `open_path` or its `name`), and the array the failure is about;
+  - `reason`: what kind of failure it is, as the sections below and [Errors](#errors) say;
+  - `member`: with `reason` `"view"`, the member of the view that is wrong;
+  - `expected_sha256` and `actual_sha256`: with `reason` `"digest"`;
+  - `engine_error`: the text of a failure that the engine raised.
+
+  No document names a directory of the run by its absolute path: in a text of the engine or of the
+  operating system, the provider replaces the store's directory by the store's name.
+- **Text** that the provider writes in a document is valid UTF-8: a sequence that is not is replaced
+  by U+FFFD.
+
+### Order of checks
+
+A call makes its checks in this order, so that the same input always gets the same error from every
+provider:
+
+1. the handle, the sinks and the out pointers (`INVALID_ARGUMENT`);
+2. for a call that takes `host`, whether it is cancelled already (`CANCELLED`);
+3. for a call on a writer, its turn ([Threading](#threading)), then the writer's state
+   (`INVALID_STATE`, [The writer's states](#the-writers-states));
+4. its documents, in the order of the parameters. Of each: its bytes and their number; whether they
+   are such an object (`details.pointer` `""`); the first unknown member, by the UTF-8 bytes of its
+   name; then its members in the order of the call's table, whether each is there, its type and its
+   value. An object that is a member is checked in the same way when its turn comes;
+5. what else the call's section names, in the order in which it names it.
+
+## Sessions, readers, writers and buffers
+
+- **A session belongs to one module instance.** It holds the step's directories and the engine's
+  resources: its threads' limits and its memory. There is no session, store or setting that two
+  instances share, no registry of open stores and no cache; two instances exchange data only through
+  published stores. A provider MUST NOT use a default context of its engine that lives for the
+  process.
+- The provider allocates and frees sessions, readers, writers and buffers. The module closes each
+  exactly once, with the table's function; `close_session(NULL)`, `close_reader(NULL)`,
+  `close_writer(NULL)` and `release(NULL)` do nothing. An out handle is NULL after a call that
+  failed.
+- **Any order works.** A reader and a writer keep what they need of their session, a buffer what it
+  needs of its reader. A module closes its sessions, readers and writers before its `destroy`
+  returns. It MAY release a buffer at any time, on any thread, also after that: a `numpy.ndarray`
+  that outlives its module's instance stays valid.
+- `close_writer` of a writer that was not committed removes its staging directory. When the process
+  ends without it (a module host is killed, for example), or when a file cannot be removed, the
+  directory stays in the step's work directory. No store reference can name it, and a run that
+  overwrites its output directory removes it with `work/`; the provider does not remove what it did
+  not make, since another writer may still use it.
+
+## Threading
+
+- `describe`, `open_session` and the functions on one session MAY be called from any thread at any
+  time, concurrently; so MAY `read` on one reader, and `release`.
+- The calls on one writer take turns: one waits for the call before it, and its wait ends with
+  `CANCELLED` when cancellation is requested.
+- A handle MUST NOT be closed while another call uses it. This is not detected.
+- The engine's threads belong to the provider. The calls of one session together use at most
+  `concurrency` threads for decoding and encoding, as many for files, and as many for digests; the
+  caller's thread waits. No callback of the host is called from them.
+
+## Host, logging and cancellation
+
+- `host` is the calling instance's host API ([module-abi.md](module-abi.md#host-api)), valid for the
+  call; it MAY be NULL, which means no logging and no cancellation. The provider checks that
+  `host->struct_size` covers a callback before it uses it, never keeps `host` after the call, and
+  calls it on the caller's thread only.
+- A call logs through `host->log`, at debug level, the store it opened, created or published and the
+  bytes it read or wrote.
+- Every call that takes `host` polls `cancel_requested()` before it works on files, and while it
+  does: at least every 100 ms while it reads, computes a digest or waits for another call, and
+  between pieces of at most 128 MiB while it writes. When the poll reports nonzero, the call stops
+  and returns `CANCELLED`. A cancelled `read` returns at once and leaves no buffer; a cancelled
+  `write` returns when the piece in progress is done, because it holds the module's memory.
+- A step that moves much data SHOULD have a timeout that fits it
+  ([time-cancellation-timeouts.md](time-cancellation-timeouts.md)).
+
+## describe
+
+`describe(context, out_json)` writes the service's identity:
+
+```json
+{"codecs":["bytes"],"compressions":["none"],"dtypes":["bool","complex128","..."],"engine":{"name":"example-engine","version":"1.0.0"},"service":"praenora.array-store","sharding":false,"version":{"major":0,"minor":0}}
+```
+
+- `service` is `"praenora.array-store"`; `version` is `{"major": 0, "minor": <header.abi_minor>}`.
+- `engine` is the `engine` object of the provider's manifest, which the run fingerprint records
+  ([runtime-services.md](runtime-services.md#fingerprint)).
+- `dtypes` lists the data types that the provider reads and writes: the fourteen of
+  [What a store may hold](#what-a-store-may-hold).
+- `codecs` lists the Zarr codecs of the arrays it reads, a subset of those of that section that
+  holds `bytes`.
+- `compressions` lists the values of `compression.name` that `create_array` takes, a subset of
+  `gzip`, `none` and `zstd` that holds `none`; `sharding` says whether it takes `shards`.
+- A list holds no name twice and is sorted by name, comparing UTF-8 bytes.
+- It is thread-safe and free of side effects, and writes the same bytes every time.
+
+## open_session
+
+`open_session(context, host, create_json, options_json, out_session, error_json)` opens the session
+of a module instance, usually once, in `create`.
+
+- `create_json` is the create document that the module received, passed on as it is. The provider
+  reads `directories` from it: `base`, `work` and `work_root`, each a non-empty absolute path
+  ([protocol.md](protocol.md#create-document)); `work` lies below `work_root`, and the path from
+  `work_root` to `work` is a relative path that an `href` may start with. So a module cannot open a
+  session with another step's directories by mistake, and need not take the document apart.
+- `options_json` is `{}` or an object with these members, both optional:
+
+| Member | Meaning | Type | Default |
+|---|---|---|---|
+| `concurrency` | The threads that the session's calls share for decoding and encoding; as many for files, and as many for digests ([Threading](#threading)). | an integer from 1 to 256 | 8 |
+| `max_buffer_bytes` | The largest buffer that one `read` allocates. | an integer from 1 to 2^63 - 1 | 8 GiB |
+
+Neither option changes a value or a byte that a call produces.
+
+## open_store and open_path
+
+`open_store(session, host, reference_json, out_reader, info_json, error_json)` opens the store that
+a [store reference](#store-references) names, `<work_root>/<href>`: `{"href": ...,
+"directory_sha256": ...}`, the digest optional. It is the function for a reference that came in a
+message.
+
+`open_path(session, host, path_json, out_reader, info_json, error_json)` opens a store that the
+module's *parameters* name: `{"path": ..., "directory_sha256": ...}`, the digest optional. `path` is
+UTF-8, not empty and without U+0000; a relative one is resolved against `base`, an absolute one
+stands for itself, as for every path in a module's parameters
+([protocol.md](protocol.md#create-document)). It is a function of its own so that no message can
+choose a path outside the work root: a module MUST NOT pass it a path that it received in a message,
+and `open_store` refuses a `path` member as it refuses every unknown one.
+
+Both follow a symbolic link that leads to the store, as the SDK's helpers do for a model's file.
+After the checks that every call makes ([Order of checks](#order-of-checks)) they work in this
+order:
+
+1. the directory: none is `NOT_FOUND`, something that is not a directory `DATA_INVALID` with
+   `details.reason` `"metadata"`;
+2. the metadata, the group's `zarr.json` and those of its arrays
+   ([Metadata of other software](#metadata-of-other-software));
+3. the digest, when `directory_sha256` is given: the provider computes it from the store's files,
+   and a difference is `DATA_INVALID` with `details.reason` `"digest"`. A symbolic link inside the
+   store, or anything else in it that is neither a directory nor a regular file, is `DATA_INVALID`
+   with `details.reason` `"link"`: the digest could not vouch for what it leads to;
+4. `info_json`.
+
+### Info
+
+```json
+{"arrays":{"mean":{"attributes":{"units":"mM"},"chunks":[4096],"dimensions":["cell"],"dtype":"float64","shape":[4096],"shards":null}},"attributes":{}}
+```
+
+- `attributes` holds the group's attributes, and `arrays` one member for each array, by name.
+- An array has its `dtype` and `shape`; `dimensions`, an array of `rank` entries, each a string or
+  `null` for an axis without a name, or `null` when the array names no axis; `chunks`, the shape of
+  a chunk; `shards`, the shape of a shard, or `null` when the array has none; and its `attributes`.
+- Attributes are the module's to interpret, and are passed on as they are.
+
+### Metadata of other software
+
+A store that a reference or a parameter names may have been written by any software, or be damaged.
+Its metadata is parsed with the limits of the documents (128 levels, no member twice) and read so:
+
+| What the provider finds | What follows |
+|---|---|
+| The group's `zarr.json` is missing, is not a JSON object, lacks a member that Zarr v3 requires or has a wrong value for one; or it is that of an array, not of a group | The call fails: `DATA_INVALID`, `details.reason` `"metadata"` |
+| A store of Zarr v2 (a `.zgroup`, `.zarray` or `.zmetadata` and no `zarr.json`), or a `zarr_format` other than 3 | The call fails: `UNSUPPORTED`, `details.reason` `"zarr-format"` |
+| A member that this specification's version of Zarr v3 does not define, in the group's `zarr.json` or an array's | It is ignored when it is an object with `"must_understand": false`, as `consolidated_metadata` is. Otherwise it is a feature that is not read: for the group the call fails with `UNSUPPORTED`, `details.reason` `"metadata"`, and an array is unreadable |
+| The metadata files of the store hold more than 16 MiB together | The call fails: `RESOURCE_EXHAUSTED`, `details.limit` `"metadata"` |
+| A file cannot be read | The call fails: `IO_ERROR` |
+| A directory in the group without a `zarr.json`, with that of a group, or with a name that is not listed ([Names](#names)) | It is left out |
+| An array's `zarr.json` is not a JSON object, lacks a member that Zarr v3 requires or has a wrong value for one | The array is unreadable: `DATA_INVALID`, `details.reason` `"metadata"` |
+| An array uses a feature that the provider does not read ([What a store may hold](#what-a-store-may-hold)) | The array is unreadable: `UNSUPPORTED`, `details.reason` `"dtype"`, `"codec"` or `"metadata"` (any other feature) |
+| An array exceeds a [size limit](#size-limits) | The array is unreadable: `RESOURCE_EXHAUSTED`, `details.limit` |
+
+An **unreadable** array does not keep the store from opening: a dataset often has a coordinate of
+strings beside its numbers. Its entry in `arrays` is `{"unreadable": <message>}`, and `read` of it
+fails with that message and the status and details of the table.
+
+JSON has no number that is not one. Some software writes an attribute whose value is NaN as the bare
+word `NaN` all the same; the file is then not JSON, and the array is unreadable or, for an attribute
+of the group, the store cannot be opened. Whoever writes the store leaves such an attribute out, or
+writes it as a string.
+
+## read
+
+`read(reader, host, request_json, out_buffer, out_view, error_json)` reads an array, or a region of
+one, into a new buffer and describes it in `out_view`, whose `struct_size` the caller has set.
+
+```json
+{"array": "concentration", "origin": [10, 0], "shape": [5, 4096]}
+```
+
+- `array` is the name of an array of the store; an unknown one is `NOT_FOUND`, and an unreadable one
+  fails as [its entry](#metadata-of-other-software) says.
+- `origin` is the region's first index on each axis, by default 0 on every axis; `shape` its
+  extents, by default all that lies from the origin to the array's end. Both have as many entries as
+  the array has axes, and the region MUST lie within the array (`INVALID_ARGUMENT` at `/origin` or
+  `/shape`, or at the entry that leads outside). An extent MAY be 0.
+- The buffer is C-contiguous, and its address is a multiple of 64. It is the module's own: no other
+  buffer, reader or cache shares it, and the module MAY change it. `out_view->shape` and
+  `out_view->strides` point into the buffer's object and live as long as it does, until `release`.
+- A buffer larger than the session's `max_buffer_bytes` is refused before anything is read
+  (`"buffer"`), and so is a region that touches more than `PRAENORA_ARRAY_STORE_MAX_CHUNKS` chunks
+  (`"chunks"`): a module reads such an array in parts.
+- A chunk that cannot be decoded is `DATA_INVALID`, a file that cannot be read `IO_ERROR`, each with
+  `details.engine_error`. A failed or cancelled call leaves `*out_buffer` NULL and `*out_view` as it
+  was.
+
+## create_store, create_array and write
+
+`create_store(session, host, store_json, out_writer, error_json)` starts a store in the step's work
+directory:
+
+| Member | Meaning | Type | Default |
+|---|---|---|---|
+| `name` | The store's name ([Names](#names)); it is one segment, so a store never lies inside another. | string | required |
+| `attributes` | The group's attributes. | object | `{}` |
+| `digest` | Whether `commit` computes the digest and puts it in the reference ([The digest](#the-digest)). | boolean | `true` |
+
+When something named `name` exists in the work directory, the call returns `INVALID_STATE` with
+`details.reason` `"exists"`; `commit` checks again. A module that publishes a store in each tick
+puts the tick in its name.
+
+`create_array(writer, host, array_json, error_json)` adds an array:
+
+| Member | Meaning | Type | Default |
+|---|---|---|---|
+| `name` | The array's name ([Names](#names)), not yet used in the store. | string | required |
+| `dtype` | Its data type, one of `dtypes` of `describe`. | string | required |
+| `shape` | Its extents, 0 to 32 of them; their product, an extent of 0 counting as 1, times the size of an element is at most 2^60 bytes. | array of integers of at least 0 | required |
+| `dimensions` | The names of its axes, `null` for an axis without one; the empty string is a name, and two axes may have the same one. xarray opens a store only when every axis of every array has a name. | array of `rank` entries, each a string or `null` | none are named |
+| `attributes` | Its attributes. | object | `{}` |
+| `chunks` | The shape of a chunk, at most 128 MiB of elements. | array of `rank` integers of at least 1 | below |
+| `shards` | The shape of a shard, a file that holds several chunks: on each axis a multiple of `chunks`, which MUST be given too (`/shards` is wrong otherwise); at most 128 MiB of elements, and at most `PRAENORA_ARRAY_STORE_MAX_CHUNKS` chunks. | array of `rank` integers | no shards |
+| `compression` | `{"name": "zstd", "level": 1 to 22}`, `{"name": "gzip", "level": 1 to 9}`, each `level` 1 by default, or `{"name": "none"}`. | object | `zstd` at level 1 where the provider has it, otherwise `none` |
+| `fill_value` | What an element reads as that was never written: a boolean; an integer within the range of the data type; a number that does not round to infinity in the data type, `"NaN"`, `"Infinity"` or `"-Infinity"`; for a complex type an array of two of these. (In a store that is read it may also be the bits of a floating-point number, such as `"0x7fc00000"`, as Zarr v3 allows.) | by data type | not a number for floating-point and complex types, so that a gap shows; `false`; 0 |
+
+After the document's members the call checks, in this order: that the provider offers the
+`compression` and then the `shards` (`UNSUPPORTED`, `details.reason` `"compression"` or `"shards"`;
+a `compression.name` that is none of the three above is a wrong value on every provider, so
+`INVALID_ARGUMENT`); the size of a chunk, the size of a shard and the number of chunks in it
+([Size limits](#size-limits)); that no other array has the name (`INVALID_ARGUMENT` at `/name`); and
+the size of the store's metadata.
+
+The default shape of a chunk is the array's shape,
+an extent of 0 counting as 1, halved (rounding up) on its first axis longer than 1 until a chunk
+holds at most 8 MiB: a chunk then covers whole rows as long as it can, which suits work along the
+last axis and writes in the order of the first.
+
+`write(writer, host, request_json, view, error_json)` writes the elements of a view
+([The array view](#the-array-view)) to the region of the view's shape that starts at `origin`:
+
+```json
+{"array": "anomaly", "origin": [10, 0]}
+```
+
+- `array` is an array that this writer created (`NOT_FOUND` otherwise). The view is checked by
+  itself first; then it MUST have the array's data type and rank (`INVALID_ARGUMENT`,
+  `details.reason` `"view"`). No value is converted.
+- `origin` is by default 0 on every axis, and the region MUST lie within the array
+  (`INVALID_ARGUMENT` at `/origin`). It touches at most `PRAENORA_ARRAY_STORE_MAX_CHUNKS` chunks.
+- An array MAY be written in several calls, in any order; a later write replaces the elements of an
+  earlier one. Calls whose regions begin and end at chunks (or shards) are the fastest, since a
+  chunk that a region covers in part is read and written again.
+
+### The writer's states
+
+A writer is **open** when it is created, and then **spoiled** or **committed** for good:
+
+- A `create_array`, `write` or `commit` that began its work on an open writer (steps 4 and 5 of the
+  [order of checks](#order-of-checks)) and returned anything but OK, `CANCELLED` included, spoils
+  it: it is not known what the store holds, so nothing can be published from it. The module closes
+  the writer, and starts another store if it wants to try again.
+- A `commit` that returned OK leaves it committed.
+- A call that ended before it began its work changes nothing: one with a NULL handle or sink, or one
+  that was cancelled before it had its turn.
+- Every later call on a spoiled or committed writer but `close_writer` returns `INVALID_STATE` with
+  `details.reason` `"spoiled"` or `"committed"`, and leaves the state as it is.
+
+## commit
+
+`commit(writer, host, reference_json, error_json)` publishes the store:
+
+1. it computes the digest, unless the store was created with `"digest": false`;
+2. it writes the [store reference](#store-references) to `reference_json`;
+3. it renames the staging directory to the store's name.
+
+The reference is written before the store appears, so a sink that refuses it leaves nothing
+published. A module MUST use the reference only when `commit` returns OK: a rename that fails
+(`INVALID_STATE` with `details.reason` `"exists"`, or `IO_ERROR`) comes after the reference. A store
+without arrays may be published.
+
+The files are not flushed to the device, as those of the runtime's own outputs are not.
+
+## The digest
+
+The digest of a store is one value of 64 hexadecimal digits. It travels in the message, so the
+message trace, the outputs and the logs hold those 64 digits, never the store's data.
+
+**What it gives.**
+
+- *Reproducibility that can be seen.* The runtime compares and records messages
+  ([reproducibility.md](reproducibility.md)), not the files that a message names. With the digest
+  in its reference, two runs whose stores differ have different messages, so comparing their traces
+  or outputs shows it. Without it, two runs can have equal traces while the arrays behind them
+  differ.
+- *Integrity.* A step that opens the store gets the arrays that were published, or an error: a file
+  that was changed, truncated, lost or added since then is `DATA_INVALID`. The digest covers every
+  file, so a file that a file manager leaves in the directory (`.DS_Store`, for example) counts too.
+
+**What it costs.** Every byte of the store's files is read and hashed once by `commit` and once more
+by each `open_store` that gets the digest, so 1 + N times for a store that N steps open. Opening
+costs that also when the module then reads only a small region. Measured with a prototype on
+TensorStore 0.1.87, on Linux x86-64 with 8 threads, for 0.27 GB of `float64` whose files the system
+had in its cache: writing and publishing a store took about 1.7 times as long with the digest as
+without, and opening one checked about 1.5 GB of array data per second. On a network file system the
+second reading can cost much more than the hashing.
+
+**What it does not say.** The digest is a function of the store's *files*, so it depends on
+everything that shapes them: the data, the attributes, the chunks, the compression and its level,
+and the provider's engine ([Reproducibility](#reproducibility)). Equal digests mean equal arrays.
+Different digests mean different files, not that the arrays differ: the same values with other
+chunks, from another version of the engine or, where it compresses to other bytes, on another
+platform have another digest. The messages of such runs then differ although the science agrees.
+What compares messages takes that as a difference: the traces of two runs, and a module's golden
+outputs in the contract checks, whose tolerances apply to numbers only. Golden outputs that are to
+hold on every platform therefore come from an instance that leaves the digest out.
+
+**Which to choose.** The digest is on by default, because a module that leaves it out weakens what
+the run's trace says, which nobody notices from the results.
+
+| Keep the digest | Leave it out |
+|---|---|
+| The store is a result, or an input of steps whose results matter | The store holds intermediate values that nobody compares |
+| Runs are compared by their traces or outputs, on one platform with one version of the runtime | Runs are compared across platforms or engine versions |
+| The store is small beside the work of the steps, or its readers read most of it | The store is large and a step reads little of it, or many steps open it |
+| The store may be copied, archived or kept beyond the run | The store is used once, in the run that wrote it |
+
+A module that writes a store leaves the digest out with `"digest": false`. It SHOULD make this a
+parameter with the digest as its default, so that the workflow's author decides, and SHOULD then put
+something else in its output that changes with the data: a norm, a count, or a digest of the values
+that matter. To leave out the check of one reading step only, the reading module drops
+`directory_sha256` from the reference it passes to `open_store`; the trace keeps it.
+
+## Size limits
+
+| What | `details.limit` | Limit | Macro |
+|---|---|---|---|
+| Each document passed to the service, the create document included | `"document"` | 16 MiB | `PRAENORA_ARRAY_STORE_MAX_DOCUMENT_SIZE` |
+| The `zarr.json` files of one store together, read or written | `"metadata"` | 16 MiB | `PRAENORA_ARRAY_STORE_MAX_METADATA_SIZE` |
+| One chunk of an array that is read, decoded | `"chunk"` | 512 MiB | `PRAENORA_ARRAY_STORE_MAX_READ_CHUNK_SIZE` |
+| One chunk, or one shard, of an array that is created, decoded | `"chunk"` | 128 MiB | `PRAENORA_ARRAY_STORE_MAX_WRITE_CHUNK_SIZE` |
+| The chunks that one `read` or `write` touches; the chunks in a shard | `"chunks"` | 1,048,576 | `PRAENORA_ARRAY_STORE_MAX_CHUNKS` |
+| The buffer of one `read` | `"buffer"` | `max_buffer_bytes`, 8 GiB by default | `PRAENORA_ARRAY_STORE_DEFAULT_MAX_BUFFER_SIZE` |
+
+What exceeds a limit is `RESOURCE_EXHAUSTED`, before the engine sees it: a store whose metadata
+declares a chunk of 2^40 elements is refused, not tried. An allocation that fails is
+`RESOURCE_EXHAUSTED` too, without `details.limit`, where the provider can catch it; where an
+engine's own thread runs out of memory, the process may end, and a module host contains that
+([process-isolation.md](process-isolation.md)).
+
+## Errors
+
+| Condition | Status |
+|---|---|
+| A NULL handle, sink, sink `write` or out pointer; bytes whose data is NULL with a size | `INVALID_ARGUMENT` |
+| A document that is not a JSON object; an unknown member; a member of the wrong type or value; a name, `href` or region that is not allowed | `INVALID_ARGUMENT`, `details.pointer` |
+| A view that is NULL, not valid or does not fit the array | `INVALID_ARGUMENT`, `details.reason` `"view"`, `details.member` where one is wrong |
+| A call on a writer that is spoiled or committed | `INVALID_STATE`, `details.reason` `"spoiled"` or `"committed"` |
+| A store whose name is taken | `INVALID_STATE`, `details.reason` `"exists"` |
+| No such store, or no such array | `NOT_FOUND` |
+| Metadata that is missing or malformed; a store whose digest differs; a link or a special file inside a store whose digest is computed or checked | `DATA_INVALID`, `details.reason` `"metadata"`, `"digest"` or `"link"` |
+| A chunk that cannot be decoded | `DATA_INVALID`, `details.engine_error` |
+| A store or an array with a feature that the provider does not read | `UNSUPPORTED`, `details.reason` `"zarr-format"`, `"dtype"`, `"codec"` or `"metadata"` |
+| A compression or shards that the provider does not offer | `UNSUPPORTED`, `details.reason` `"compression"` or `"shards"` |
+| A limit exceeded; out of memory | `RESOURCE_EXHAUSTED`, `details.limit` for a limit |
+| `cancel_requested()` reported nonzero | `CANCELLED` |
+| A file or directory that cannot be read, written or renamed | `IO_ERROR`, `details.engine_error` where the engine raised it |
+| A sink refused a write | the status `write` returned |
+| Any other failure of the engine or the provider | `INTERNAL`, `details.engine_error` where the engine raised it |
+
+The checks of the documents, names, views, regions, limits and metadata are not part of the header.
+Providers in this repository MUST share one internal implementation of them, never installed, so
+that each refuses the same input with the same status and the same `details.pointer`.
+
+## What the service guards
+
+A module gets its directories from the runtime and hands them to the service, and native code can
+open files without it. So, like the runtime's other rules for modules, these are guard rails for
+module authors, not a security boundary: a store is created only directly in the step's own work
+directory, and a reference from a message opens only what lies below the work root by its path,
+never an unfinished store. Under the restricted sandbox profile
+([process-isolation.md](process-isolation.md#the-restricted-profile)) a step can write only in its
+own work directory, where the service writes, and in its module host's temporary directory. The
+service has no network access and opens local files only.
+
+## Reproducibility
+
+- The files of a store are a function of what was written: the same calls with the same data give
+  the same bytes, on one platform with one build of the provider, whatever the strides of the
+  module's memory, the session's `concurrency` and the time. When an array is written in several
+  calls, how it was cut into calls does not matter either, as long as no element is written twice.
+  A provider stores no time, host name or random value.
+- What `read` returns is a function of the store and the request.
+- A run's fingerprint records the provider and its engine object
+  ([runtime-services.md](runtime-services.md#fingerprint)), which names the engine's version:
+  another version may compress to other bytes, and so to another digest. The fingerprint covers the
+  configuration, not the files a parameter names; a store that `open_path` reads is covered when the
+  parameters give its `directory_sha256`, which the workflow's author then SHOULD do.
+- A run that publishes a store in each tick keeps them all, below its work root.
+
+## Evolution
+
+A later minor of the service MAY append functions to the table and members to the view, add optional
+members to the requests, and add members to `describe`'s document, the info and the store reference
+that a module can ignore; a provider MAY offer more codecs and compressions at any time. It never
+changes the meaning of what exists. A provider of a later minor still refuses what it does not know,
+so a module that sends a member a provider does not know gets `INVALID_ARGUMENT`, never a silent
+default. A breaking change is a new major, with a new table.
+
+Not in this version: changing or appending to a published store, Zarr v2, strings and times as data
+types (a time axis is an integer or floating-point array with attributes that say so, as the CF
+conventions define it), remote stores, and removing stores. How messages carry large arrays in
+general is open ([open-questions.md](../open-questions.md), OQ-7).
+
+## References
+
+- [ADR-0054](../adr/ADR-0054-array-store-service.md): the decision.
+- [runtime-services.md](runtime-services.md): service providers, resolution and loading.
+- [protocol.md](protocol.md#store-references): store references in messages.
+- [python-service.md](python-service.md#the-directory-digest): the directory digest.
+- [threading-and-ownership.md](threading-and-ownership.md): who owns what across the ABI.
+- [module-developer-guide.md](../module-developer-guide.md#requiring-services): using a service.
+- [The Zarr specifications](https://github.com/zarr-developers/zarr-specs).

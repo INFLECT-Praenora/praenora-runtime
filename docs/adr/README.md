@@ -78,3 +78,4 @@ Some ADRs have a split status, for example "Accepted (shape) / Proposed (details
 | [ADR-0051](ADR-0051-python-modules-call-runtime-services.md) | Python modules call runtime services through praenora.sdk | Proposed | 2026-12-16 |
 | [ADR-0052](ADR-0052-model-hrefs-and-model-files.md) | The forms of a model href, and model files as workflow inputs | Proposed | 2026-12-17 |
 | [ADR-0053](ADR-0053-module-host-removes-its-temporary-directory.md) | A module host removes its temporary directory when its runtime is gone | Proposed | 2026-12-24 |
+| [ADR-0054](ADR-0054-array-store-service.md) | Array store service v0 and the provider tensorstore | Proposed | 2026-12-30 |
