@@ -167,15 +167,16 @@ runtime is killed removes it under its sandbox profile.
 
 ## Common to every platform
 
-- **Compilers.** C++17 without extensions and C99. Configuration stops below GCC 9, Clang 10,
-  AppleClang 13 or MSVC 19.29 (Visual Studio 2019 16.10). Warnings are `-Wall -Wextra -Wpedantic`
-  for GCC and Clang and `/W4 /permissive- /utf-8 /Zc:__cplusplus /EHsc` for MSVC;
+- **Compilers.** C++17 without extensions and C99, and C++20 for the engine library of the
+  tensorstore provider ([below](#the-tensorstore-provider)). Configuration stops below GCC 9, Clang
+  10, AppleClang 13 or MSVC 19.29 (Visual Studio 2019 16.10). Warnings are `-Wall -Wextra
+  -Wpedantic` for GCC and Clang and `/W4 /permissive- /utf-8 /Zc:__cplusplus /EHsc` for MSVC;
   `PRAENORA_WARNINGS_AS_ERRORS=ON` adds `-Werror` or `/WX`. GCC 13 and newer also get
   `-Wno-dangling-reference` for C++: its reports here are all false alarms, references to objects
   that outlive the call (such as a loaded provider); the targets that compile libRoadRunner's
   headers get MSVC's `/wd4702`, for unreachable code in its `rr/Setting.h`; and the wrapper that
-  SWIG generates for the Python extension is compiled with the compiler's default warnings, never
-  as errors, while the facade it wraps has the project's.
+  SWIG generates for the Python extension is compiled with the compiler's default warnings, never as
+  errors, while the facade it wraps has the project's.
 - **One architecture per build.** A module manifest names one `platform.arch`, so a build targets
   one architecture: several `CMAKE_OSX_ARCHITECTURES` values are refused.
 - **Platform names.** Manifests and `praenora version` name the platform as `linux`, `macos` or
@@ -453,20 +454,76 @@ license files of libAntimony, libSBML, SBMLNetwork and expat only from a directo
 `PRAENORA_THIRD_PARTY_LICENSE_DIRS` names, such as a dependency bundle's `licenses/`
 ([developer-guide.md](developer-guide.md#license-files)).
 
+## The tensorstore provider
+
+The service provider `tensorstore`, which reads and writes Zarr v3 stores with TensorStore
+([specs/array-store-service.md](specs/array-store-service.md#the-tensorstore-provider)), is built
+only with `-DPRAENORA_WITH_TENSORSTORE=ON`. It needs TensorStore 0.1.87 as static libraries, with
+the Zarr v3 driver, its codecs and the key-value store of local files, and the build never downloads
+them. TensorStore installs no CMake package of its own: a dependency bundle of
+[praenora-runtime-deps](https://github.com/INFLECT-Praenora/praenora-runtime-deps), since 0.3.0,
+holds them in `tensorstore`, with the package `tensorstore` that praenora-runtime-deps writes for
+them, whose target `tensorstore::all_drivers` the provider links
+([developer-guide.md](developer-guide.md#using-a-dependency-bundle)). The bundle's nlohmann/json
+3.12.0 (in `json-schema-validator`) goes with it, exactly that version, since types of it are in
+TensorStore's interface; it stands first in `CMAKE_PREFIX_PATH`, so that the runtime takes the same
+one. With `<bundle>` the bundle's directory, a local preset in `CMakeUserPresets.json`
+([developer-guide.md](developer-guide.md#the-tensorstore-provider)):
+
+```json
+{
+  "name": "dev-tensorstore-local",
+  "hidden": true,
+  "cacheVariables": {
+    "CMAKE_PREFIX_PATH": "<bundle>/json-schema-validator;<bundle>/jsoncons;/opt/homebrew;<bundle>/tensorstore",
+    "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
+    "PRAENORA_WITH_TENSORSTORE": "ON"
+  }
+}
+```
+
+Configuring prints a line for TensorStore, and stops with a message that names what is missing, or
+the other version of TensorStore or of nlohmann/json that it found
+([`cmake/PraenoraTensorstore.cmake`](../cmake/PraenoraTensorstore.cmake)). Exactly 0.1.87 is
+accepted: TensorStore promises no stable interface between its releases, and the provider relies on
+some of its behavior that its documentation does not describe.
+
+TensorStore's headers need C++20, and its static libraries at least the compiler that built the
+bundle ([developer-guide.md](developer-guide.md#using-a-dependency-bundle)). Only the provider's
+engine library, `praenora_tensorstore_engine`, is compiled as C++20.
+
+- **macOS.** The bundle's libraries are built for macOS 14 with AppleClang 21, so a build with the
+  provider needs `CMAKE_OSX_DEPLOYMENT_TARGET` 14.0 or later. Not yet built there.
+- **Linux.** Built and tested locally, in a container of Ubuntu 24.04 with GCC 13.3, against the
+  released bundle 0.3.0. The provider library is about 25 MB in a Release build, needs only
+  the C and C++ libraries of the system, and exports only `praenora_provider_get_api`, which
+  `providers.tensorstore.exports` checks.
+- **Windows.** The bundle's libraries are built with Visual Studio 2022 (MSVC 19.44), and its
+  package passes the compile options and definitions that TensorStore's headers need there. Not yet
+  built there.
+
+The provider goes where the build tree's runtime looks for the providers of its installation
+(`build/<preset>/lib/praenora/providers/tensorstore/`), so `praenora providers list` lists it
+without a provider path, and it is installed to `<prefix>/lib/praenora/providers/tensorstore/`. It
+links TensorStore with Abseil, half, re2, riegeli, Blosc, LZ4, Snappy, zlib and Zstandard, each
+under its own license; an installation holds their license files only from a directory that
+`PRAENORA_THIRD_PARTY_LICENSE_DIRS` names, such as the bundle's `licenses/`
+([developer-guide.md](developer-guide.md#license-files)).
+
 ## The CI presets
 
 The `ci-*` presets, for continuous-integration jobs, do not use the installations of the sections
 above. They take nlohmann/json (from the bundle's `json-schema-validator` directory), jsoncons
 (from its `jsoncons` directory, required: `CMAKE_REQUIRE_FIND_PACKAGE_jsoncons`), libRoadRunner
-with libroadrunner-deps' libraries, LLVM and libAntimony from a dependency bundle of
+with libroadrunner-deps' libraries, LLVM, libAntimony and TensorStore from a dependency bundle of
 [praenora-runtime-deps](https://github.com/INFLECT-Praenora/praenora-runtime-deps), one per
 platform key, at the release that
 [`cmake/PraenoraRuntimeDepsPin.cmake`](../cmake/PraenoraRuntimeDepsPin.cmake) pins
 ([developer-guide.md](developer-guide.md#using-a-dependency-bundle)), and build yaml-cpp, spdlog,
 GoogleTest and cpp-httplib (header-only) from their pinned commits with FetchContent. Each key has
-a configure, build and test preset in `CMakePresets.json`, which builds both engine providers, the
-Python environment with the provider `python`, the Python bindings and the tests, with warnings as
-errors
+a configure, build and test preset in `CMakePresets.json`, which builds the three engine providers,
+the Python environment with the provider `python`, the Python bindings and the tests, with warnings
+as errors
 ([developer-guide.md](developer-guide.md#ci-presets) lists what they set):
 
 | Preset | Bundle | Inherits | Status |
@@ -475,6 +532,9 @@ errors
 | `ci-macos-arm64-release` | `macos-arm64-release` | `macos-arm64-release`, with `CMAKE_OSX_DEPLOYMENT_TARGET` 15.0, the Python environment bundle's (the dependency bundle's is 14.0) | Verified by CI, with the deployment target 14.0 until the Python environment 0.3.0 raised it, and with 15.0 since (run 50539659801): configure, build without warnings and every test, with AppleClang 21 and fetched yaml-cpp, spdlog and GoogleTest. Locally also against a bundle built with AppleClang 17, with Homebrew's yaml-cpp, spdlog and GoogleTest instead of fetched ones, and so with their deployment target, 15.0, and since cpp-httplib is a dependency with it installed header-only: configure, build and every test, from a shell outside any sandbox ([developer-guide.md](developer-guide.md#ci-presets)). With fetched cpp-httplib, verified by CI too. |
 | `ci-windows-x64-release` | `windows-x64-release` | `windows-x64-release`, with `CMAKE_TRY_COMPILE_CONFIGURATION` Release | Verified by CI: configure, build without warnings and every test, with MSVC 19.44 and fetched yaml-cpp, spdlog and GoogleTest. With fetched cpp-httplib, the control API and the OTLP export too. |
 | `ci-windows-x64-debug` | `windows-x64-debug` | `windows-x64-debug`, with `CMAKE_TRY_COMPILE_CONFIGURATION` Debug | Verified by CI, as for Release; with fetched cpp-httplib, the control API and the OTLP export too (run 45165537866, [releasing.md](releasing.md#what-the-runs-verified)). |
+
+What the table says was verified before the presets took the dependency bundle 0.3.0 and the Python
+environment 0.4.0 and built the tensorstore provider: no CI run has built or tested those yet.
 
 The jobs of the CI workflow, `.github/workflows/build.yml`, run these presets, each on the runner
 image of its bundle's job in praenora-runtime-deps ([releasing.md](releasing.md#the-workflow)); what

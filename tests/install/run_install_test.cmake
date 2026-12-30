@@ -22,7 +22,8 @@
 #   INSTALL_EXAMPLES            a default installation includes the example modules
 #   PROVIDERS                   the service providers a default installation includes (the
 #                               roadrunner provider, in a build with PRAENORA_WITH_ROADRUNNER,
-#                               the antimony provider, with PRAENORA_WITH_ANTIMONY, and the
+#                               the antimony provider, with PRAENORA_WITH_ANTIMONY, the
+#                               tensorstore provider, with PRAENORA_WITH_TENSORSTORE, and the
 #                               providers python and sim-core, with
 #                               PRAENORA_WITH_PYTHON_ENVIRONMENT)
 #   LICENSE_DEPENDENCIES        the dependencies built in the tree (PRAENORA_FETCHED_DEPENDENCIES,

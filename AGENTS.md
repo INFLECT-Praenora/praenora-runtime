@@ -60,6 +60,9 @@ linked:
   runtime copies into the work root when a run starts, Proposed
   ([protocol.md](docs/specs/protocol.md#documents-and-schemas),
   [configuration.md](docs/configuration.md#model-files)).
+- The array store service `praenora.array-store@0`, arrays read from Zarr v3 stores and published as
+  new ones, with the optional provider `tensorstore`, Proposed
+  ([array-store-service.md](docs/specs/array-store-service.md)).
 
 What is verified where: [docs/platforms.md](docs/platforms.md#verification-status) and
 [docs/releasing.md](docs/releasing.md#what-the-runs-verified). What is still open:
@@ -71,8 +74,9 @@ Dependencies and how to install them on each platform:
 [docs/developer-guide.md](docs/developer-guide.md#dependencies) and
 [docs/platforms.md](docs/platforms.md). jsoncons must be exactly 1.10.0 and cpp-httplib 0.67.x.
 A default build never uses the network; `-DPRAENORA_FETCH_DEPENDENCIES=ON` downloads the missing
-ones at pinned commits. libRoadRunner, libAntimony and the Python environment bundle are never
-downloaded by the build ([dependency bundles](docs/developer-guide.md#using-a-dependency-bundle),
+ones at pinned commits. libRoadRunner, libAntimony, TensorStore and the Python environment bundle
+are never downloaded by the build
+([dependency bundles](docs/developer-guide.md#using-a-dependency-bundle),
 [the Python environment](docs/developer-guide.md#the-python-environment)).
 
 Copy `CMakeUserPresets.json.example` to `CMakeUserPresets.json` (git-ignored) and edit its hidden
@@ -152,7 +156,9 @@ Details: [docs/architecture.md](docs/architecture.md).
 
 ## Conventions
 
-- **Language.** C++17 without extensions; C99 for the ABI headers. snake_case functions, variables
+- **Language.** C++17 without extensions, but for the one library that includes TensorStore's
+  headers (`src/providers/tensorstore/tensorstore_engine.cpp`, C++20 behind a C++17 header); C99
+  for the ABI headers. snake_case functions, variables
   and files; PascalCase types; internals in `praenora::detail` under `src/runtime/<component>/`;
   what the front ends share in `praenora::frontend` (`src/frontend/`), never copied into one.
   Format with `.clang-format`; `.clang-tidy` holds the static checks.

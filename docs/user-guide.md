@@ -52,10 +52,10 @@ cmake --install build/dev --prefix "${TMPDIR:-/tmp}/praenora-install" --componen
 A release archive holds such an installation, without the example modules, below one directory of
 its own name, `praenora-runtime-<version>-<os>-<arch>-<compiler>-<config>`
 ([developer-guide.md](developer-guide.md#archiving-an-installation)); the Python package is built
-as a wheel instead ([python.md](python.md#building-a-wheel)). It holds the four service
-providers that the CI presets build, `roadrunner`, `antimony`, `python` and `sim-core` (those of
-v0.2.0, made before the provider `python`, hold the first two), the Python environment that
-`python` and `sim-core` run, in `lib/praenora/python-environment/` (about a gigabyte unpacked;
+as a wheel instead ([python.md](python.md#building-a-wheel)). It holds the five service
+providers that the CI presets build, `roadrunner`, `antimony`, `tensorstore`, `python` and
+`sim-core`, the Python environment that `python` and `sim-core` run, in
+`lib/praenora/python-environment/` (about a gigabyte unpacked;
 [The Python environment in an installation](#the-python-environment-in-an-installation)), and the
 license files of the third-party libraries that the providers and the runtime link statically and
 of the environment, in `share/praenora/licenses/` (the environment's in `python-environment/`
@@ -66,7 +66,7 @@ tool where it is (`<name>` stands for the archive's name):
 shasum -a 256 -c <name>.tar.xz.sha256          # sha256sum -c on Linux
 tar -xJf <name>.tar.xz
 ./<name>/bin/praenora version
-./<name>/bin/praenora providers list           # the four providers, usable
+./<name>/bin/praenora providers list           # the five providers, usable
 ```
 
 Beside each archive, a release made by the workflow of [releasing.md](releasing.md) holds the
@@ -432,6 +432,14 @@ provider path:
 antimony    0.4.1  macos-arm64  praenora.model-conversion@0.0  .../build/dev-engines/lib/praenora/providers/antimony/antimony.provider.json      usable
 roadrunner  0.4.1  macos-arm64  praenora.simulation@0.0        .../build/dev-engines/lib/praenora/providers/roadrunner/roadrunner.provider.json  usable
 ```
+
+A build with `-DPRAENORA_WITH_TENSORSTORE=ON`
+([platforms.md](platforms.md#the-tensorstore-provider)) holds the provider `tensorstore`, also in
+the same way. It offers `praenora.array-store@0.0`, with which modules read arrays from stores in
+the format Zarr v3 and publish new stores below the run's work root, as files that other tools open
+([specs/array-store-service.md](specs/array-store-service.md)). A message holds a store's path and,
+by default, the digest of its files, never its data. The runtime does not remove the stores of a
+run: a workflow that publishes one in each tick needs the disk space for all of them.
 
 A build with `-DPRAENORA_WITH_PYTHON_ENVIRONMENT=ON` holds the provider `python` in its build tree
 and in its installation, with the Python environment it runs

@@ -1,5 +1,5 @@
 // The cells of a regular grid, such as the chunks of an array, that a region touches, and the
-// pieces in which a large write goes to an engine.
+// pieces in which a large region goes through an engine.
 //
 // Internal, header-only C++17 with the standard library only; never installed.
 #ifndef PRAENORA_PROVIDERS_COMMON_ARRAY_STORE_CELLS_HPP
@@ -53,7 +53,7 @@ void for_each_cell(const Region& region, const Extents& grid, Visit&& visit) {
     }
 }
 
-// The shape of the pieces of an array that are written one after the other: whole cells of `grid`,
+// The shape of the pieces of an array that are taken one after the other: whole cells of `grid`,
 // at most `most_cells` and as many as `most_bytes` hold, but at least one; first along the last
 // axis, and along an axis only when those after it are covered, so that a piece is contiguous in C
 // order as far as it can be.
@@ -75,6 +75,28 @@ inline Extents piece_shape(const Extents& array, const Extents& grid, std::size_
         most_cells /= taken;
     }
     return piece;
+}
+
+// Calls visit(piece) for each of the pieces that `region` of an array is taken in, one after the
+// other: at most `most_bytes` of elements of `item` bytes, in at most `most_files` files. A piece
+// has all of the region's elements in its files; only the elements in a file that holds more than
+// `most_bytes`, a large shard, are taken in several pieces, of whole chunks and one at least, before
+// those in the next file, so that the index of a shard is not read more often than that needs.
+template <class Visit>
+void for_each_piece(const Region& region, const Extents& array, const Extents& files,
+                    const Extents& chunks, std::size_t item, std::uint64_t most_bytes,
+                    std::uint64_t most_files, Visit&& visit) {
+    std::uint64_t file = item;
+    for (const std::uint64_t extent : files) {
+        file *= extent;
+    }
+    const Extents whole = piece_shape(array, files, item, most_bytes, most_files);
+    const Extents cut = file <= most_bytes
+                            ? whole
+                            : piece_shape(files, chunks, item, most_bytes, UINT64_MAX);
+    for_each_cell(region, whole, [&](const Extents&, const Region& part) {
+        for_each_cell(part, cut, [&](const Extents&, const Region& piece) { visit(piece); });
+    });
 }
 
 } // namespace praenora::detail::array_store

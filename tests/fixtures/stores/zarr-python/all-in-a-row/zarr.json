@@ -1,0 +1,63 @@
+{
+  "shape": [
+    16,
+    32
+  ],
+  "data_type": "float64",
+  "chunk_grid": {
+    "name": "regular",
+    "configuration": {
+      "chunk_shape": [
+        16,
+        32
+      ]
+    }
+  },
+  "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+      "separator": "/"
+    }
+  },
+  "fill_value": "NaN",
+  "codecs": [
+    {
+      "name": "transpose",
+      "configuration": {
+        "order": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "name": "bytes",
+      "configuration": {
+        "endian": "big"
+      }
+    },
+    {
+      "name": "blosc",
+      "configuration": {
+        "typesize": 8,
+        "cname": "lz4",
+        "clevel": 5,
+        "shuffle": "shuffle",
+        "blocksize": 0
+      }
+    },
+    {
+      "name": "crc32c"
+    }
+  ],
+  "attributes": {
+    "units": "mM"
+  },
+  "dimension_names": [
+    "t",
+    "x"
+  ],
+  "zarr_format": 3,
+  "node_type": "array",
+  "storage_transformers": []
+}

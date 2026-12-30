@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace praenora::detail::array_store {
 
@@ -47,6 +48,13 @@ struct StoredArray {
     std::string fill; // the bytes of one element
 };
 
+// Memory that an engine fills, as SourceView is memory that it reads: the first element of a part of
+// a buffer, which `data` keeps alive as a whole, and the strides, in bytes, of every axis.
+struct TargetView {
+    std::shared_ptr<char> data;
+    std::vector<std::int64_t> strides;
+};
+
 class EngineArray {
 public:
     EngineArray() = default;
@@ -54,7 +62,9 @@ public:
     EngineArray& operator=(const EngineArray&) = delete;
     virtual ~EngineArray() = default;
 
-    // Reads the elements of `region`, which has some, into `target`, C-contiguous.
+    // Reads the elements of `region`, which has some, into `target`. Called with whole chunks or
+    // parts of them, at most kMaxPieceBytes of elements or one chunk, in at most kMaxPieceFiles
+    // files, one call after the other.
     //
     // Polls `host` on the caller's thread, at least every 100 ms, with
     // praenora::providers::cancel_requested() (cancellable_lock.hpp), which knows a host that is
@@ -62,7 +72,7 @@ public:
     // work in progress. After that, as after any failure, the array is destroyed at once and its
     // session perhaps soon after: work that is left keeps what it needs of them alive, `target`
     // too.
-    virtual void read(const Region& region, const std::shared_ptr<char>& target,
+    virtual void read(const Region& region, const TargetView& target,
                       const praenora_host_api* host) = 0;
 
     // Writes the elements of `source`, which has some, to the region of its shape at `origin`.
@@ -75,8 +85,9 @@ public:
     virtual void write(const Extents& origin, const SourceView& source) = 0;
 };
 
-// How much one EngineArray::write() gets at most, and so how much is written between two polls of
-// the host. (No file holds more: a chunk or shard to be written has at most 128 MiB of elements.)
+// How much one call of an EngineArray gets at most, and so how much is written between two polls of
+// the host, and how much of a read may go on when it was cancelled. (No file that is written holds
+// more: its chunk or shard has at most 128 MiB of elements.)
 constexpr std::uint64_t kMaxPieceBytes = PRAENORA_ARRAY_STORE_MAX_WRITE_CHUNK_SIZE;
 constexpr std::uint64_t kMaxPieceFiles = 256;
 

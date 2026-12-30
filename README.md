@@ -16,7 +16,8 @@ and Python bindings (`praenora.runtime`). The runtime can export its metrics and
 OpenTelemetry collector over OTLP. Heavy engines
 come from service providers that the runtime loads on demand: modules simulate models through the
 simulation service `praenora.simulation@0`, and translate them from one format to another, such as
-Antimony to SBML, through the model conversion service `praenora.model-conversion@0`, without
+Antimony to SBML, through the model conversion service `praenora.model-conversion@0`, and exchange
+large arrays as Zarr v3 stores through the array store service `praenora.array-store@0`, without
 linking an engine themselves. A module can also be written in Python, against the packages of a
 pinned Python environment that the runtime embeds and its installations carry.
 
@@ -41,6 +42,13 @@ libRoadRunner 2.11.0 and LLVM 13.0.1 on macOS arm64 and, by CI, on Linux x86-64 
 `-DPRAENORA_WITH_ANTIMONY=ON` and libAntimony 3.3 built from source
 ([docs/platforms.md](docs/platforms.md#the-antimony-provider)), and is verified with libAntimony
 3.3.0 on the same platforms.
+
+Then the array store service `praenora.array-store@0`, Proposed: modules read arrays from Zarr v3
+stores into native memory and publish new ones, so that messages carry a reference to a store and
+not its data ([docs/specs/array-store-service.md](docs/specs/array-store-service.md)). Its optional
+provider `tensorstore` is built only with `-DPRAENORA_WITH_TENSORSTORE=ON` and the TensorStore
+0.1.87 of a dependency bundle ([docs/platforms.md](docs/platforms.md#the-tensorstore-provider)), and
+is verified on Linux x86-64 only, not yet by CI.
 
 Then process isolation: a step's module instance can run in a module host
 (`praenora-module-host`), a process of its own with the service providers its module uses, so that
@@ -239,18 +247,18 @@ failed, 2 usage, 3 validation, 4 load, 5 timeout, 70 internal, 74 I/O, 130 inter
 ## Licensing
 
 This repository's files are under the MIT license ([LICENSE](LICENSE)), copyright The Praenora
-developers ([ADR-0040](docs/adr/ADR-0040-mit-license.md)). The third-party code that the build
-links statically is not: the service providers link their engines (libRoadRunner with LLVM and
-libSBML, libAntimony) statically, and each keeps the license of its upstream project. Installations,
-and release archives made from them, hold the license files in `share/praenora/licenses/`: this
-repository's, that of `ode-uq-spec`, whose target descriptor schema is embedded in the runtime as
-published (MIT, copyright ODE-UQ Specification contributors;
+developers ([ADR-0040](docs/adr/ADR-0040-mit-license.md)). The third-party code that the build links
+statically is not: the service providers link their engines (libRoadRunner with LLVM and libSBML,
+libAntimony, TensorStore) statically, and each keeps the license of its upstream project.
+Installations, and release archives made from them, hold the license files in
+`share/praenora/licenses/`: this repository's, that of `ode-uq-spec`, whose target descriptor schema
+is embedded in the runtime as published (MIT, copyright ODE-UQ Specification contributors;
 [spec/ode-uq/README.md](spec/ode-uq/README.md#license-and-attribution)), those of the dependencies
-built in the tree, and those of the directories that
-`PRAENORA_THIRD_PARTY_LICENSE_DIRS` names, such as the `licenses/` directory of a dependency bundle
+built in the tree, and those of the directories that `PRAENORA_THIRD_PARTY_LICENSE_DIRS` names, such
+as the `licenses/` directory of a dependency bundle
 ([docs/developer-guide.md](docs/developer-guide.md#license-files)). Distributing the providers
 raises questions that are still open: the terms of the NLEQ solvers and the statically linked
 LGPL-2.1 libSBML (OQ-27), and libAntimony's license and those of its dependencies (OQ-29)
-([docs/open-questions.md](docs/open-questions.md)). With the Python environment, installations
-and archives also hold the environment, CPython and the packages its lock pins, each under its own
+([docs/open-questions.md](docs/open-questions.md)). With the Python environment, installations and
+archives also hold the environment, CPython and the packages its lock pins, each under its own
 license, with their license files in `share/praenora/licenses/python-environment/`.

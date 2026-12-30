@@ -504,6 +504,21 @@ if(PRAENORA_WITH_ANTIMONY)
         "PRAENORA_TEST_SBMLNETWORK_VERSION=\"${PRAENORA_SBMLNETWORK_VERSION}\"")
     add_dependencies(praenora_contract_tests praenora_provider_antimony)
 endif()
+# With the tensorstore provider (PRAENORA_WITH_TENSORSTORE): the service checks of the array store
+# service against it (contract/array_store_service_tensorstore_test.cpp), and what it does beyond
+# them (contract/tensorstore_provider_test.cpp). PRAENORA_TEST_TENSORSTORE_MANIFEST names its
+# manifest.
+if(PRAENORA_WITH_TENSORSTORE)
+    target_sources(praenora_contract_tests PRIVATE
+        contract/array_store_service_tensorstore_test.cpp
+        contract/tensorstore_provider_test.cpp)
+    set(_praenora_tensorstore_manifest
+        "$<GENEX_EVAL:$<TARGET_PROPERTY:praenora_provider_tensorstore,PRAENORA_PROVIDER_MANIFEST>>")
+    target_compile_definitions(praenora_contract_tests PRIVATE
+        "PRAENORA_TEST_TENSORSTORE_MANIFEST=\"${_praenora_tensorstore_manifest}\""
+        "PRAENORA_TEST_TENSORSTORE_VERSION=\"${PRAENORA_TENSORSTORE_VERSION}\"")
+    add_dependencies(praenora_contract_tests praenora_provider_tensorstore)
+endif()
 
 # Lifecycle tests: call order, cleanup, timeouts and cancellation of module instances, calls into
 # one library from instances of several loads of it, and the runtime services an instance is
@@ -569,7 +584,7 @@ if(TARGET praenora_module_host)
     add_dependencies(praenora_integration_tests praenora_module_host)
 endif()
 # With the roadrunner provider, the build tree's runtime finds it without a provider path; so it
-# does the antimony provider.
+# does the antimony provider and the tensorstore provider.
 if(PRAENORA_WITH_ROADRUNNER)
     target_compile_definitions(praenora_integration_tests PRIVATE PRAENORA_TEST_WITH_ROADRUNNER)
     add_dependencies(praenora_integration_tests praenora_provider_roadrunner)
@@ -577,6 +592,10 @@ endif()
 if(PRAENORA_WITH_ANTIMONY)
     target_compile_definitions(praenora_integration_tests PRIVATE PRAENORA_TEST_WITH_ANTIMONY)
     add_dependencies(praenora_integration_tests praenora_provider_antimony)
+endif()
+if(PRAENORA_WITH_TENSORSTORE)
+    target_compile_definitions(praenora_integration_tests PRIVATE PRAENORA_TEST_WITH_TENSORSTORE)
+    add_dependencies(praenora_integration_tests praenora_provider_tensorstore)
 endif()
 
 # The control API's server core (src/server), through the shared library: addresses, scopes,

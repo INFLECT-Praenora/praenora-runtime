@@ -1,7 +1,7 @@
-# What the finders of the service providers' engines share (cmake/PraenoraRoadrunner.cmake and
-# cmake/PraenoraAntimony.cmake): the error for a dependency that is missing, the status line of one
-# that was found, the repair of imported targets on macOS, and what libSBML's static package needs
-# on Windows.
+# What the finders of the service providers' engines share (cmake/PraenoraRoadrunner.cmake,
+# cmake/PraenoraAntimony.cmake and cmake/PraenoraTensorstore.cmake): the error for a dependency that
+# is missing, the status line of one that was found, the repair of imported targets on macOS, and
+# what libSBML's static package needs on Windows.
 #
 # praenora_engine_dependency_missing(<option> <provider> <what> <how>)
 #

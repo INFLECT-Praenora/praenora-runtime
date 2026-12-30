@@ -127,9 +127,10 @@ Its jobs:
    cmake --build --preset ci-<key> --target package_examples
    ```
 
-   The presets are those of [developer-guide.md](developer-guide.md#ci-presets): both providers,
-   the Python environment with the provider `python`, the Python bindings and the tests, with
-   warnings as errors, and yaml-cpp, spdlog, GoogleTest and cpp-httplib (header-only) built from
+   The presets are those of [developer-guide.md](developer-guide.md#ci-presets): the
+   providers `roadrunner`, `antimony` and `tensorstore`, the Python environment with the providers
+   `python` and `sim-core`, the Python bindings and the tests, with warnings as errors, and
+   yaml-cpp, spdlog, GoogleTest and cpp-httplib (header-only) built from
    their pinned commits. `ctest` runs every test of the tree.
    Its test preset sets `PRAENORA_TESTS_REQUIRE_LISTENERS=1`, so the tests that open local
    listeners (label `server`, and the Python test of the OTLP export) fail, instead of skipping,
@@ -399,8 +400,8 @@ The release procedure relies on these settings:
      ```
 
    - Unpack both into one directory, then run its `bin/praenora version` and
-     `bin/praenora providers list` (the four providers, `roadrunner`, `antimony`, `python` and
-     `sim-core`, usable), and the example workflow from
+     `bin/praenora providers list` (the five providers, `roadrunner`, `antimony`, `tensorstore`,
+     `python` and `sim-core`, usable), and the example workflow from
      `share/praenora/examples/workflows/estimate-predict/` with that tool, without `--module-path`:
      the examples archive holds the example modules, so no local build is needed
      ([user-guide.md](user-guide.md#getting-the-tool),
@@ -410,8 +411,9 @@ The release procedure relies on these settings:
      the libraries of each file.
    - Check that the archives may be published under the licenses of what they hold
      ([developer-guide.md](developer-guide.md#license-files)): for the NLEQ1 and NLEQ2 solvers
-     that libRoadRunner links, and for libSBML (LGPL-2.1), which both providers link statically,
-     see OQ-27 and OQ-29 ([open-questions.md](open-questions.md)). cpp-httplib (MIT) is compiled
+     that libRoadRunner links, and for libSBML (LGPL-2.1), which the providers `roadrunner`
+     and `antimony` link statically, see OQ-27 and OQ-29
+     ([open-questions.md](open-questions.md)). cpp-httplib (MIT) is compiled
      in from its header (into the runtime library, the tool and the module host) and taken from
      its pinned commit, so its license is in `share/praenora/licenses/httplib/`, as yaml-cpp's and
      spdlog's are. The Python environment holds CPython and the packages it pins, each under its

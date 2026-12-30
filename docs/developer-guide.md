@@ -27,6 +27,7 @@ with `find_package` in CONFIG mode:
 | Python, with its headers | 3.10 | the Python bindings |
 | libRoadRunner (C++, `roadrunner-static`) and the LLVM it was built with | 2.11 | the roadrunner provider, with `PRAENORA_WITH_ROADRUNNER` only ([platforms.md](platforms.md#the-roadrunner-provider)) |
 | libAntimony (`antimony-static`, built from source) and the libSBML, SBMLNetwork and expat it was built against | 3.3 | the antimony provider, with `PRAENORA_WITH_ANTIMONY` only ([platforms.md](platforms.md#the-antimony-provider)) |
+| TensorStore, as static libraries with the CMake package of a dependency bundle, a C++20 compiler, and nlohmann/json 3.12.0 as the package | 0.1.87, exactly | the tensorstore provider, with `PRAENORA_WITH_TENSORSTORE` only ([platforms.md](platforms.md#the-tensorstore-provider)) |
 
 The third-party libraries link privately into the runtime, so neither the installed headers nor the
 installed CMake package mention them. The commands that install them on each platform are in
@@ -186,6 +187,14 @@ stands here for the prefixes of the other dependencies:
     "PRAENORA_WITH_ROADRUNNER": "ON",
     "PRAENORA_WITH_ANTIMONY": "ON"
   }
+},
+{
+  "name": "dev-tensorstore-local",
+  "hidden": true,
+  "cacheVariables": {
+    "CMAKE_PREFIX_PATH": "<bundle>/json-schema-validator;<bundle>/jsoncons;/opt/homebrew;<bundle>/tensorstore",
+    "PRAENORA_WITH_TENSORSTORE": "ON"
+  }
 }
 ```
 
@@ -196,11 +205,13 @@ Their other cache variables stay as [Local presets](#local-presets) gives them.
 `roadrunner` directories and `<bundle>/llvm`, with `LLVM_INSTALL_PREFIX`
 ([The roadrunner provider](#the-roadrunner-provider)), and `dev-antimony-local`
 `<bundle>/roadrunner`, `<bundle>/roadrunner/lib/cmake` and `<bundle>/antimony`
-([The antimony provider](#the-antimony-provider)). On Windows the list also holds
-`<bundle>/roadrunner/cmake` (not yet verified in a `dev-local` preset; the Windows CI presets'
-list holds it too); the manifest's `consumer.cmake_prefix_path` lists
-each platform's directories in their order. On macOS these are the directories of the presets
-with which this guide was checked, against a bundle built locally from praenora-runtime-deps.
+([The antimony provider](#the-antimony-provider)); `dev-tensorstore-local` takes
+`<bundle>/tensorstore` ([The tensorstore provider](#the-tensorstore-provider)). On Windows the list
+also holds `<bundle>/roadrunner/cmake` (not yet verified in a `dev-local` preset; the Windows CI
+presets' list holds it too); the manifest's `consumer.cmake_prefix_path` lists each platform's
+directories in their order. On macOS these are the directories of the presets with which this guide
+was checked, against a bundle built locally from praenora-runtime-deps, but for
+`dev-tensorstore-local`, which is not yet verified there.
 
 ## CI presets
 
@@ -220,18 +231,18 @@ environment bundle's from `PRAENORA_RUNTIME_PYENV` (below), and set these cache 
 | `PRAENORA_RUNTIME_DEPS` | `$env{PRAENORA_RUNTIME_DEPS}`, which the configuration checks (below). |
 | `PRAENORA_RUNTIME_PYENV` | `$env{PRAENORA_RUNTIME_PYENV}`, which the configuration checks too. |
 | `PraenoraRuntimePyenv_DIR` | `$env{PRAENORA_RUNTIME_PYENV}/lib/cmake/PraenoraRuntimePyenv`, the Python environment's CMake package. |
-| `CMAKE_PREFIX_PATH` | The bundle's `json-schema-validator`, `jsoncons`, `roadrunner`, `roadrunner/lib/cmake`, `roadrunner/lib/cmake/Poco`, `llvm` and `antimony`, in the order of the manifest's `consumer.cmake_prefix_path`; on Windows also `roadrunner/cmake`, after `roadrunner/lib/cmake/Poco`. |
+| `CMAKE_PREFIX_PATH` | The bundle's `json-schema-validator`, `jsoncons`, `roadrunner`, `roadrunner/lib/cmake`, `roadrunner/lib/cmake/Poco`, `llvm`, `antimony` and `tensorstore`, in the order of the manifest's `consumer.cmake_prefix_path`; on Windows also `roadrunner/cmake`, after `roadrunner/lib/cmake/Poco`. |
 | `LLVM_INSTALL_PREFIX` | The bundle's `llvm`. |
 | `PRAENORA_THIRD_PARTY_LICENSE_DIRS` | The bundle's `licenses` ([License files](#license-files)). |
-| `PRAENORA_WITH_ROADRUNNER`, `PRAENORA_WITH_ANTIMONY`, `PRAENORA_WITH_PYTHON_ENVIRONMENT`, `PRAENORA_BUILD_PYTHON`, `PRAENORA_WARNINGS_AS_ERRORS`, `PRAENORA_FETCH_DEPENDENCIES` | `ON` |
+| `PRAENORA_WITH_ROADRUNNER`, `PRAENORA_WITH_ANTIMONY`, `PRAENORA_WITH_TENSORSTORE`, `PRAENORA_WITH_PYTHON_ENVIRONMENT`, `PRAENORA_BUILD_PYTHON`, `PRAENORA_WARNINGS_AS_ERRORS`, `PRAENORA_FETCH_DEPENDENCIES` | `ON` |
 | `CMAKE_DISABLE_FIND_PACKAGE_yaml-cpp`, `CMAKE_DISABLE_FIND_PACKAGE_spdlog`, `CMAKE_DISABLE_FIND_PACKAGE_googletest`, `CMAKE_DISABLE_FIND_PACKAGE_httplib` | `ON` |
 | `CMAKE_REQUIRE_FIND_PACKAGE_jsoncons` | `ON`: jsoncons must come from the bundle; a bundle without it stops the configuration instead of a download. |
 | `CMAKE_OSX_DEPLOYMENT_TARGET` | `ci-macos-arm64-release` only: `15.0`, the macOS Python environment bundle's (the dependency bundle's is 14.0). |
 | `CMAKE_TRY_COMPILE_CONFIGURATION` | `ci-windows-x64-*` only: `Release` or `Debug`, the configuration of the bundle. The antimony provider's probe links the bundle's libraries when the build is configured, and the Visual Studio generator builds such a program in Debug unless this says otherwise, with another MSVC runtime library than a Release bundle's. |
 
-A tree of these presets builds both providers, the providers `python` and `sim-core` with the
-Python modules of the tests and the example, the Python bindings and the tests, with warnings as
-errors. nlohmann/json
+A tree of these presets builds the providers `roadrunner`, `antimony` and `tensorstore`, the
+providers `python` and `sim-core` with the Python modules of the tests and the example, the Python
+bindings and the tests, with warnings as errors. nlohmann/json
 comes from the dependency bundle, which is first on `CMAKE_PREFIX_PATH`; the Python environment,
 from its bundle's CMake package, which `PraenoraRuntimePyenv_DIR` names (the Python bindings are
 still built for `Python3_EXECUTABLE`, not for the environment's interpreter). jsoncons comes from
@@ -407,6 +418,7 @@ Options are cache variables, set in a preset or on the configure line
 | `PRAENORA_WITH_ROADRUNNER` | OFF | The roadrunner service provider ([below](#the-roadrunner-provider)). |
 | `LLVM_INSTALL_PREFIX` | empty | With `PRAENORA_WITH_ROADRUNNER`: the LLVM that libRoadRunner was built with. |
 | `PRAENORA_WITH_ANTIMONY` | OFF | The antimony service provider ([below](#the-antimony-provider)). |
+| `PRAENORA_WITH_TENSORSTORE` | OFF | The tensorstore service provider ([below](#the-tensorstore-provider)). |
 | `PRAENORA_ASYNCAPI_SCHEMA` | empty | With the tests: the absolute path of a local copy of the official AsyncAPI 3.0.0 JSON Schema, against which the `protocol` tests then check the committed AsyncAPI documents ([testing.md](testing.md#the-official-asyncapi-schema)). |
 | `PRAENORA_ASYNCAPI_PARSER` | empty | With the tests: the absolute path of a directory into which the official AsyncAPI parser (`@asyncapi/parser` 3.6.6, from npm) is installed, with which the `protocol` tests then check the committed AsyncAPI documents, run by Node.js ([testing.md](testing.md#the-official-asyncapi-parser)). |
 | `PRAENORA_NODE_EXECUTABLE` | searched with `find_program()` | With `PRAENORA_ASYNCAPI_PARSER`: the Node.js that runs the parser ([testing.md](testing.md#the-official-asyncapi-parser)). |
@@ -432,6 +444,7 @@ The build tree holds:
 | `build/<preset>/test-providers/<name>/` | The fixture service providers of the tests. |
 | `build/<preset>/lib/praenora/providers/roadrunner/` | The roadrunner provider, with `PRAENORA_WITH_ROADRUNNER`: where the build tree's runtime looks for the providers of its installation. |
 | `build/<preset>/lib/praenora/providers/antimony/` | The antimony provider, with `PRAENORA_WITH_ANTIMONY`, beside it. |
+| `build/<preset>/lib/praenora/providers/tensorstore/` | The tensorstore provider, with `PRAENORA_WITH_TENSORSTORE`, beside them. |
 | `build/<preset>/lib/praenora/providers/python/` | The provider `python`, with `PRAENORA_WITH_PYTHON_ENVIRONMENT`, beside them: its library and manifest, the Python core, the environment file `python-environment.json`, which names the environment the build uses by its absolute path, and the core's copy of `praenora.sdk` ([specs/python-service.md](specs/python-service.md#the-provider-python)). |
 | `build/<preset>/lib/praenora/providers/sim-core/` | The provider `sim-core`, with `PRAENORA_WITH_PYTHON_ENVIRONMENT`, beside them: its library and manifest, its environment file and, in `python/praenora_sim_core/`, the Python code of its table ([specs/sim-core-service.md](specs/sim-core-service.md#the-provider-sim-core)). |
 | `build/<preset>/test-python-modules/<name>/` | The Python fixture modules of the tests, and `build/<preset>/modules/example-predictor-python/` the example Python module, with the environment. |
@@ -461,7 +474,7 @@ some Linux systems):
 | `include/praenora/` | The public headers of the runtime and the SDK. |
 | `share/praenora/schemas/`, `share/praenora/catalog/` | The schemas and the protocol catalog, as the runtime embeds them. |
 | `share/praenora/licenses/` | The license files ([License files](#license-files)). |
-| `lib/praenora/providers/<name>/` | Each service provider built in the tree, its library beside its manifest: `roadrunner`, `antimony`, and, with `PRAENORA_WITH_PYTHON_ENVIRONMENT`, `python`, whose directory holds the Python core, the environment file `python-environment.json` (`{"environment": "../../python-environment", "core": "<core's file name>"}`) and `python/praenora/sdk/` too, and `sim-core`, whose directory holds its environment file (`../../python-environment`, and the core in `../python/`) and its Python sources in `python/praenora_sim_core/`. |
+| `lib/praenora/providers/<name>/` | Each service provider built in the tree, its library beside its manifest: `roadrunner`, `antimony`, `tensorstore`, and, with `PRAENORA_WITH_PYTHON_ENVIRONMENT`, `python`, whose directory holds the Python core, the environment file `python-environment.json` (`{"environment": "../../python-environment", "core": "<core's file name>"}`) and `python/praenora/sdk/` too, and `sim-core`, whose directory holds its environment file (`../../python-environment`, and the core in `../python/`) and its Python sources in `python/praenora_sim_core/`. |
 | `lib/praenora/python-environment/` | With `PRAENORA_WITH_PYTHON_ENVIRONMENT`, the Python environment the build used, unchanged: every file with its permissions, symbolic links as links. |
 | `lib/praenora/modules/<name>/` | The example modules, with the component `Examples` (or `PRAENORA_INSTALL_EXAMPLES`): library, manifest and test vectors, and for `example-predictor-python` its sources in `example-predictor-python.python/`. |
 | `share/praenora/examples/workflows/estimate-predict/` | The example workflow, with the component `Examples` too: `README.md`, `workflow.yaml` and `data/observations.csv`, and, with `PRAENORA_WITH_PYTHON_ENVIRONMENT`, `workflow-python.yaml`. The installation's tool finds the example modules in its module directory, so it runs these configurations without `--module-path`. The files are the source tree's, but `README.md`: the configuration writes a copy into the build tree (`build/<preset>/examples/workflows/estimate-predict/README.md`) whose links to `../../../docs/` name `PRAENORA_DOCUMENTATION_URL` instead, since an installation holds no `docs/`, and installs that; its other bytes are the source's. A change of the source README configures the tree again. |
@@ -501,7 +514,7 @@ installing the component beside a default installation changes none of its files
 The build cannot tell where an installed package keeps its license files, so a static or
 header-only library found with `find_package()` brings them into the installation only through
 `PRAENORA_THIRD_PARTY_LICENSE_DIRS`. The providers' engines (libRoadRunner, LLVM, libSBML,
-libAntimony), an installed jsoncons and an installed nlohmann/json or cpp-httplib (all
+libAntimony, TensorStore), an installed jsoncons and an installed nlohmann/json or cpp-httplib (all
 header-only, as in the `dev` build) are such libraries, and so is an installed spdlog used through
 its header-only target: when the prefixes come from a bundle, name its `licenses/` directory, for
 example in the hidden `dev-local` preset of `CMakeUserPresets.json`:
@@ -617,9 +630,10 @@ Checked on macOS arm64 with Ninja, in Debug trees with and without the Python en
 yet verified with a multi-configuration generator, Visual Studio among them. The workflow makes
 one per platform key ([releasing.md](releasing.md#the-workflow)).
 
-The archive of a `ci-*` tree holds the four providers, `roadrunner`, `antimony`, `python` and
-`sim-core`, the Python environment in `lib/praenora/python-environment/`, and the license files of
-the dependency bundle and of the environment (`share/praenora/licenses/python-environment/`).
+The archive of a `ci-*` tree holds the five providers, `roadrunner`, `antimony`, `tensorstore`,
+`python` and `sim-core`, the Python environment in `lib/praenora/python-environment/`, and the
+license files of the dependency bundle and of the environment
+(`share/praenora/licenses/python-environment/`).
 An archive never holds the shared libraries that the build found installed: its programs load them
 from where the build found them. A `ci-*` job builds yaml-cpp and spdlog in its tree as static
 libraries, from downloaded sources, so its archive needs only the system's libraries, which the job
@@ -722,6 +736,48 @@ model with `antimony` and simulates it with `roadrunner` in one process. The uni
 rules that read a source's text alone (`AntimonyImportCheck.*`, `AntimonyTextCheck.*`,
 `SbmlTextCheck.*`) need no libAntimony and run in every build. Configuring a tree without the
 option removes the provider from it, as for roadrunner.
+
+### The tensorstore provider
+
+The service provider `tensorstore`
+([specs/array-store-service.md](specs/array-store-service.md#the-tensorstore-provider)) is built
+with `PRAENORA_WITH_TENSORSTORE=ON`, from the static libraries of TensorStore 0.1.87 in a
+dependency bundle ([Using a dependency bundle](#using-a-dependency-bundle));
+[platforms.md](platforms.md#the-tensorstore-provider) says how CMake finds them. Keep it in presets
+of its own too: in `CMakeUserPresets.json`, a hidden `dev-tensorstore-local` preset with the
+prefixes, and presets that inherit it before `dev-local`:
+
+```json
+{
+  "name": "dev-tensorstore",
+  "displayName": "Local development with the tensorstore provider, Debug",
+  "inherits": ["macos-arm64-debug", "dev-tensorstore-local", "dev-local"]
+},
+{
+  "name": "dev-tensorstore-asan",
+  "displayName": "Local development with the tensorstore provider, AddressSanitizer and UndefinedBehaviorSanitizer",
+  "inherits": ["macos-arm64-asan", "dev-tensorstore-local", "dev-local"]
+}
+```
+
+with build and test presets of the same names. The macOS deployment target must be at least 14.0
+here too. Then:
+
+```bash
+cmake --preset dev-tensorstore
+cmake --build --preset dev-tensorstore
+ctest --preset dev-tensorstore
+./build/dev-tensorstore/bin/praenora providers list
+```
+
+The build tree's tool lists `tensorstore` without a provider path. The tests add the service checks
+against the provider, its own tests (`TensorstoreProvider.*`) and the tests of its library file
+(`providers.tensorstore.*`); [testing.md](testing.md#the-tensorstore-provider) lists them. The
+provider's engine library, `praenora_tensorstore_engine`, is the one part of the build that is
+compiled as C++20, which TensorStore's headers need; its own header is C++17, and what else the
+providers of the service share (`src/providers/common/array_store/`) is built and tested in every
+build, without TensorStore. Configuring a tree without the option removes the provider from it, as
+for roadrunner.
 
 ### The Python environment
 
@@ -1148,12 +1204,13 @@ To use it in a workflow, bind the step whose capability it implements to it in t
 
 ## Coding conventions
 
-The conventions are listed in [AGENTS.md](../AGENTS.md#conventions): C++17 without extensions and
-C99 for the ABI headers; snake_case functions, variables and files and PascalCase types; internals
-in `praenora::detail` under `src/runtime/<component>/`; `praenora::Error` with an error-taxonomy
-code for failures, and a validation report that collects every problem; public headers free of
-third-party types; only C types across the module ABI; no unordered iteration, wall-clock time or
-unseeded randomness in anything a run records; UTF-8 and LF everywhere.
+The conventions are listed in [AGENTS.md](../AGENTS.md#conventions): C++17 without extensions, but
+for the one library that includes TensorStore's headers, and C99 for the ABI headers; snake_case
+functions, variables and files and PascalCase types; internals in `praenora::detail` under
+`src/runtime/<component>/`; `praenora::Error` with an error-taxonomy code for failures, and a
+validation report that collects every problem; public headers free of third-party types; only C
+types across the module ABI; no unordered iteration, wall-clock time or unseeded randomness in
+anything a run records; UTF-8 and LF everywhere.
 
 Formatting follows [`.clang-format`](../.clang-format), and every C and C++ file of the tree is
 formatted with it, by Apple clang-format 17, which Xcode runs as `xcrun clang-format` (elsewhere,

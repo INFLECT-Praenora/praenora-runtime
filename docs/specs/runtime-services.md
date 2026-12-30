@@ -68,8 +68,8 @@ when something needs one of their services, starts once and keeps loaded for the
     `PRAENORA_WITH_PYTHON_ENVIRONMENT` has ([sim-core-service.md](sim-core-service.md);
     [`sim_core.h`](../../include/praenora/sdk/sim_core.h));
   - `praenora.array-store@0`, reading arrays from Zarr v3 stores into native memory and publishing
-    new stores, which no provider of this repository offers yet
-    ([array-store-service.md](array-store-service.md);
+    new stores, offered by the provider `tensorstore`, which a build with
+    `PRAENORA_WITH_TENSORSTORE` has ([array-store-service.md](array-store-service.md);
     [`array_store.h`](../../include/praenora/sdk/array_store.h)).
   - [LS NOTE: If the above are examples, that's great, but the actual description of what they do and the format they're adhering to needs to be in this document.  I think.]
 

@@ -340,6 +340,37 @@ TEST(ArrayStoreMetadata, UnsupportedFeaturesAreNamed) {
     unsupported(codecs(R"([{"name": "bytes", "configuration": {"endian": "little"}},
                           {"name": "gzip", "configuration": {"level": 5, "window": 1}}])"),
                 "codec");
+    // A few bytes could fill the memory where one codec needs all that the next one makes of them.
+    const std::string blosc = R"({"name": "blosc", "configuration": {"cname": "lz4", "clevel": 5,
+        "shuffle": "noshuffle", "blocksize": 0}})";
+    const std::string gzip = R"({"name": "gzip", "configuration": {"level": 5}})";
+    const std::string zstd = R"({"name": "zstd", "configuration": {"level": 3}})";
+    const std::string crc32c = R"("crc32c")";
+    const auto chain = [](const std::vector<std::string>& after) {
+        std::string list = R"([{"name": "bytes", "configuration": {"endian": "little"}})";
+        for (const std::string& codec : after) {
+            list += ", " + codec;
+        }
+        return list + "]";
+    };
+    for (const std::vector<std::string>& after : std::vector<std::vector<std::string>>{
+             {blosc, zstd},
+             {blosc, gzip},
+             {blosc, blosc},
+             {blosc, crc32c, zstd},
+             {zstd, blosc, gzip},
+             {gzip, crc32c, zstd},
+             {zstd, crc32c, crc32c, blosc}}) {
+        SCOPED_TRACE(chain(after));
+        unsupported(codecs(chain(after)), "codec");
+        unsupported(sharded(chain(after)), "codec");
+    }
+    for (const std::vector<std::string>& after : std::vector<std::vector<std::string>>{
+             {blosc, crc32c}, {zstd, blosc}, {gzip, zstd, crc32c}, {crc32c, crc32c, zstd, gzip}}) {
+        SCOPED_TRACE(chain(after));
+        EXPECT_NO_THROW(store::read_array_metadata(array_json(codecs(chain(after))), kAll));
+        EXPECT_NO_THROW(store::read_array_metadata(array_json(sharded(chain(after))), kAll));
+    }
     // More axes than a view has.
     const json ones(std::vector<int>(33, 1));
     unsupported({{"shape", ones},

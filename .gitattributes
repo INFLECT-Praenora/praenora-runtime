@@ -2,3 +2,4 @@
 *.bat text eol=crlf
 *.png binary
 tests/fixtures/**/bom-crlf/** -text
+tests/fixtures/stores/zarr-python/** -text

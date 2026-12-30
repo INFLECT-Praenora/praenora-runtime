@@ -26,8 +26,8 @@
 namespace praenora::test {
 
 // The provider search paths of `provider_paths` (UTF-8) without the environment, and without the
-// installation's directory: a build tree builds its providers (roadrunner, antimony) where its
-// runtime finds those of an installation, and on Windows a white-box test executable, which holds
+// installation's directory: a build tree builds its providers (src/providers) where its runtime
+// finds those of an installation, and on Windows a white-box test executable, which holds
 // the runtime's objects, sits beside the runtime DLL and so would find them too. A white-box test
 // sees only the providers it names.
 inline std::vector<detail::SearchPath>

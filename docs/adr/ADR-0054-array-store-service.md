@@ -27,7 +27,8 @@ Facts that shape the decision:
   ([ADR-0003](ADR-0003-native-module-abi-v0.md)) or be asked of a module's build.
 - TensorStore handles arrays, not Zarr groups, and has a default context that lives for the
   process, with a cache and thread limits that every user of it shares.
-- It reports a failed write while other chunks of the same write still read the source memory.
+- It reports a failed write while other chunks of the same write still read the source memory, and
+  while their files are still being written.
 - A declared chunk of 2^40 elements makes it allocate that much in a thread of its own, where the
   failure ends the process.
 - numpy's arrays and Eigen's strided maps are a pointer, a data type, a shape and strides. Both can
@@ -55,9 +56,9 @@ Facts that shape the decision:
   renames it there, and nothing changes it afterwards. A failed or cancelled call spoils its writer,
   because what the store then holds is not known. A store name is one path segment in the step's own
   work directory.
-- **Borrowed memory is returned.** `write` comes back, on success, failure or cancellation, only
-  when the engine has let go of the module's memory. The provider wraps the source so that it
-  learns when the last chunk has dropped it, and waits for that.
+- **Nothing goes on behind a write.** `write` comes back, on success, failure or cancellation, only
+  when the engine has let go of the module's memory and writes no file any more. The provider writes
+  in transactions of TensorStore, whose commit ends when the last file did, also when one failed.
 - **A store reference** is `{"href", "directory_sha256"}`: a path below the work root, in the form
   that [ADR-0052](ADR-0052-model-hrefs-and-model-files.md) gave the `href` of a model, and the
   directory digest defined for Python sources
@@ -85,7 +86,7 @@ Facts that shape the decision:
   engine statically and PRIVATE, and exports only the provider entry point. It reads and writes the
   group's `zarr.json` itself.
 - **C++20 in one place.** The repository stays C++17
-  ([AGENTS.md](../../AGENTS.md)). The one exception is the object library that includes
+  ([AGENTS.md](../../AGENTS.md)). The one exception is the static library that includes
   TensorStore's headers, compiled as C++20 behind a C++17 header of the provider; nothing else
   includes them, and no public header changes its language.
 - **Rules that every provider shares.** The checks of documents, names, views, regions, limits and

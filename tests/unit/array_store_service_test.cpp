@@ -46,8 +46,8 @@ using client::Writer;
 
 // What a test makes the engine do, and what the engine saw.
 struct Script {
-    std::function<void(const as::Region&, const std::shared_ptr<char>&, const praenora_host_api*)>
-        read = [](const auto&, const auto&, const auto*) {};
+    std::function<void(const as::Region&, const as::TargetView&, const praenora_host_api*)> read =
+        [](const auto&, const auto&, const auto*) {};
     std::function<void(const Extents&, const as::SourceView&)> write = [](const auto&,
                                                                           const auto&) {};
     std::function<void()> open = [] {}, open_session = [] {};
@@ -63,7 +63,7 @@ public:
     explicit ScriptedArray(Script& script) : script_(script) { ++script_.arrays; }
     ~ScriptedArray() override { --script_.arrays; }
 
-    void read(const as::Region& region, const std::shared_ptr<char>& target,
+    void read(const as::Region& region, const as::TargetView& target,
               const praenora_host_api* host) override {
         script_.read(region, target, host);
     }
@@ -292,6 +292,55 @@ TEST_F(ArrayStoreEngine, AWriteOfManySmallFilesGoesInPiecesToo) {
     EXPECT_GE(host.polls(), 4);
 }
 
+TEST_F(ArrayStoreEngine, ALargeReadGoesInPiecesWithAPollBeforeEach) {
+    // Two rows of three chunks of 60 MiB, two of them in a piece; the region leaves out the first
+    // ten elements of each row. The engine marks where each piece begins.
+    const std::uint64_t chunk = 60u << 20, row = 3 * chunk - 10;
+    const Reader reader = reader_of({{"name", "a"},
+                                     {"dtype", "uint8"},
+                                     {"shape", {2, 3 * chunk}},
+                                     {"chunks", {1, chunk}}});
+    std::vector<std::pair<Extents, Extents>> pieces;
+    script_.read = [&](const as::Region& region, const as::TargetView& target, const auto*) {
+        pieces.emplace_back(region.origin, region.shape);
+        EXPECT_EQ(target.strides, (std::vector<std::int64_t>{static_cast<std::int64_t>(row), 1}));
+        *target.data = static_cast<char>(pieces.size());
+    };
+    Host host;
+    Array array;
+    const Call call = calls_.with(host).read(
+        reader, array, json{{"array", "a"}, {"origin", {0, 10}}});
+    ASSERT_TRUE(call.ok()) << call;
+    EXPECT_EQ(pieces, (std::vector<std::pair<Extents, Extents>>{{{0, 10}, {1, 2 * chunk - 10}},
+                                                                {{0, 2 * chunk}, {1, chunk}},
+                                                                {{1, 10}, {1, 2 * chunk - 10}},
+                                                                {{1, 2 * chunk}, {1, chunk}}}));
+    const char* const data = static_cast<const char*>(array.view.data);
+    EXPECT_EQ(data[0], 1);
+    EXPECT_EQ(data[2 * chunk - 10], 2);
+    EXPECT_EQ(data[row], 3);
+    EXPECT_EQ(data[row + 2 * chunk - 10], 4);
+    EXPECT_GE(host.polls(), 4);
+}
+
+TEST_F(ArrayStoreEngine, ACancelledReadStopsAfterThePieceInProgress) {
+    const Reader reader = reader_of(
+        {{"name", "a"}, {"dtype", "uint8"}, {"shape", {10000}}, {"chunks", {1}}});
+    Host host;
+    int pieces = 0;
+    script_.read = [&](const auto&, const auto&, const auto*) {
+        if (++pieces == 3) {
+            host.cancel_after(0);
+        }
+    };
+    Array array;
+    const Call call = calls_.with(host).read(reader, array, json{{"array", "a"}});
+    EXPECT_EQ(call.status, PRAENORA_STATUS_CANCELLED) << call;
+    EXPECT_FALSE(call.details().contains("engine_error")) << call;
+    EXPECT_EQ(array.buffer, nullptr);
+    EXPECT_EQ(pieces, 3);
+}
+
 TEST_F(ArrayStoreEngine, AShardIsWrittenAsAWhole) {
     // Two chunks and more would go into a piece, but a shard and a third of the next one do not.
     const std::uint64_t chunk = 32u << 20, shard = 3 * chunk;
@@ -483,13 +532,12 @@ TEST_F(ArrayStoreEngine, ACancelledReadLeavesTheEngineItsMemory) {
     const Reader reader = reader_of(kBytes10);
     std::thread late;
     std::atomic<bool> returned{false};
-    script_.read = [&](const as::Region&, const std::shared_ptr<char>& target,
-                       const praenora_host_api*) {
-        late = std::thread([target, &returned] {
+    script_.read = [&](const as::Region&, const as::TargetView& target, const auto*) {
+        late = std::thread([memory = target.data, &returned] {
             while (!returned) {
                 std::this_thread::yield();
             }
-            std::memset(target.get(), 7, 10); // freed memory for a sanitizer otherwise
+            std::memset(memory.get(), 7, 10); // freed memory for a sanitizer otherwise
         });
         throw as::EngineFailure{PRAENORA_STATUS_CANCELLED, "the call was cancelled", ""};
     };
@@ -559,8 +607,8 @@ TEST_F(ArrayStoreEngine, CommitClosesTheArraysBeforeItReadsTheirFiles) {
 TEST_F(ArrayStoreEngine, ReleaseFreesTheMemoryOfABuffer) {
     const Reader reader = reader_of(kBytes10);
     std::weak_ptr<char> memory;
-    script_.read = [&](const auto&, const std::shared_ptr<char>& target, const auto*) {
-        memory = target;
+    script_.read = [&](const auto&, const as::TargetView& target, const auto*) {
+        memory = target.data;
     };
     Array array;
     ASSERT_TRUE(calls_.read(reader, array, json{{"array", "a"}}).ok());

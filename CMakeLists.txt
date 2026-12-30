@@ -69,6 +69,10 @@ if(PRAENORA_WITH_ANTIMONY)
     include(PraenoraAntimony)
     praenora_find_antimony()
 endif()
+if(PRAENORA_WITH_TENSORSTORE)
+    include(PraenoraTensorstore)
+    praenora_find_tensorstore()
+endif()
 
 add_subdirectory(src/sdk)
 add_subdirectory(src/runtime)
@@ -77,7 +81,8 @@ if(NOT WIN32)
     add_subdirectory(src/module_host)
 endif()
 # Service providers shipped with the runtime: the libRoadRunner provider, built only with
-# PRAENORA_WITH_ROADRUNNER, and the libAntimony provider, built only with PRAENORA_WITH_ANTIMONY.
+# PRAENORA_WITH_ROADRUNNER, the libAntimony provider, built only with PRAENORA_WITH_ANTIMONY, and
+# the TensorStore provider, built only with PRAENORA_WITH_TENSORSTORE.
 if(PRAENORA_WITH_ROADRUNNER)
     add_subdirectory(src/providers/roadrunner)
 else()
@@ -89,9 +94,15 @@ if(PRAENORA_WITH_ANTIMONY)
 else()
     praenora_remove_build_tree_provider(antimony)
 endif()
-# What the providers of praenora.array-store@0 share (static, internal).
-if(PRAENORA_BUILD_TESTS)
+# What the providers of praenora.array-store@0 share (static, internal): tensorstore and, in the
+# tests, test-array-store.
+if(PRAENORA_WITH_TENSORSTORE OR PRAENORA_BUILD_TESTS)
     add_subdirectory(src/providers/common/array_store)
+endif()
+if(PRAENORA_WITH_TENSORSTORE)
+    add_subdirectory(src/providers/tensorstore)
+else()
+    praenora_remove_build_tree_provider(tensorstore)
 endif()
 # What runs Python, built only with PRAENORA_WITH_PYTHON_ENVIRONMENT (src/providers/python): the
 # Python core, the one library that embeds CPython, the loader that the providers that run Python

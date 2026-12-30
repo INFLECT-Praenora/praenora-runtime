@@ -455,6 +455,15 @@ TEST_P(ArrayStoreService, HowAWriteIsCutAndTheConcurrencyDoNotMatter) {
     }
 }
 
+TEST_P(ArrayStoreService, AnArrayOfManyFilesIsWrittenAndRead) {
+    // More files than the providers of this repository take at once, side by side in each row.
+    const Writer writer = create_store({{"name", "s"}});
+    create_array(writer, array_of("int32", {3, 300}, {{"chunks", {3, 1}}}));
+    const std::vector<std::int32_t> values = counting<std::int32_t>(900);
+    write(writer, kWhole, View(PRAENORA_DTYPE_INT32, values.data(), {3, 300}));
+    EXPECT_EQ(read(open(commit(writer)), kWhole).values<std::int32_t>(), values);
+}
+
 TEST_P(ArrayStoreService, ALaterWriteReplacesAnEarlierOne) {
     const Writer writer = create_store({{"name", "s"}});
     create_array(writer, array_of("int64", {6}, {{"chunks", {4}}}));
@@ -1039,6 +1048,15 @@ TEST_P(ArrayStoreService, ADamagedChunkIsAnErrorWithTheEnginesText) {
         EXPECT_EQ(array.buffer, nullptr);
         EXPECT_EQ(array.view.data, nullptr);
     }
+    // The errors of a store that the module opened by its absolute path name it by that path.
+    const std::string path = store.generic_u8string();
+    Reader by_path;
+    ASSERT_TRUE(calls_.open_path(session_, by_path, json{{"path", path}}).ok());
+    const Call call = calls_.read(by_path, array, kWhole);
+    EXPECT_EQ(call.status, PRAENORA_STATUS_DATA_INVALID) << call;
+    EXPECT_EQ(call.detail("store"), path) << call;
+    EXPECT_NE(call.detail("engine_error").find(path), std::string::npos) << call;
+    EXPECT_EQ(call.detail("engine_error").find(".."), std::string::npos) << call;
     // The chunk beside it can be read, and so can the damaged one when it was mended.
     EXPECT_EQ(read(reader, region({0}, {2})).values<double>(), (std::vector<double>{1, 2}));
     write_file(store / "a/c/1", stored_bytes(std::vector<double>{3, 4}));

@@ -27,6 +27,10 @@ struct SourceView {
     std::vector<std::int64_t> strides; // in bytes
 };
 
+// The elements of `view` in `part`, a part of the region of an array that starts at `origin` and
+// that the view has the elements of.
+SourceView part_of(const SourceView& view, const Extents& origin, const Region& part);
+
 // INVALID_ARGUMENT with details.reason "view" and details.member.
 [[noreturn]] void invalid_view(const char* member, const std::string& message);
 

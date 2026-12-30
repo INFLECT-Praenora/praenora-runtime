@@ -1345,6 +1345,22 @@ TEST(Api, TheBuildTreeRuntimeFindsTheAntimonyProvider) {
 }
 #endif
 
+#ifdef PRAENORA_TEST_WITH_TENSORSTORE
+// So is the tensorstore provider (PRAENORA_WITH_TENSORSTORE).
+TEST(Api, TheBuildTreeRuntimeFindsTheTensorstoreProvider) {
+    RuntimeOptions options = provider_path_options({});
+    options.use_environment = false;
+    const std::vector<praenora::ProviderInfo> providers = Runtime(options).list_providers();
+    const auto tensorstore =
+        std::find_if(providers.begin(), providers.end(),
+                     [](const praenora::ProviderInfo& p) { return p.name == "tensorstore"; });
+    ASSERT_NE(tensorstore, providers.end());
+    EXPECT_TRUE(tensorstore->usable) << tensorstore->problem;
+    EXPECT_EQ(tensorstore->services, std::vector<std::string>{"praenora.array-store@0.0"});
+    EXPECT_EQ(json::parse(tensorstore->engine_json).at("name"), "tensorstore");
+}
+#endif
+
 TEST(Api, ListProvidersDescribesEachProvider) {
     const Runtime runtime(provider_path_options({PRAENORA_TEST_PROVIDERS_DIR "/test-echo"}));
     const std::vector<praenora::ProviderInfo> providers = runtime.list_providers();

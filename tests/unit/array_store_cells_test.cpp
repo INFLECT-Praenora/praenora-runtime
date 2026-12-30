@@ -1,5 +1,5 @@
-// The cells of a chunk grid that a region touches, the pieces in which a write goes to an engine
-// (src/providers/common/array_store/cells.hpp), and the text of an engine without the run's
+// The cells of a chunk grid that a region touches, the pieces in which a region goes through an
+// engine (src/providers/common/array_store/cells.hpp), and the text of an engine without the run's
 // directories (redact.hpp).
 #include "array_store/cells.hpp"
 #include "array_store/redact.hpp"
@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -108,6 +109,56 @@ TEST(ArrayStorePieces, OfOddArrays) {
     EXPECT_EQ(as::piece_shape({7}, {3}, 1, 100, 10), Extents{9});
 }
 
+namespace {
+
+using Piece = std::pair<Extents, Extents>; // origin, shape
+
+// Pieces of at most 100 bytes in at most 4 files, of elements of 1 byte.
+std::vector<Piece> pieces(const Region& region, const Extents& array, const Extents& files,
+                          const Extents& chunks) {
+    std::vector<Piece> result;
+    as::for_each_piece(region, array, files, chunks, 1, 100, 4, [&](const Region& piece) {
+        result.emplace_back(piece.origin, piece.shape);
+    });
+    return result;
+}
+
+} // namespace
+
+TEST(ArrayStorePieces, OfARegionAreWholeFiles) {
+    // Two chunks of 40 bytes go into a piece, five of 10 bytes do not.
+    EXPECT_EQ(pieces({{5}, {190}}, {200}, {40}, {40}),
+              (std::vector<Piece>{{{5}, {75}}, {{80}, {80}}, {{160}, {35}}}));
+    EXPECT_EQ(pieces({{0}, {90}}, {100}, {10}, {10}),
+              (std::vector<Piece>{{{0}, {40}}, {{40}, {40}}, {{80}, {10}}}));
+    // Shards count as files, whatever they hold.
+    EXPECT_EQ(pieces({{0}, {150}}, {200}, {50}, {5}),
+              (std::vector<Piece>{{{0}, {100}}, {{100}, {50}}}));
+    EXPECT_EQ(pieces({{}, {}}, {}, {}, {}), (std::vector<Piece>{{{}, {}}}));
+    EXPECT_TRUE(pieces({{0, 0}, {0, 5}}, {5, 5}, {1, 5}, {1, 5}).empty());
+}
+
+TEST(ArrayStorePieces, CutAFileThatIsLargerThanAPieceAtItsChunks) {
+    // Four chunks go into a piece; the next shard begins a piece of its own.
+    EXPECT_EQ(pieces({{10}, {480}}, {500}, {250}, {25}),
+              (std::vector<Piece>{{{10}, {90}},
+                                  {{100}, {100}},
+                                  {{200}, {50}},
+                                  {{250}, {50}},
+                                  {{300}, {100}},
+                                  {{400}, {90}}}));
+    // One shard after the other, not one row of chunks after the other across the shards.
+    const auto cut = pieces({{0, 0}, {40, 40}}, {40, 40}, {20, 20}, {10, 10});
+    ASSERT_EQ(cut.size(), 16u);
+    EXPECT_EQ(cut[0], (Piece{{0, 0}, {10, 10}}));
+    EXPECT_EQ(cut[1], (Piece{{0, 10}, {10, 10}}));
+    EXPECT_EQ(cut[2], (Piece{{10, 0}, {10, 10}}));
+    EXPECT_EQ(cut[4], (Piece{{0, 20}, {10, 10}}));
+    // A chunk is never cut.
+    EXPECT_EQ(pieces({{0}, {300}}, {300}, {150}, {150}),
+              (std::vector<Piece>{{{0}, {150}}, {{150}, {150}}}));
+}
+
 TEST(ArrayStoreRedact, ReplacesTheStoresDirectoryByItsName) {
     const std::filesystem::path directory = "/run/work/analysis/.a.zarr.staging-0";
     const auto redacted = [&](const std::string& text) {
@@ -134,12 +185,28 @@ TEST(ArrayStoreRedact, ReplacesTheDirectoriesAboveTheStoreToo) {
     EXPECT_EQ(redacted("(" + top + "/)"), "(s/../../../)");
     // Beside the directories, not in them.
     EXPECT_EQ(redacted("'" + top + "/work-2/x'"), "'s/../../../work-2/x'");
-    EXPECT_EQ(redacted("'" + top + "2'"), "'" + top + "2'");
+    for (const std::string sibling : {"2", "b", "B", "_x", ".x", "\xC3\xA9"}) {
+        EXPECT_EQ(redacted("'" + top + sibling + "'"), "'" + top + sibling + "'");
+    }
+    // The end of a sentence, or of what quotes a path, is no part of a name.
+    EXPECT_EQ(redacted(top + "/work, " + top + "/work"), "s/../.., s/../..");
 }
 
 TEST(ArrayStoreRedact, TakesNoPartOfAnotherPathForADirectory) {
     EXPECT_EQ(as::without_directory("open /c/s/a/c/0 of x/c/1", "/c/s", "s"),
               "open s/a/c/0 of x/c/1");
+}
+
+TEST(ArrayStoreRedact, LeavesTheNameThatItWritesAlone) {
+    // The module opened the store by its absolute path, so that is its name.
+    const std::string name = "/data/runs/in.zarr";
+    const auto redacted = [&](const std::string& text) {
+        return as::without_directory(text, "/data/runs/in.zarr", name);
+    };
+    EXPECT_EQ(redacted("open \"/data/runs/in.zarr/a/c/0\""), "open \"/data/runs/in.zarr/a/c/0\"");
+    EXPECT_EQ(redacted("no directory: /data/runs"), "no directory: /data/runs/in.zarr/..");
+    // A name that is one of the directories above the store.
+    EXPECT_EQ(as::without_directory("/a/s/x and /a", "/a/s", "/a"), "/a/x and /a/..");
 }
 
 TEST(ArrayStoreRedact, LeavesTheSeparatorsAloneForARootDirectory) {

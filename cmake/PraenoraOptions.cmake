@@ -60,6 +60,12 @@ option(PRAENORA_WITH_ROADRUNNER
 # docs/platforms.md).
 option(PRAENORA_WITH_ANTIMONY
     "Build the antimony service provider (needs libAntimony 3.3 built from source and libSBML)" OFF)
+# The TensorStore service provider (src/providers/tensorstore), which needs TensorStore 0.1.87 as
+# static libraries with the CMake package that praenora-runtime-deps writes for them; they are never
+# downloaded (cmake/PraenoraTensorstore.cmake, docs/platforms.md). Its engine library is the one
+# part of the build that needs a C++20 compiler.
+option(PRAENORA_WITH_TENSORSTORE
+    "Build the tensorstore service provider (needs TensorStore 0.1.87 and C++20)" OFF)
 # The Python environment (cmake/PraenoraPythonEnvironment.cmake): the bundle of
 # praenora-runtime-pyenv, found as a CMake package (CMAKE_PREFIX_PATH or PraenoraRuntimePyenv_DIR)
 # and never downloaded by the build. It builds what runs Python and tests it. The parts of the SDK

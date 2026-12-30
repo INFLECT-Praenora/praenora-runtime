@@ -608,7 +608,8 @@ jobs:
                 "yaml-cpp, spdlog with the fmt library it bundles, jsoncons and" \
                 "nlohmann/json; in the providers, libRoadRunner with LLVM, libSBML and" \
                 "libroadrunner-deps' other libraries (\`roadrunner\`), libAntimony" \
-                "(\`antimony\`), and nlohmann/json (\`python\` and its Python core). The" \
+                "(\`antimony\`), TensorStore with Abseil and its compression libraries" \
+                "(\`tensorstore\`), and nlohmann/json (\`python\` and its Python core). The" \
                 "Python environment, which the provider \`python\` runs, holds" \
                 "CPython and the Python packages it pins, each under its own license. Each" \
                 "runtime archive holds their license files in \`share/praenora/licenses/\` (the" \

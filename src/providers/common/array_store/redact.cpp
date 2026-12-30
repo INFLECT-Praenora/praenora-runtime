@@ -1,6 +1,9 @@
 #include "array_store/redact.hpp"
 
+#include <algorithm>
 #include <cstddef>
+#include <utility>
+#include <vector>
 
 namespace praenora::detail::array_store {
 
@@ -12,33 +15,39 @@ bool in_name(char c) {
            c == '-' || c == '.' || static_cast<unsigned char>(c) >= 0x80;
 }
 
-// Replaces `path` in `text` where it is the whole of a path or its first names.
-void replace(std::string& text, const std::string& path, const std::string& by) {
-    for (std::size_t at = 0; (at = text.find(path, at)) != std::string::npos;) {
-        const std::size_t end = at + path.size();
-        const bool starts = at == 0 || !in_name(text[at - 1]);
-        const bool ends = end == text.size() || !in_name(text[end]);
-        if (starts && ends) {
-            text.replace(at, path.size(), by);
-            at += by.size();
-        } else {
-            ++at;
-        }
-    }
-}
-
 } // namespace
 
-std::string without_directory(std::string text, const std::filesystem::path& directory,
+std::string without_directory(const std::string& text, const std::filesystem::path& directory,
                               const std::string& name) {
+    // Each directory with what replaces it, the longest first.
+    std::vector<std::pair<std::string, std::string>> directories;
     std::string by = name;
     for (std::filesystem::path path = directory; path.has_relative_path();
          path = path.parent_path()) {
-        replace(text, path.u8string(), by);
-        replace(text, path.generic_u8string(), by);
+        directories.emplace_back(path.u8string(), by);
+        directories.emplace_back(path.generic_u8string(), by);
         by += "/..";
     }
-    return text;
+    // In one pass, so that nothing is replaced in a name that was put in: the name of a store that
+    // was opened by an absolute path begins with the directories above it.
+    std::string result;
+    for (std::size_t at = 0; at < text.size();) {
+        const auto starts = [&](const auto& each) {
+            const std::size_t end = at + each.first.size();
+            return text.compare(at, each.first.size(), each.first) == 0 &&
+                   !in_name(text[end]); // a NUL at the end of the text
+        };
+        const auto found = at == 0 || !in_name(text[at - 1])
+                               ? std::find_if(directories.begin(), directories.end(), starts)
+                               : directories.end();
+        if (found == directories.end()) {
+            result += text[at++];
+        } else {
+            result += found->second;
+            at += found->first.size();
+        }
+    }
+    return result;
 }
 
 } // namespace praenora::detail::array_store

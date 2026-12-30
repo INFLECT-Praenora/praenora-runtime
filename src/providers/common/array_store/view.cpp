@@ -202,4 +202,9 @@ Region region_to_write(const std::optional<Extents>& origin, const Extents& view
     return region;
 }
 
+SourceView part_of(const SourceView& view, const Extents& origin, const Region& part) {
+    return {view.dtype, view.data + byte_offset(part.origin, origin, view.strides), part.shape,
+            view.strides};
+}
+
 } // namespace praenora::detail::array_store

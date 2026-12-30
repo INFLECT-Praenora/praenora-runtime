@@ -278,6 +278,29 @@ const CodecRule& codec_rule(const std::string& name, const Capabilities& capabil
     return *rule;
 }
 
+// Refuses a chain of codecs of which a few bytes could fill the memory. Decoding goes from the last
+// codec to the first. A decompressor that hands its output on piece by piece stops once the array
+// has its bytes; but blosc decodes all of its input at once, and crc32c finds its checksum at the
+// end, so where the size of that input is not known, what the codecs after them make of a chunk,
+// which is as large as its bytes say, is kept as a whole. So no compressor may follow them there.
+class Chain {
+public:
+    void add(const std::string& codec) {
+        const bool compresses = codec == "blosc" || codec == "gzip" || codec == "zstd";
+        if (compresses && !keeps_.empty()) {
+            not_read("codec", "the codec '" + codec + "' after '" + keeps_ + "'");
+        }
+        if (codec == "blosc" || (codec == "crc32c" && compressed_)) {
+            keeps_ = codec;
+        }
+        compressed_ = compressed_ || compresses;
+    }
+
+private:
+    bool compressed_ = false; // whether the size of what the next codec encodes varies
+    std::string keeps_;       // the last codec that needs all of its input
+};
+
 // What reading a list of codecs needs to know of the array.
 struct CodecScope {
     std::uint32_t dtype;
@@ -335,6 +358,7 @@ json read_codecs(const json& list, const CodecScope& scope, Shards* shards) {
         not_read("codec", "a list of more than " + std::to_string(kMaxCodecs) + " codecs");
     }
     json result = json::array();
+    Chain chain;
     bool bytes = false; // whether a codec has made bytes of the array
     for (const json& entry : list) {
         const Extension codec = read_extension(entry, "a codec", "codec");
@@ -345,6 +369,7 @@ json read_codecs(const json& list, const CodecScope& scope, Shards* shards) {
         bytes = bytes || rule.kind == CodecKind::array_to_bytes;
         if (rule.check != nullptr) {
             rule.check(codec.configuration, scope.dtype, scope.rank);
+            chain.add(codec.name);
             result.push_back(extension_json(codec.name, codec.configuration));
         } else if (shards == nullptr || list.size() != 1) {
             not_read("codec", "the codec 'sharding_indexed' beside or inside another one");

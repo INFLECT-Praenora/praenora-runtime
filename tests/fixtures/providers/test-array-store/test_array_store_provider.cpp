@@ -54,17 +54,6 @@ void copy_elements(char* to, const std::vector<std::int64_t>& to_strides, const 
     }
 }
 
-// The offset in a contiguous array, whose strides are given, of the element `at`, counted from
-// `origin`.
-std::int64_t offset(const Extents& at, const Extents& origin,
-                    const std::vector<std::int64_t>& strides) {
-    std::int64_t result = 0;
-    for (std::size_t k = 0; k < at.size(); ++k) {
-        result += static_cast<std::int64_t>(at[k] - origin[k]) * strides[k];
-    }
-    return result;
-}
-
 class FilesArray final : public EngineArray {
 public:
     explicit FilesArray(const StoredArray& array)
@@ -79,16 +68,17 @@ public:
         swapped_ = (configuration.value("endian", "little") == "little") != machine_is_little();
     }
 
-    void read(const Region& region, const std::shared_ptr<char>& target,
+    void read(const Region& region, const TargetView& target,
               const praenora_host_api* host) override {
-        const std::vector<std::int64_t> strides = contiguous_strides(region.shape, item_);
         for_each_cell(region, array_.chunks, [&](const Extents& index, const Region& part) {
             if (praenora::providers::cancel_requested(host)) {
                 throw EngineFailure{PRAENORA_STATUS_CANCELLED, "the call was cancelled", ""};
             }
             const std::string chunk = load(index);
-            copy_elements(target.get() + offset(part.origin, region.origin, strides), strides,
-                          chunk.data() + offset(part.origin, start(index), chunk_strides_),
+            copy_elements(target.data.get() +
+                              byte_offset(part.origin, region.origin, target.strides),
+                          target.strides,
+                          chunk.data() + byte_offset(part.origin, start(index), chunk_strides_),
                           chunk_strides_, part.shape, item_);
         });
     }
@@ -97,10 +87,9 @@ public:
         const Region region{origin, source.shape};
         for_each_cell(region, array_.chunks, [&](const Extents& index, const Region& part) {
             std::string chunk = load(index);
-            copy_elements(chunk.data() + offset(part.origin, start(index), chunk_strides_),
-                          chunk_strides_,
-                          source.data + offset(part.origin, origin, source.strides),
-                          source.strides, part.shape, item_);
+            const SourceView elements = part_of(source, origin, part);
+            copy_elements(chunk.data() + byte_offset(part.origin, start(index), chunk_strides_),
+                          chunk_strides_, elements.data, elements.strides, part.shape, item_);
             store(index, std::move(chunk));
         });
     }

@@ -13,7 +13,7 @@ namespace praenora::detail::array_store {
 // `text` with every occurrence of the store's `directory` replaced by `name`, and of a directory
 // above it by its path from there ("<name>/.."), whether written with the platform's separators or
 // with '/'.
-std::string without_directory(std::string text, const std::filesystem::path& directory,
+std::string without_directory(const std::string& text, const std::filesystem::path& directory,
                               const std::string& name);
 
 } // namespace praenora::detail::array_store

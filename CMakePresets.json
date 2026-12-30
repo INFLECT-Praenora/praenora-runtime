@@ -84,10 +84,11 @@
       "hidden": true,
       "cacheVariables": {
         "PRAENORA_RUNTIME_DEPS": "$env{PRAENORA_RUNTIME_DEPS}",
-        "CMAKE_PREFIX_PATH": "$env{PRAENORA_RUNTIME_DEPS}/json-schema-validator;$env{PRAENORA_RUNTIME_DEPS}/jsoncons;$env{PRAENORA_RUNTIME_DEPS}/roadrunner;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake/Poco;$env{PRAENORA_RUNTIME_DEPS}/llvm;$env{PRAENORA_RUNTIME_DEPS}/antimony",
+        "CMAKE_PREFIX_PATH": "$env{PRAENORA_RUNTIME_DEPS}/json-schema-validator;$env{PRAENORA_RUNTIME_DEPS}/jsoncons;$env{PRAENORA_RUNTIME_DEPS}/roadrunner;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake/Poco;$env{PRAENORA_RUNTIME_DEPS}/llvm;$env{PRAENORA_RUNTIME_DEPS}/antimony;$env{PRAENORA_RUNTIME_DEPS}/tensorstore",
         "LLVM_INSTALL_PREFIX": "$env{PRAENORA_RUNTIME_DEPS}/llvm",
         "PRAENORA_WITH_ROADRUNNER": "ON",
         "PRAENORA_WITH_ANTIMONY": "ON",
+        "PRAENORA_WITH_TENSORSTORE": "ON",
         "PRAENORA_BUILD_PYTHON": "ON",
         "PRAENORA_WARNINGS_AS_ERRORS": "ON",
         "PRAENORA_FETCH_DEPENDENCIES": "ON",
@@ -107,7 +108,7 @@
       "hidden": true,
       "inherits": "ci",
       "cacheVariables": {
-        "CMAKE_PREFIX_PATH": "$env{PRAENORA_RUNTIME_DEPS}/json-schema-validator;$env{PRAENORA_RUNTIME_DEPS}/jsoncons;$env{PRAENORA_RUNTIME_DEPS}/roadrunner;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake/Poco;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/cmake;$env{PRAENORA_RUNTIME_DEPS}/llvm;$env{PRAENORA_RUNTIME_DEPS}/antimony"
+        "CMAKE_PREFIX_PATH": "$env{PRAENORA_RUNTIME_DEPS}/json-schema-validator;$env{PRAENORA_RUNTIME_DEPS}/jsoncons;$env{PRAENORA_RUNTIME_DEPS}/roadrunner;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/lib/cmake/Poco;$env{PRAENORA_RUNTIME_DEPS}/roadrunner/cmake;$env{PRAENORA_RUNTIME_DEPS}/llvm;$env{PRAENORA_RUNTIME_DEPS}/antimony;$env{PRAENORA_RUNTIME_DEPS}/tensorstore"
       }
     },
     {

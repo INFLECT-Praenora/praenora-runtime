@@ -52,6 +52,15 @@
       }
     },
     {
+      "name": "dev-tensorstore-local",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "/path/to/bundle/json-schema-validator;/path/to/dependency/prefix;/path/to/tensorstore/prefix",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
+        "PRAENORA_WITH_TENSORSTORE": "ON"
+      }
+    },
+    {
       "name": "dev-python-local",
       "hidden": true,
       "cacheVariables": {
@@ -74,6 +83,16 @@
       "name": "dev-engines",
       "displayName": "Local development with the roadrunner and antimony providers, Debug",
       "inherits": ["macos-arm64-debug", "dev-engines-local", "dev-local"]
+    },
+    {
+      "name": "dev-tensorstore",
+      "displayName": "Local development with the tensorstore provider, Debug",
+      "inherits": ["macos-arm64-debug", "dev-tensorstore-local", "dev-local"]
+    },
+    {
+      "name": "dev-tensorstore-asan",
+      "displayName": "Local development with the tensorstore provider, AddressSanitizer and UndefinedBehaviorSanitizer",
+      "inherits": ["macos-arm64-asan", "dev-tensorstore-local", "dev-local"]
     },
     {
       "name": "dev-python",
@@ -133,6 +152,16 @@
       "configurePreset": "dev-engines"
     },
     {
+      "name": "dev-tensorstore",
+      "inherits": "macos-arm64-debug",
+      "configurePreset": "dev-tensorstore"
+    },
+    {
+      "name": "dev-tensorstore-asan",
+      "inherits": "macos-arm64-asan",
+      "configurePreset": "dev-tensorstore-asan"
+    },
+    {
       "name": "dev-python",
       "inherits": "macos-arm64-debug",
       "configurePreset": "dev-python"
@@ -188,6 +217,16 @@
       "name": "dev-engines",
       "inherits": "macos-arm64-debug",
       "configurePreset": "dev-engines"
+    },
+    {
+      "name": "dev-tensorstore",
+      "inherits": "macos-arm64-debug",
+      "configurePreset": "dev-tensorstore"
+    },
+    {
+      "name": "dev-tensorstore-asan",
+      "inherits": "macos-arm64-asan",
+      "configurePreset": "dev-tensorstore-asan"
     },
     {
       "name": "dev-python",

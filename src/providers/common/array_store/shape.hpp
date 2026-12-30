@@ -38,6 +38,16 @@ std::optional<std::uint64_t> byte_span(const Extents& shape, std::size_t item) n
 // The strides of a C-contiguous array, whose byte_span() is something.
 std::vector<std::int64_t> contiguous_strides(const Extents& shape, std::size_t item);
 
+// The bytes from the element `origin` of an array with the given strides to its element `at`.
+inline std::int64_t byte_offset(const Extents& at, const Extents& origin,
+                                const std::vector<std::int64_t>& strides) {
+    std::int64_t offset = 0;
+    for (std::size_t axis = 0; axis < at.size(); ++axis) {
+        offset += static_cast<std::int64_t>(at[axis] - origin[axis]) * strides[axis];
+    }
+    return offset;
+}
+
 // The shape of a chunk where a module names none: the array's shape, an extent of 0 counting as 1,
 // halved (rounding up) on its first axis longer than 1 until a chunk holds at most 8 MiB.
 Extents default_chunks(const Extents& shape, std::size_t item);

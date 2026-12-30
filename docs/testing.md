@@ -75,7 +75,7 @@ The suites of the GoogleTest labels name the components they test:
 |---|---|
 | `unit` | `Adapter`, `AntimonyImportCheck`, `AntimonyTextCheck`, `ArrayStoreAbi`, `ArrayStoreCells`, `ArrayStoreDigest`, `ArrayStoreDocuments`, `ArrayStoreEngine`, `ArrayStoreFailure`, `ArrayStoreFillValue`, `ArrayStoreFiles`, `ArrayStoreMetadata`, `ArrayStoreNames`, `ArrayStorePieces`, `ArrayStorePoll`, `ArrayStoreRedact`, `ArrayStoreRegion`, `ArrayStoreSlots`, `ArrayStoreView`, `ArrayView`, `Channel`, `CompiledModelStore`, `Config`, `Csv`, `Duration`, `Error`, `ErrorTaxonomy`, `Fingerprint`, `Health`, `InputSource`, `Json`, `JsonDocument`, `JsonNear`, `LibraryGate`, `Locale`, `Logging`, `Metrics`, `MetricsJson`, `ModelConversionAbi`, `NestingScan`, `ObservationCsv`, `OtlpEndpoint`, `OtlpExporter`, `OtlpHttp` (`RetryAfterIsDelaySeconds`), `OtlpJson`, `OtlpResource`, `OtlpRuntime`, `OtlpSettings`, `OutputDir`, `OutputRecorder`, `OutputSink`, `PathAnchors`, `Paths`, `Platform`, `ProviderAbi`, `PythonAbi`, `PythonModuleAdapter`, `Resources`, `RunRecord`, `RuntimeContext`, `Sandbox`, `SbmlTextCheck`, `Schema`, `SchemaRegistry`, `SdkAbi`, `SdkHref`, `Seed`, `SemVer`, `ServiceTiming`, `Sha256`, `SimCoreAbi`, `SimCoreDocuments`, `SimCoreRequest`, `SimulationAbi`, `StatusFile`, `StatusJson`, `StatusNames`, `TestKit`, `Time`, `TimingReport`, `TimingWriter`, `TraceWriter`, `ValidationReport`, `Version`, `Yaml`; and the control API's (`praenora_server_tests`): `ConfigurationRoot`, `ControlApi`, `Credentials`, `HostCheck`, `HttpStatus`, `ListenAddress`, `OutputRoot`, `Prometheus`, `RunRegistry`, `Scopes`, `ServerClock`, `SingleRun`, `TokenFile`; with the Python environment, `PythonCore` and `PythonDigest` |
 | `protocol` | `Catalog`, `Graph`, `GraphExport`, `OpenApi`, `Schemas` |
-| `contract` | `Discovery`, `Engine`, `Envelope`, `Instance`, `Loader`, `Manifest`, `ModuleCheck`, `ProviderDiscovery`, `ProviderIndex`, `ProviderLoader`, `ProviderManifest`, `Runtime`, `ServiceRun`, `Services`, `TestConversionProvider`, `SimCoreFixture`, the parameterized `SimulationService`, `ModelConversionService`, `SimCoreService` and `ArrayStoreService` (the service checks: `<Provider>/SimulationService.<Check>/<ParameterSet>`, `<Provider>/ModelConversionService.<Check>/<ParameterSet>`, `<Provider>/SimCoreService.<Check>/<ParameterSet>` and `<Provider>/ArrayStoreService.<Check>/<ParameterSet>`), and `RoadrunnerProvider` and `RoadrunnerEngine` with the roadrunner provider, `AntimonyProvider` with the antimony provider, and `PythonProvider`, `PythonEchoProvider` and `SimCoreProvider` with the Python environment |
+| `contract` | `Discovery`, `Engine`, `Envelope`, `Instance`, `Loader`, `Manifest`, `ModuleCheck`, `ProviderDiscovery`, `ProviderIndex`, `ProviderLoader`, `ProviderManifest`, `Runtime`, `ServiceRun`, `Services`, `TestConversionProvider`, `SimCoreFixture`, the parameterized `SimulationService`, `ModelConversionService`, `SimCoreService` and `ArrayStoreService` (the service checks: `<Provider>/SimulationService.<Check>/<ParameterSet>`, `<Provider>/ModelConversionService.<Check>/<ParameterSet>`, `<Provider>/SimCoreService.<Check>/<ParameterSet>` and `<Provider>/ArrayStoreService.<Check>/<ParameterSet>`), and `RoadrunnerProvider` and `RoadrunnerEngine` with the roadrunner provider, `AntimonyProvider` with the antimony provider, `TensorstoreProvider` with the tensorstore provider, and `PythonProvider`, `PythonEchoProvider` and `SimCoreProvider` with the Python environment |
 | `negative` | `Compat`, `Config`, `ConfigBadFixtures`, `Graph`, `IsolationValidation`, `Manifest`, `ProviderLoadFailure`, `ProviderManifest`, `ServiceValidation`, `SimCoreValidation`, `Validation`; with the Python environment, `PythonEnvironmentFile` and `PythonProviderStart` |
 | `lifecycle` | `Cancel`, `Lifecycle`, `ServiceLookups`, `ServiceVisibility`, `Timeout` |
 | `isolation` | `ChildProcess`, `Isolation` |
@@ -397,6 +397,41 @@ of such a build. The Antimony models and the expected outputs are in
 runs the concurrency checks under ThreadSanitizer, which sees only the provider's own code:
 libAntimony, libSBML and SBMLNetwork are not instrumented. The local preset `dev-engines` builds
 both providers and runs the tests of both in one tree.
+
+### The tensorstore provider
+
+A build with `PRAENORA_WITH_TENSORSTORE`
+([developer-guide.md](developer-guide.md#the-tensorstore-provider)) adds tests of the tensorstore
+provider ([specs/array-store-service.md](specs/array-store-service.md#the-tensorstore-provider)),
+most in the `contract` label:
+
+- the service checks (`Tensorstore/ArrayStoreService.<Check>/Zarr`, from
+  `tests/contract/array_store_service_tensorstore_test.cpp`), the same that `test-array-store`
+  passes, with compression and shards;
+- `TensorstoreProvider.*` (`tests/contract/tensorstore_provider_test.cpp`): the engine identity and
+  what the provider offers; a store of zarr-python with one array for each codec, byte order and
+  layout of shards; chunks that are cut, empty, changed or something else, and two that claim to be
+  far larger than they may be; a chain of codecs that would be decoded without a limit; the first
+  and the last level of each compression; shards of an array with 31 axes on one thread, which leave
+  no temporary file; the last elements of an array of 2^60; errors raised at each directory above a
+  store, which name none of them; no locks and no cache; a cancelled read, whose memory TensorStore
+  still fills; and a write that fails while other files of it are being written, after which nothing
+  comes back. Not on Windows: a file that cannot be read, and how its path is written; what reads as
+  the fill value though something is in the place of a chunk; paths that TensorStore would change; a
+  read that hangs at a pipe, cancelled, and the threads that wait for files; and that a failed write
+  reads the module's memory no more, which the test makes unreadable. On Linux only: the threads
+  that decode;
+- `providers.tensorstore.exports` and `providers.tensorstore.processes`
+  ([Adding tests](#adding-tests), provider files);
+- `Api.TheBuildTreeRuntimeFindsTheTensorstoreProvider` (label `integration`); and
+  `install.consumer` checks that the installation holds the provider and that the installed tool
+  lists it, usable.
+
+What the providers of the service share is tested without TensorStore in every build: `ArrayStore*`
+in the label `unit`, and the service checks of `test-array-store`. The store of zarr-python is
+`tests/fixtures/stores/zarr-python/`; `tests/fixtures/stores/write_zarr_python.py` beside it wrote
+it, and no test runs that script. As with roadrunner, `cli.providers.list_empty` is left out of such
+a build. Under a sanitizer only the provider's own code is instrumented, not TensorStore.
 
 ### The Python environment
 
@@ -932,9 +967,9 @@ gate in every build that has them: the contract tests run the checks on them.
   load, or a copy of one under its name, uses a provider no other test loads.
   `make_provider_context()` (`tests/support/validation_fixtures.hpp`) builds a runtime context over
   fixture providers and no others: like every test context of that header, it leaves out the
-  installation's provider directory, where a build tree builds the roadrunner and antimony
-  providers and where, on Windows, a white-box test executable beside the runtime DLL would find
-  them; `copy_fixture_provider()` and `copy_fixture_module()`
+  installation's provider directory, where a build tree builds the roadrunner, antimony and
+  tensorstore providers and where, on Windows, a white-box test executable beside the runtime DLL
+  would find them; `copy_fixture_provider()` and `copy_fixture_module()`
   (`tests/support/provider_fixtures.hpp`) copy one, manifest edited, into a scratch directory.
   `test-simulation` offers the simulation service for the toy model format `test-decay`
   ([specs/simulation-service.md](specs/simulation-service.md#the-test-provider-test-simulation)),
@@ -958,8 +993,8 @@ gate in every build that has them: the contract tests run the checks on them.
   `test-array-store` offers the array store service for stores with raw chunks
   ([specs/array-store-service.md](specs/array-store-service.md#the-test-provider-test-array-store)).
 - **Provider files.** `tests/providers/` tests a provider library as a file, for `test-simulation`,
-  `test-conversion`, `test-sim-core`, `test-array-store`, when built, `roadrunner` and `antimony`,
-  and, with the Python environment, `python`, `sim-core` and `test-python-echo`:
+  `test-conversion`, `test-sim-core`, `test-array-store`, when built, `roadrunner`, `antimony` and
+  `tensorstore`, and, with the Python environment, `python`, `sim-core` and `test-python-echo`:
   `providers.<provider>.exports`
   lists its exported symbols with `nm` (`check_exports.cmake`; not on Windows) and requires the
   entry point to be the only one (`providers.python-core.exports` does the same for the Python
@@ -1031,7 +1066,8 @@ gate in every build that has them: the contract tests run the checks on them.
   service's checks
   ([`tests/contract/array_store_service_checks.hpp`](../tests/contract/array_store_service_checks.hpp))
   are `ArrayStoreService`, whose parameter set is a provider manifest alone
-  (`tests/contract/array_store_service_test.cpp` instantiates it for `test-array-store`); they call
+  (`tests/contract/array_store_service_test.cpp` instantiates it for `test-array-store` and
+  `tests/contract/array_store_service_tensorstore_test.cpp` for `tensorstore`); they call
   the table through `tests/support/array_store_client.hpp`, as every other test of the service in
   C++ does. Add the file to
   `praenora_contract_tests` in `tests/CMakeLists.txt`.

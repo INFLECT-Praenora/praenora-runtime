@@ -42,8 +42,10 @@ Service providers are the runtime's own: separately built libraries, shipped wit
 bring heavy engines for runtime services, such as the simulation engine behind
 `praenora.simulation@0` and the conversion engine behind `praenora.model-conversion@0`
 ([Service providers](#service-providers)). The repository holds the optional providers `roadrunner`
-(`src/providers/roadrunner/`), `antimony` (`src/providers/antimony/`), `python`
-(`src/providers/python/`), whose engine is the embedded interpreter of a pinned Python environment
+(`src/providers/roadrunner/`), `antimony` (`src/providers/antimony/`), `tensorstore`
+(`src/providers/tensorstore/`), which reads and writes Zarr v3 stores behind
+`praenora.array-store@0`, `python` (`src/providers/python/`), whose engine is the embedded
+interpreter of a pinned Python environment
 behind `praenora.python@0` ([Python modules](#python-modules)), and `sim-core`
 (`src/providers/sim-core/`), which runs the environment's library inflect-sim-core in that
 interpreter behind `praenora.sim-core@0`. It also holds the fixture providers of the tests
@@ -107,7 +109,7 @@ Outside the runtime:
 | `include/praenora/sdk/` | The module SDK: `abi.h`, `status.h`, `simulation.h` (the simulation service), `model_conversion.h` (the model conversion service), `sim_core.h` (the simulation core service), `python.h` (the Python service), `array_store.h` (the array store service) with `array.h` (its array view), `module.hpp`, `href.hpp` (reading what the `href` of a model names), `python_module.hpp` (the native side of Python modules), `testing.hpp`. |
 | `src/sdk/` | The `Praenora::ModuleSDK` target and the generated `version.h`. |
 | `python/praenora/sdk/` | The pure-Python package `praenora.sdk`: `Module`, the adapter, the Python core's hooks, the main module of child processes and the test kit. |
-| `src/providers/` | Service providers built with the runtime: `roadrunner/`, only with `PRAENORA_WITH_ROADRUNNER`; `antimony/`, only with `PRAENORA_WITH_ANTIMONY`; `python/`, only with `PRAENORA_WITH_PYTHON_ENVIRONMENT`: the Python core (`core/`), the loader and service glue that the providers that run Python link (`common/`) and the provider `python` (`provider/`); `sim-core/`, the provider `sim-core`, implemented in Python, also only with `PRAENORA_WITH_PYTHON_ENVIRONMENT`; `common/`, what providers share, never installed: headers, among them the checks of a simulation core request that every provider of that service uses (`sim_core_request.hpp`), and one static library, `array_store/` (`praenora_array_store_common`), what every provider of the array store service uses: its function table with sessions, readers and writers (`service.hpp`), the checks of its documents, names, views and regions, the metadata and files of a store, the digest, and the interface of the engine that a provider adds (`engine.hpp`). |
+| `src/providers/` | Service providers built with the runtime: `roadrunner/`, only with `PRAENORA_WITH_ROADRUNNER`; `antimony/`, only with `PRAENORA_WITH_ANTIMONY`; `tensorstore/`, only with `PRAENORA_WITH_TENSORSTORE`, whose engine library is the one part of the build compiled as C++20, behind a header of its own that is C++17; `python/`, only with `PRAENORA_WITH_PYTHON_ENVIRONMENT`: the Python core (`core/`), the loader and service glue that the providers that run Python link (`common/`) and the provider `python` (`provider/`); `sim-core/`, the provider `sim-core`, implemented in Python, also only with `PRAENORA_WITH_PYTHON_ENVIRONMENT`; `common/`, what providers share, never installed: headers, among them the checks of a simulation core request that every provider of that service uses (`sim_core_request.hpp`), and one static library, `array_store/` (`praenora_array_store_common`), what every provider of the array store service uses: its function table with sessions, readers and writers (`service.hpp`), the checks of its documents, names, views and regions, the metadata and files of a store, the digest, and the interface of the engine that a provider adds (`engine.hpp`). |
 | `src/module_host/` | The module host `praenora-module-host` (its `main.cpp`; POSIX only), installed in `libexec/praenora/`. |
 | `src/frontend/` | What the CLI, the Python extension and the control API's server share (header-only, internal), and `python_environment.hpp`, the variables of the Python environment that the tool and the module host set. |
 | `src/server/` | The control API's server, `praenora_server` (static, internal, linked by the tool only): addresses, tokens and scopes, the routes over a run source, the runs of both modes, the Prometheus text, the OpenAPI document, the listener and the client ([The control API](#the-control-api)). |
@@ -156,8 +158,8 @@ flowchart TB
   function table that `praenora_module_get_api` returns
   ([specs/module-abi.md](specs/module-abi.md)). Service providers are `MODULE` libraries too,
   opened the same way and called only through the table of `praenora_provider_get_api`, the only
-  symbol they export; the roadrunner and antimony providers link their engines statically behind
-  that export list.
+  symbol they export; the roadrunner, antimony and tensorstore providers link their engines
+  statically behind that export list.
 - The Python core, `praenora-python-core`, is the one library that includes `Python.h` and links
   the Python environment's libpython. The providers that run Python link no Python: at their start
   they load libpython and then the core by absolute paths and check the core's build identity
@@ -562,9 +564,12 @@ the JSON encoding, when an endpoint is configured by the `OTEL_*` variables or
   ([specs/model-conversion-service.md](specs/model-conversion-service.md)) by the optional provider
   `antimony` and, in the tests, by the fixture provider `test-conversion`; the Python service
   `praenora.python@0` ([specs/python-service.md](specs/python-service.md)) by the optional
-  provider `python`; and the simulation core service `praenora.sim-core@0`
+  provider `python`; the simulation core service `praenora.sim-core@0`
   ([specs/sim-core-service.md](specs/sim-core-service.md)) by the optional provider `sim-core`
-  and, in the tests, by the fixture provider `test-sim-core`. Compiling module code
+  and, in the tests, by the fixture provider `test-sim-core`; and the array store service
+  `praenora.array-store@0` ([specs/array-store-service.md](specs/array-store-service.md)) by the
+  optional provider `tensorstore` and, in the tests, by the fixture provider `test-array-store`.
+  Compiling module code
   through libRoadRunner ([feasibility/libroadrunner.md](feasibility/libroadrunner.md)) is a design
   only.
 

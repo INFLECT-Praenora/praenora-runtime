@@ -57,6 +57,9 @@ endif()
 if(PRAENORA_WITH_ANTIMONY)
     list(APPEND _praenora_installed_providers antimony)
 endif()
+if(PRAENORA_WITH_TENSORSTORE)
+    list(APPEND _praenora_installed_providers tensorstore)
+endif()
 # With the Python environment, the provider python, the provider sim-core, whose table is
 # implemented in Python, the environment the build uses, which the installation holds, and the
 # Python fixture modules, which the installed tool runs. The environment, about a gigabyte, is

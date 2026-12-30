@@ -34,10 +34,11 @@
 # antimony provider (with tests/fixtures/models/antimony/decay.ant, Antimony to SBML and back),
 # both with praenora_conversion_print, for the fixture provider test-sim-core (with
 # tests/fixtures/models/sbml/decay.xml and its species x and y as the observables), with
-# praenora_sim_core_print, for the fixture provider test-array-store, with
-# praenora_array_store_print, and, with PRAENORA_WITH_PYTHON_ENVIRONMENT, for the provider sim-core
-# (the same model and observables), with praenora_sim_core_print, whose two processes each import
-# inflect-sim-core, for the provider
+# praenora_sim_core_print, for the fixture provider test-array-store and, with
+# PRAENORA_WITH_TENSORSTORE, for the tensorstore provider (compressed with zstd, by the several
+# threads of its engine), both with praenora_array_store_print, and, with
+# PRAENORA_WITH_PYTHON_ENVIRONMENT, for the provider sim-core (the same model and observables), with
+# praenora_sim_core_print, whose two processes each import inflect-sim-core, for the provider
 # python, with praenora_python_print and the fixture class core_fixtures.facts:Facts of
 # tests/fixtures/python-core (what the interpreter says of itself, its hash of a string among
 # it), and for the fixture provider test-python-echo, with
@@ -138,6 +139,11 @@ if(PRAENORA_WITH_ANTIMONY)
     add_dependencies(praenora_conversion_print praenora_provider_antimony)
     praenora_add_provider_file_tests(antimony praenora_provider_antimony praenora_conversion_print
         antimony "${PROJECT_SOURCE_DIR}/tests/fixtures/models/antimony/decay.ant" sbml)
+endif()
+if(PRAENORA_WITH_TENSORSTORE)
+    add_dependencies(praenora_array_store_print praenora_provider_tensorstore)
+    praenora_add_provider_file_tests(tensorstore praenora_provider_tensorstore
+        praenora_array_store_print zstd 20 2500)
 endif()
 if(PRAENORA_WITH_PYTHON_ENVIRONMENT)
     # test_echo.h, for its provider mode, and text_sink.hpp. It runs the Python environment in

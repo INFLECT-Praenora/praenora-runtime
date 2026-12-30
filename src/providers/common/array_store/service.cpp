@@ -122,7 +122,7 @@ void require_sink(const char* what, const praenora_sink* sink) {
     json details = {{"service", kService}};
     if (failure.code != PRAENORA_STATUS_CANCELLED) {
         details["engine_error"] =
-            without_directory(failure.text.empty() ? failure.message : std::move(failure.text),
+            without_directory(failure.text.empty() ? failure.message : failure.text,
                               store.directory, store.name);
     }
     throw Failure{failure.code, std::string(kService) + ": " + failure.message,
@@ -316,6 +316,12 @@ std::size_t bytes_to_read(const ArrayMetadata& array, const Region& region, std:
     return static_cast<std::size_t>(*size);
 }
 
+// The memory of `buffer`, which holds the region that starts at `origin`, for `piece` of it.
+TargetView part_of(const Buffer& buffer, const Extents& origin, const Region& piece) {
+    char* const first = buffer.data.get() + byte_offset(piece.origin, origin, buffer.strides);
+    return {std::shared_ptr<char>(buffer.data, first), buffer.strides};
+}
+
 void check_chunks(const Region& region, const Extents& chunks) {
     const std::optional<std::uint64_t> touched = chunks_touched(region, chunks);
     if (!touched || *touched > PRAENORA_ARRAY_STORE_MAX_CHUNKS) {
@@ -360,10 +366,19 @@ praenora_status PRAENORA_CALL read(praenora_array_store_reader* reader,
             if (size != 0) {
                 const StoredArray files =
                     stored(array, reader->store.directory / fs::u8path(request.array));
+                std::unique_ptr<EngineArray> engine;
                 ask_engine(reader->store, [&] {
-                    reader->session->engine->open(files, EngineSession::Access::read)
-                        ->read(region, buffer->data, host);
+                    engine = reader->session->engine->open(files, EngineSession::Access::read);
                 });
+                const Poll poll(host);
+                for_each_piece(region, files.shape, files.files, files.chunks,
+                               praenora_dtype_size(array.dtype), kMaxPieceBytes, kMaxPieceFiles,
+                               [&](const Region& piece) {
+                                   poll.check();
+                                   const TargetView target = part_of(*buffer, region.origin, piece);
+                                   ask_engine(reader->store,
+                                              [&] { engine->read(piece, target, host); });
+                               });
             }
             log_debug(host, std::string(kService) + ": read " + std::to_string(size) +
                                 " bytes of the array " + in_quotes(request.array) +
@@ -481,15 +496,6 @@ praenora_status PRAENORA_CALL create_array(praenora_array_store_writer* writer,
     });
 }
 
-// The view's elements in `part`, a part of the region that starts at `origin`.
-SourceView view_of_part(const SourceView& view, const Extents& origin, const Region& part) {
-    SourceView result{view.dtype, view.data, part.shape, view.strides};
-    for (std::size_t k = 0; k < origin.size(); ++k) {
-        result.data += static_cast<std::int64_t>(part.origin[k] - origin[k]) * view.strides[k];
-    }
-    return result;
-}
-
 praenora_status PRAENORA_CALL write(praenora_array_store_writer* writer,
                                     const praenora_host_api* host, praenora_bytes request_json,
                                     const praenora_array_view* view,
@@ -521,13 +527,13 @@ praenora_status PRAENORA_CALL write(praenora_array_store_writer* writer,
 
             const Poll poll(host);
             const std::size_t item = praenora_dtype_size(array.dtype);
-            const Extents piece =
-                piece_shape(array.shape, array.files, item, kMaxPieceBytes, kMaxPieceFiles);
-            for_each_cell(region, piece, [&](const Extents&, const Region& part) {
-                poll.check();
-                const SourceView elements = view_of_part(source, region.origin, part);
-                ask_engine(writer->store, [&] { array.engine->write(part.origin, elements); });
-            });
+            for_each_piece(region, array.shape, array.files, array.chunks, item, kMaxPieceBytes,
+                           kMaxPieceFiles, [&](const Region& piece) {
+                               poll.check();
+                               const SourceView elements = part_of(source, region.origin, piece);
+                               ask_engine(writer->store,
+                                          [&] { array.engine->write(piece.origin, elements); });
+                           });
             log_debug(host, std::string(kService) + ": wrote " +
                                 std::to_string(element_count(region.shape).value_or(0) * item) +
                                 " bytes to the array " + in_quotes(name) + " of the store " +

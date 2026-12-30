@@ -4,9 +4,10 @@
   `PRAENORA_ARRAY_STORE_SERVICE_MINOR` 0), declared in
   [`array_store.h`](../../include/praenora/sdk/array_store.h), with the array view of
   [`array.h`](../../include/praenora/sdk/array.h), of the module SDK 0.2.0
-- **Status:** Normative. Proposed ([ADR-0054](../adr/ADR-0054-array-store-service.md)). No
-  provider that this repository installs offers the service yet; the fixture provider
-  `test-array-store` offers it to the tests ([below](#the-test-provider-test-array-store)).
+- **Status:** Normative. Proposed ([ADR-0054](../adr/ADR-0054-array-store-service.md)). The
+  optional provider `tensorstore` offers the service ([below](#the-tensorstore-provider)), and the
+  fixture provider `test-array-store` offers it to the tests
+  ([below](#the-test-provider-test-array-store)).
 - **Requirement keywords:** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as described in
   [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
@@ -117,9 +118,14 @@ A provider reads the arrays that use the features below, and MUST refuse the oth
 | Data types | `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `float16`, `float32`, `float64`, `complex64`, `complex128` |
 | Chunk grid | `regular` |
 | Chunk keys | `default` and `v2`, with either separator |
-| Codecs | A subset of `blosc` (without its compressor `snappy`), `bytes`, `crc32c`, `gzip`, `sharding_indexed`, `transpose` and `zstd`, which `describe` lists in `codecs`; at most 16 in one list; `sharding_indexed` only as the one codec of an array of at most 31 axes (the index of a shard has one more), with none of its kind inside it, and with only `bytes` and `crc32c` for its index |
+| Codecs | A subset of `blosc` (without its compressor `snappy`), `bytes`, `crc32c`, `gzip`, `sharding_indexed`, `transpose` and `zstd`, which `describe` lists in `codecs`; at most 16 in one list; no compressor (`blosc`, `gzip`, `zstd`) after `blosc`, nor after a `crc32c` that follows a compressor; `sharding_indexed` only as the one codec of an array of at most 31 axes (the index of a shard has one more), with none of its kind inside it, and with only `bytes` and `crc32c` for its index |
 | Storage transformers | None |
 | Axes | At most 32, each with an extent of at most 2^60 |
+
+The rule on compressors keeps a few damaged bytes from filling the memory. `gzip` and `zstd` give
+their output piece by piece, and a reader stops when a chunk has all its bytes. `blosc` decodes all
+of its input at once and `crc32c` finds its checksum at the end, so what a compressor after them
+makes of a chunk has to be kept as a whole, however large it says it is.
 
 A chunk that a store does not hold reads as the array's fill value, as Zarr defines it. Two axes of
 an array may have the same name, as those of a covariance matrix do; a provider whose engine wants
@@ -594,11 +600,12 @@ message trace, the outputs and the logs hold those 64 digits, never the store's 
 
 **What it costs.** Every byte of the store's files is read and hashed once by `commit` and once more
 by each `open_store` that gets the digest, so 1 + N times for a store that N steps open. Opening
-costs that also when the module then reads only a small region. Measured with a prototype on
-TensorStore 0.1.87, on Linux x86-64 with 8 threads, for 0.27 GB of `float64` whose files the system
-had in its cache: writing and publishing a store took about 1.7 times as long with the digest as
-without, and opening one checked about 1.5 GB of array data per second. On a network file system the
-second reading can cost much more than the hashing.
+costs that also when the module then reads only a small region. Measured with the provider
+`tensorstore`, on Linux x86-64 with 8 threads, for 0.27 GB of `float64` whose files the system had
+in its cache: writing and publishing a store took about 1.8 times as long with the digest as
+without (0.51 s and 0.28 s), and opening one checked about 1.5 GB of files per second, where opening
+it without the digest took 2 ms. On a network file system the second reading can cost much more than
+the hashing.
 
 **What it does not say.** The digest is a function of the store's *files*, so it depends on
 everything that shapes them: the data, the attributes, the chunks, the compression and its level,
@@ -706,6 +713,62 @@ Not in this version: changing or appending to a published store, Zarr v2, string
 types (a time axis is an integer or floating-point array with attributes that say so, as the CF
 conventions define it), remote stores, and removing stores. How messages carry large arrays in
 general is open ([open-questions.md](../open-questions.md), OQ-7).
+
+## The tensorstore provider
+
+The service provider `tensorstore` (`src/providers/tensorstore/`) offers `praenora.array-store@0.0`
+with [TensorStore](https://github.com/google/tensorstore) 0.1.87. It is built only with
+`-DPRAENORA_WITH_TENSORSTORE=ON` ([platforms.md](../platforms.md#the-tensorstore-provider)). Its
+engine object is `{"name":"tensorstore","version":"0.1.87"}`, and its `describe` document is:
+
+```json
+{"codecs":["blosc","bytes","crc32c","gzip","sharding_indexed","transpose","zstd"],"compressions":["gzip","none","zstd"],"dtypes":["bool","complex128","complex64","float16","float32","float64","int16","int32","int64","int8","uint16","uint32","uint64","uint8"],"engine":{"name":"tensorstore","version":"0.1.87"},"service":"praenora.array-store","sharding":true,"version":{"major":0,"minor":0}}
+```
+
+TensorStore reads and writes the chunks. The rest is the implementation that the providers of this
+repository share (`src/providers/common/array_store/`): it checks the documents, the metadata of a
+store and the chunks that a call covers before TensorStore gets an array, writes every `zarr.json`
+and computes the digest.
+
+- **Sessions.** Each session has a TensorStore context of its own. At most `concurrency`
+  threads encode, decode and copy chunks, and at most as many others read and write files, for all
+  calls of the session together. Nothing is cached: a second `read` of a region reads its files
+  again.
+- **Reading.** A chunk that is cut short, whose checksum does not match, or that decodes to more or
+  fewer bytes than its array says is `DATA_INVALID`; one that decodes to more is given up at the
+  first byte too many, so a small file cannot fill the memory. A file that cannot be read is
+  `IO_ERROR`. What is no file in the place of a chunk counts as a chunk that the store does not
+  hold, and reads as the fill value: a directory, a socket, a link that leads nowhere or to a
+  device, and also a file in the place of a directory above the chunk. A digest shows all of these
+  ([The digest](#the-digest)).
+- **The size of a chunk's file.** TensorStore reads the file of a chunk, or the part of it that a
+  shard's index names, as a whole before it decodes it, whatever its size. The provider does not
+  compare that size with the chunk's, for which it would have to ask the file system about every
+  file once more. A file that is larger than the memory, which no writer of Zarr makes, ends the
+  process; checking a digest finds it before, and a module host contains it.
+- **Writing.** Compression with `zstd` writes no checksum of its own: the digest covers the chunks.
+  A chunk is written to a file with a temporary name beside its own, `<chunk>_<random>.__lock`,
+  which is then renamed, so a chunk's file is there as a whole or not at all, and no temporary name
+  is left in a store that was published. The provider locks no file and does not wait until the
+  system has written the files to the disk: a store that was published just before the *machine*
+  failed may be damaged, which its digest shows. The end of the process alone damages none.
+- **Paths.** TensorStore takes a `\` for a `/` on every platform and keeps names that end with
+  `.__lock` to itself, so the provider refuses, with `IO_ERROR`, to read or to write an array whose
+  directory has a `\` or such a name anywhere on its path. The names that a module gives have
+  neither ([Names](#names)), so this concerns the paths that `open_path` gets, the place of the work
+  root, and arrays of other software with such names, which the info lists like any other.
+- **Cancellation.** `read` and `write` go through a region in pieces of at most 128 MiB of elements,
+  or one chunk where it is larger, in at most 256 files, and poll before each. A cancelled `read`
+  returns within the interval of the polls. TensorStore's threads still finish the piece that they
+  had begun, in the buffer of the call, which is freed after that. A cancelled `write` returns when
+  the piece is written.
+- **Files that do not answer.** A thread that the system keeps waiting for a file (a network file
+  system that does not answer, a pipe in the place of a chunk) is one thread fewer for the calls of
+  the same session until it goes on, also after the `read` that needed the file was cancelled. When
+  none is left, a `read` waits until it is cancelled, and a `write` waits and cannot be cancelled.
+- **The end of a write.** A `write` returns only when TensorStore uses the module's memory no more
+  and all of its files are closed, also when a chunk failed: each piece is a transaction of
+  TensorStore, whose commit ends with its last file.
 
 ## The test provider `test-array-store`
 
