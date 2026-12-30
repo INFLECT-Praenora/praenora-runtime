@@ -501,7 +501,10 @@ one, into a new buffer and describes it in `out_view`, whose `struct_size` the c
 - `origin` is the region's first index on each axis, by default 0 on every axis; `shape` its
   extents, by default all that lies from the origin to the array's end. Both have as many entries as
   the array has axes, and the region MUST lie within the array (`INVALID_ARGUMENT` at `/origin` or
-  `/shape`, or at the entry that leads outside). An extent MAY be 0.
+  `/shape`, or at the entry that leads outside). An extent MAY be 0. A region without elements has a
+  view too, whose size, each extent of 0 counting as 1, is at most `INT64_MAX` bytes: a larger
+  region without elements, which only an array of other software can have, is `RESOURCE_EXHAUSTED`
+  (`"buffer"`).
 - The buffer is C-contiguous, and its address is a multiple of 64. It is the module's own: no other
   buffer, reader or cache shares it, and the module MAY change it. `out_view->shape` and
   `out_view->strides` point into the buffer's object and live as long as it does, until `release`.
@@ -658,7 +661,7 @@ that matter. To leave out the check of one reading step only, the reading module
 | One chunk of an array that is read, decoded | `"chunk"` | 512 MiB | `PRAENORA_ARRAY_STORE_MAX_READ_CHUNK_SIZE` |
 | One chunk, or one shard, of an array that is created, decoded | `"chunk"` | 128 MiB | `PRAENORA_ARRAY_STORE_MAX_WRITE_CHUNK_SIZE` |
 | The chunks that one `read` or `write` touches; the chunks in a shard | `"chunks"` | 1,048,576 | `PRAENORA_ARRAY_STORE_MAX_CHUNKS` |
-| The buffer of one `read` | `"buffer"` | `max_buffer_bytes`, 8 GiB by default | `PRAENORA_ARRAY_STORE_DEFAULT_MAX_BUFFER_SIZE` |
+| The buffer of one `read`; for a region without elements, the size of its view | `"buffer"` | `max_buffer_bytes`, 8 GiB by default; `INT64_MAX` | `PRAENORA_ARRAY_STORE_DEFAULT_MAX_BUFFER_SIZE` |
 
 What exceeds a limit is `RESOURCE_EXHAUSTED`, before the engine sees it: a store whose metadata
 declares a chunk of 2^40 elements is refused, not tried. An allocation that fails is

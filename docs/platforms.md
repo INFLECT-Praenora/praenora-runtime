@@ -165,6 +165,25 @@ one test only, of the listeners). So did
 only on macOS does the runtime give a module host such a directory: a restricted module host whose
 runtime is killed removes it under its sandbox profile.
 
+The array store service `praenora.array-store@0`
+([ADR-0054](adr/ADR-0054-array-store-service.md)), its provider `tensorstore` with TensorStore
+0.1.87 and the SDK's classes for it in C++ and Python are verified on Linux x86-64 with GCC 13.3, in
+a container of Ubuntu 24.04, against the dependency bundle 0.3.0 and the Python environment 0.4.0,
+every build without compiler warnings. In the `ci-linux-x64-release` preset every test passes (2443,
+of which 23 skip), and so does every test but those of the two archives in that preset without the
+optional providers, the Python environment and Eigen (1978, of which 18 skip); none of the tests
+that skip is the service's. In a Debug build with AddressSanitizer and UndefinedBehaviorSanitizer
+the tests of the service, of its provider, of the SDK's classes, of the timing and of the contract
+checks pass without a report (562); leaks whose stack passes through CPython were suppressed there,
+since the interpreter is never finalized. In one with ThreadSanitizer the tests of the service that
+use the fixture provider `test-array-store` or none pass without a report (276), with
+`std::timed_mutex` made to use `pthread_mutex_timedlock()`, which GCC 13's ThreadSanitizer knows.
+With the provider `tensorstore` ThreadSanitizer reports memory that TensorStore's threads hand over,
+since TensorStore's libraries are not instrumented, so it tells nothing there. The tests of
+`praenora/sdk/eigen.hpp` pass with Eigen 5.0.1 and with 3.4.0. Not yet verified: any of it on macOS
+and Windows, and so with Clang and MSVC, or in a module host with the restricted sandbox profile;
+and any of it by CI.
+
 ## Common to every platform
 
 - **Compilers.** C++17 without extensions and C99, and C++20 for the engine library of the
@@ -508,7 +527,8 @@ without a provider path, and it is installed to `<prefix>/lib/praenora/providers
 links TensorStore with Abseil, half, re2, riegeli, Blosc, LZ4, Snappy, zlib and Zstandard, each
 under its own license; an installation holds their license files only from a directory that
 `PRAENORA_THIRD_PARTY_LICENSE_DIRS` names, such as the bundle's `licenses/`
-([developer-guide.md](developer-guide.md#license-files)).
+([developer-guide.md](developer-guide.md#license-files)). Whether distributing the provider with
+these files meets the terms of all of these licenses has not been reviewed.
 
 ## The CI presets
 

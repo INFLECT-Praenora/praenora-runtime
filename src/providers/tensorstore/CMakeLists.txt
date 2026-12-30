@@ -36,8 +36,8 @@ set_target_properties(praenora_tensorstore_engine PROPERTIES
 praenora_target_warnings(praenora_tensorstore_engine)
 # MSVC's code generator reports C4702 (unreachable code) where the templates of a header are
 # instantiated, so the warning level of external headers does not reach it, as with libRoadRunner's
-# (cmake/PraenoraRoadrunner.cmake). /bigobj: the templates of TensorStore may take more sections than
-# an object file has without it.
+# (cmake/PraenoraRoadrunner.cmake). /bigobj: the templates of TensorStore may take more sections
+# than an object file has without it.
 target_compile_options(praenora_tensorstore_engine PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/wd4702>
     $<$<CXX_COMPILER_ID:MSVC>:/bigobj>)

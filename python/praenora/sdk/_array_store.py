@@ -456,14 +456,29 @@ def _encoded_attributes(attributes, holder, dtype=None):
     return encoded
 
 
+def _misses_a_package(error, handled):
+    """Whether an ImportError led to the error. `handled` is the exception that the caller of the
+    SDK was handling already, None without one: it and what led to it say nothing of the error."""
+    seen = []
+    while error is not None and error is not handled and error not in seen:
+        if isinstance(error, ImportError):
+            return True
+        seen.append(error)
+        error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
+    return False
+
+
 @contextlib.contextmanager
 def _decoding(what, **details):
     """Makes an error of xarray one that names `what` was being decoded."""
+    handled = sys.exc_info()[1]
     try:
         yield
     except _NOT_CODED as error:
-        raise Error(Status.DATA_INVALID, "%s does not hold what xarray stores: %s"
-                    % (what, _runtime.exception_text(error)),
+        code, problem = Status.DATA_INVALID, "does not hold what xarray stores"
+        if _misses_a_package(error, handled):  # with it the data might be decoded
+            code, problem = Status.UNSUPPORTED, "needs a package that is not installed, or is wrong"
+        raise Error(code, "%s %s: %s" % (what, problem, _runtime.exception_text(error)),
                     {"service": ARRAY_STORE, **details}) from error
 
 

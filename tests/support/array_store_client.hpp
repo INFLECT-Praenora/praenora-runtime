@@ -229,7 +229,8 @@ private:
     praenora_array_view view_{};
 };
 
-// An array that read() returned; without elements when it failed, so that a test that goes on fails.
+// An array that read() returned; without elements when it failed, so that a test that goes on
+// fails.
 struct Array {
     Buffer buffer;
     praenora_array_view view{};

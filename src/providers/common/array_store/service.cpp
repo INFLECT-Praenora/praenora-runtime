@@ -303,12 +303,16 @@ std::shared_ptr<char> aligned_memory(std::size_t size) {
 
 // The bytes of the elements of `region`, checked against the limits of one read().
 std::size_t bytes_to_read(const ArrayMetadata& array, const Region& region, std::uint64_t most) {
-    const std::optional<std::uint64_t> elements = element_count(region.shape);
-    if (elements == std::uint64_t{0}) {
-        return 0;
-    }
     const std::optional<std::uint64_t> size =
         byte_span(region.shape, praenora_dtype_size(array.dtype));
+    if (element_count(region.shape) == std::uint64_t{0}) {
+        if (!size) {
+            exhausted("buffer", size, kMaxExtent,
+                      "the region has no elements, but extents that the strides of a view cannot "
+                      "hold: read less along its other axes");
+        }
+        return 0;
+    }
     if (!size || *size > most) {
         exhausted("buffer", size, most,
                   "the region is larger than the session's max_buffer_bytes: read it in parts");

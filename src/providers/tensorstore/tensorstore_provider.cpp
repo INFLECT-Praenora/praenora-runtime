@@ -23,11 +23,12 @@ using praenora::detail::array_store::Service;
 using praenora::detail::array_store::usable;
 
 // The provider's one service, immutable once it is made: the first call makes it, which is start().
+// Never destroyed: a module's thread may be in a call while the process exits.
 const Service& service() {
-    static const Service instance(praenora::tensorstore_provider::capabilities(),
-                                  PRAENORA_PROVIDER_ENGINE,
-                                  praenora::tensorstore_provider::make_engine());
-    return instance;
+    static const auto* const instance =
+        new Service(praenora::tensorstore_provider::capabilities(), PRAENORA_PROVIDER_ENGINE,
+                    praenora::tensorstore_provider::make_engine());
+    return *instance;
 }
 
 const char kDescription[] =

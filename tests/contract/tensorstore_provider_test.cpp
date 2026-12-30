@@ -2,9 +2,9 @@
 // provider of praenora.array-store@0 keeps (docs/specs/array-store-service.md, the tensorstore
 // provider's section): it reads what zarr-python writes with each codec and layout; it tells a
 // chunk that cannot be decoded from a file that cannot be read; nothing of a write goes on once it
-// returned, whatever failed; it ends a read that hangs when it is cancelled; it keeps to the threads
-// of a session and caches nothing; and its errors name no directory of the run, wherever on a path
-// TensorStore failed. Built with PRAENORA_WITH_TENSORSTORE.
+// returned, whatever failed; it ends a read that hangs when it is cancelled; it keeps to the
+// threads of a session and caches nothing; and its errors name no directory of the run, wherever on
+// a path TensorStore failed. Built with PRAENORA_WITH_TENSORSTORE.
 #include "array_store_service_checks.hpp"
 
 #include "test_support.hpp"
@@ -61,8 +61,8 @@ std::string read_file(const fs::path& path) {
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
-// The store that zarr-python wrote (tests/fixtures/stores/write_zarr_python.py), and what its arrays
-// of `count` elements hold.
+// The store that zarr-python wrote (tests/fixtures/stores/write_zarr_python.py), and what its
+// arrays of `count` elements hold.
 fs::path zarr_python() { return fixture_path("stores/zarr-python"); }
 std::vector<double> zarr_python_values(std::size_t count) {
     std::vector<double> values(count);
@@ -447,7 +447,7 @@ TEST_P(TensorstoreProvider, AReadThatHangsEndsWhenItIsCancelled) {
 }
 
 TEST_P(TensorstoreProvider, ASessionReadsFilesOnAsManyThreadsAsItsConcurrency) {
-    // Two threads: with one that waits for a pipe the session still reads, and with two it does not.
+    // Two threads: with one that waits for a pipe the session still reads, with two it does not.
     const Call opened = calls_.open_session(session_, step_.create(), json{{"concurrency", 2}});
     ASSERT_TRUE(opened.ok()) << opened;
     const fs::path store = copy("bytes-little", "in.zarr", {"a", "b", "c"});

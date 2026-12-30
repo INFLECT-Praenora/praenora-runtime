@@ -48,8 +48,8 @@ struct StoredArray {
     std::string fill; // the bytes of one element
 };
 
-// Memory that an engine fills, as SourceView is memory that it reads: the first element of a part of
-// a buffer, which `data` keeps alive as a whole, and the strides, in bytes, of every axis.
+// Memory that an engine fills, as SourceView is memory that it reads: the first element of a part
+// of a buffer, which `data` keeps alive as a whole, and the strides, in bytes, of every axis.
 struct TargetView {
     std::shared_ptr<char> data;
     std::vector<std::int64_t> strides;

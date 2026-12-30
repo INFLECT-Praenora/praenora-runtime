@@ -54,8 +54,9 @@ its own name, `praenora-runtime-<version>-<os>-<arch>-<compiler>-<config>`
 ([developer-guide.md](developer-guide.md#archiving-an-installation)); the Python package is built
 as a wheel instead ([python.md](python.md#building-a-wheel)). It holds the five service
 providers that the CI presets build, `roadrunner`, `antimony`, `tensorstore`, `python` and
-`sim-core`, the Python environment that `python` and `sim-core` run, in
-`lib/praenora/python-environment/` (about a gigabyte unpacked;
+`sim-core` (those of the releases up to v0.4.1, made before the provider `tensorstore`, hold the
+others, and those of v0.2.0 only the first two), the Python environment that `python` and `sim-core`
+run, in `lib/praenora/python-environment/` (about a gigabyte unpacked;
 [The Python environment in an installation](#the-python-environment-in-an-installation)), and the
 license files of the third-party libraries that the providers and the runtime link statically and
 of the environment, in `share/praenora/licenses/` (the environment's in `python-environment/`
@@ -66,7 +67,7 @@ tool where it is (`<name>` stands for the archive's name):
 shasum -a 256 -c <name>.tar.xz.sha256          # sha256sum -c on Linux
 tar -xJf <name>.tar.xz
 ./<name>/bin/praenora version
-./<name>/bin/praenora providers list           # the five providers, usable
+./<name>/bin/praenora providers list           # its providers, usable
 ```
 
 Beside each archive, a release made by the workflow of [releasing.md](releasing.md) holds the

@@ -12,7 +12,11 @@
 //
 // The output, every line ending in a line feed: "describe <document>", "reference <document>",
 // "info <document>" and, for each array, "read <name> <SHA-256 of its elements>". Exit code 0 when
-// every call succeeded, 1 otherwise, with the problem on standard error.
+// every call succeeded, 1 otherwise, with the problem on standard error. The calls include a
+// describe() while the process exits: the table lives until the process ends, for a module's thread
+// that is still in a call then. On POSIX systems it comes after what the provider's library
+// registered for the exit ran. On Windows a library's objects are destroyed later, when no other
+// thread runs any more, so there it shows nothing of them.
 #include "array_store_client.hpp"
 
 #include "core/sha256.hpp"
@@ -26,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <iostream>
@@ -58,6 +63,32 @@ void print(const std::string& line) {
     std::fwrite((line + "\n").data(), 1, line.size() + 1, stdout);
 }
 
+// What describe() gave, and gives when the process exits.
+struct Described {
+    const praenora_array_store_v0* table = nullptr;
+    std::string document;
+};
+
+Described& described_first() {
+    static auto* const described = new Described; // never destroyed: used until exit
+    return *described;
+}
+
+void describe_at_exit() {
+    const Described& first = described_first();
+    if (first.table == nullptr) {
+        return;
+    }
+    const Call again = Client(first.table).describe();
+    if (!again.ok() || again.out != first.document) {
+        std::fputs("praenora_array_store_print: describe() while the process exits is not what it "
+                   "was before\n",
+                   stderr);
+        std::fflush(nullptr);
+        std::_Exit(1);
+    }
+}
+
 int run(int argc, char** argv) {
     if (argc != 5) {
         std::cerr << "usage: praenora_array_store_print <provider manifest> <compression> <rows> "
@@ -67,6 +98,10 @@ int run(int argc, char** argv) {
     const std::string compression = argv[2];
     const std::uint64_t rows = std::stoull(argv[3]), columns = std::stoull(argv[4]);
 
+    // Before the provider is loaded, so that it runs after what the library registers (POSIX).
+    if (std::atexit(&describe_at_exit) != 0) {
+        throw std::runtime_error("cannot register a function for the exit");
+    }
     const detail::ProviderManifest manifest =
         detail::load_provider_manifest(std::filesystem::u8path(argv[1]));
     const detail::LoadedProvider& provider = detail::load_provider(
@@ -82,6 +117,7 @@ int run(int argc, char** argv) {
     const Client calls(table);
     const Call described = checked("describe", calls.describe());
     print("describe " + described.out);
+    described_first() = {table, described.out};
 
     const Step step;
     Session session;

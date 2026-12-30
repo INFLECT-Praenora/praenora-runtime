@@ -80,8 +80,9 @@ inline Extents piece_shape(const Extents& array, const Extents& grid, std::size_
 // Calls visit(piece) for each of the pieces that `region` of an array is taken in, one after the
 // other: at most `most_bytes` of elements of `item` bytes, in at most `most_files` files. A piece
 // has all of the region's elements in its files; only the elements in a file that holds more than
-// `most_bytes`, a large shard, are taken in several pieces, of whole chunks and one at least, before
-// those in the next file, so that the index of a shard is not read more often than that needs.
+// `most_bytes`, a large shard, are taken in several pieces, of whole chunks and one at least,
+// before those in the next file, so that the index of a shard is not read more often than that
+// needs.
 template <class Visit>
 void for_each_piece(const Region& region, const Extents& array, const Extents& files,
                     const Extents& chunks, std::size_t item, std::uint64_t most_bytes,

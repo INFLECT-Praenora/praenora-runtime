@@ -91,7 +91,7 @@ and `praenora.sdk` are separate packages of it.
 |---|---|
 | `Module` | The base class of a Python module. `Module(context)` keeps `context`; `initialize(document)` and `finalize()` do nothing; `invoke(document)` raises `Error(Status.UNSUPPORTED, ...)` until overridden; `diagnostics()` returns `{}`. A class method `self_test(host)` may be defined, returning a document `{"passed": bool, "checks": [...]}`. |
 | `CreateContext(host, document)` | What a constructor gets: `.host` (a `Host`) and `.document` (the create document, a dict, whose `directories` member holds the step's `base`, `work` and `work_root` directories, [protocol.md](protocol.md#create-document)). |
-| `Host(backend)` | `log(level, message)`, `log_enabled(level) -> bool`, `cancel_requested() -> bool` and `get_service(name, major)`, which returns a `SimCore` for (`"praenora.sim-core"`, 0), a `ModelConversion` for (`"praenora.model-conversion"`, 0), an `ArrayStore` for (`"praenora.array-store"`, 0), or `None` when the host has no table for the service (one the module does not declare, an optional one without a provider, one withdrawn from the instance). Any other pair raises `Error(Status.UNSUPPORTED)` naming the two, without a lookup; a `name` that is not a `str` raises `TypeError`, a `major` that is not an `int` (a `bool` is refused) `TypeError` and a negative one `ValueError`. A table that cannot be used raises `Error(Status.UNSUPPORTED)` with the reason, and a thread where no call runs, or a call with no module host (an object created without one, called without one), `Error(Status.INVALID_STATE)`. `backend` supplies the four. |
+| `Host(backend)` | `log(level, message)`, `log_enabled(level) -> bool`, `cancel_requested() -> bool` and `get_service(name, major)`, which returns a `SimCore` for (`"praenora.sim-core"`, 0), a `ModelConversion` for (`"praenora.model-conversion"`, 0), an `ArrayStore` for (`"praenora.array-store"`, 0), or `None` when the host has no table for the service (one the module does not declare, an optional one without a provider, one withdrawn from the instance). Any other pair raises `Error(Status.UNSUPPORTED)` naming those it maps, without a lookup; a `name` that is not a `str` raises `TypeError`, a `major` that is not an `int` (a `bool` is refused) `TypeError` and a negative one `ValueError`. A table that cannot be used raises `Error(Status.UNSUPPORTED)` with the reason, and a thread where no call runs, or a call with no module host (an object created without one, called without one), `Error(Status.INVALID_STATE)`. `backend` supplies the four. |
 | `SimCore` | The service `praenora.sim-core@0` ([sim-core-service.md](sim-core-service.md)): `describe() -> dict` and `simulate(request, model=None) -> dict`. `request` is a JSON-able dict, written as compact JSON; `model` is a `str` (written as UTF-8), a bytes-like object (passed as it is) or `None` (empty, for the kinds `composite` and `curated`). |
 | `ModelConversion` | The service `praenora.model-conversion@0` ([model-conversion-service.md](model-conversion-service.md)): `describe() -> dict` and `convert(options, source) -> (text, report)`. `options` is a JSON-able dict, `source` a `str` or a bytes-like object; `text` is the translated text, a `str`, and `report` a dict. |
 | `ArrayStore`, `ArraySession`, `StoreReader`, `StoreWriter` | The service `praenora.array-store@0` ([array-store-service.md](array-store-service.md)): [The array store classes](#the-array-store-classes). |
@@ -190,10 +190,12 @@ argument that is `None` left out.
   variables must be [names](array-store-service.md#names) of arrays. Such a name that is none, a
   variable that is not of numbers or that xarray cannot encode, and an attribute that JSON cannot
   hold raise `Error(Status.INVALID_ARGUMENT)`, which names the variable, and nothing is published.
-  An array that cannot be read or decoded, or that has an axis without a name, which a dataset cannot
-  have, raises an `Error` that names it. Both methods use functions of xarray that are not part of its
-  public interface, tested with the version in the environment: run a module's own tests with that
-  version.
+  An array that cannot be read or decoded, or that has an axis without a name, which a dataset
+  cannot have, raises an `Error` that names it. Its code is `UNSUPPORTED` when xarray misses a
+  package for the array, such as cftime for dates of another calendar than numpy's: the environment
+  does not hold it, and `read` gives the numbers. Both methods use functions of xarray that are not
+  part of its public interface, tested with the version in the environment: run a module's own tests
+  with that version.
 - **Imports.** `praenora.sdk` imports numpy for the first array and xarray for the first dataset:
   a module that uses neither runs without them.
 - **Failures** are raised as above, with the provider's message. An error that the SDK itself

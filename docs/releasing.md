@@ -63,8 +63,8 @@ Python environment bundles 0.4.0; what was built against them locally is in
 The runs do not verify: the other Linux presets (Debug and the sanitizer builds); other compilers;
 the distributions' or vcpkg's packages; a wheel build; whether a provider's results are the same on
 other machines of one architecture, or the same across platforms beyond the tests' committed
-expected outputs; and the license review of distributing the providers (OQ-27, OQ-29)
-([platforms.md](platforms.md)).
+expected outputs; and the license review of distributing the providers (OQ-27, OQ-29, and that of
+TensorStore's libraries) ([platforms.md](platforms.md)).
 
 ## The workflow
 

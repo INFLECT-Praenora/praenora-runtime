@@ -193,10 +193,11 @@ public:
     }
 };
 
+// Never destroyed: a module's thread may be in a call while the process exits.
 const Service& service() {
-    static const Service instance({{"bytes"}, {"none"}, false}, PRAENORA_PROVIDER_ENGINE,
-                                  std::make_unique<FilesEngine>());
-    return instance;
+    static const auto* const instance = new Service(
+        {{"bytes"}, {"none"}, false}, PRAENORA_PROVIDER_ENGINE, std::make_unique<FilesEngine>());
+    return *instance;
 }
 
 // ---------------------------------------------------------------------------------------------

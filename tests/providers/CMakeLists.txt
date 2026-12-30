@@ -20,7 +20,7 @@
 #   result verbatim; praenora_array_store_print (array_store_print.cpp) loads a provider of
 #   praenora.array-store@0, publishes a store with an array of every data type and reads it back,
 #   printing describe's document, the store's reference with the digest of its files, the info and
-#   the SHA-256 of what it read;
+#   the SHA-256 of what it read, and calls describe once more while the process exits;
 #   praenora_python_print (python_print.cpp) loads a provider of praenora.python@0, prints the
 #   provider's and the service's describe documents, creates an object of a Python class and
 #   prints what one of its methods returns; in its provider mode it loads a provider of test.echo@0

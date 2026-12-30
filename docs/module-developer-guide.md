@@ -1328,8 +1328,9 @@ not those of a provider: never write one in a test as a constant. The other diff
 are in the class's documentation string.
 
 A C++ module is tested with a provider, in a run or by the contract checks of an installation that
-has `tensorstore`, as a released archive does ([user-guide.md](user-guide.md)): test the module's
-own computation apart from it, as a function on views.
+has `tensorstore`, as the archive of a release after v0.4.1 does
+([user-guide.md](user-guide.md#getting-the-tool)): test the module's own computation apart from it,
+as a function on views.
 
 Test vectors give a module its inputs as JSON, and no earlier step publishes a store for it. Let the
 module read a store that a parameter names, with `open_path`, when its input has none; keep a small

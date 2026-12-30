@@ -756,20 +756,31 @@ class Arrays:
         self.raises(sdk.Status.NOT_FOUND, store.to_xarray, ["other"])
         self.test.assertEqual(list(store.to_xarray(["named"]).variables), ["named"])
         self.test.assertEqual(list(store.to_xarray([]).variables), [])
-        # A _FillValue that is none, units that are none, and a time that no date has, which shows
-        # when the values are decoded.
-        for name, attributes in (("c", {"_FillValue": "?"}), ("d", {"units": "days since then"}),
-                                 ("e", {"units": "days since 2026-01-01"})):
+        # A _FillValue that is none, a scale that is no number, units that are none, a time that no
+        # date has, which shows when the values are decoded, and dates that are none of numpy's. For
+        # the last three xarray takes cftime, which the environment does not hold, so that nothing
+        # tells which of them are wrong.
+        invalid, unsupported = sdk.Status.DATA_INVALID, sdk.Status.UNSUPPORTED
+        for name, code, attributes in (
+                ("c", invalid, {"_FillValue": "?"}), ("d", invalid, {"scale_factor": "large"}),
+                ("e", unsupported, {"units": "days since then"}),
+                ("f", unsupported, {"units": "days since 2026-01-01"}),
+                ("g", unsupported, {"units": "days since 2026-01-01", "calendar": "noleap"})):
             with self.stores.create(name) as writer:
                 writer.write("a", numpy.array([0, 1 << 62, 1]), ("x",), attributes)
                 writer.write("b", numpy.arange(3), ("x",))
                 store = self.stores.open(writer.commit())
-            error = self.raises(sdk.Status.DATA_INVALID, store.to_xarray)
+            error = self.raises(code, store.to_xarray)
             self.test.assertIn("'a'", error.message)
+            self.test.assertEqual("cftime" in error.message, code == unsupported)
             self.test.assertEqual(error.details, {"service": "praenora.array-store", "array": "a"})
+            try:
+                raise ImportError("the module's own, which it handles by calling the service")
+            except ImportError:
+                self.raises(code, store.to_xarray)
             self.test.assertEqual(list(store.to_xarray(["b"]).variables), ["b"])
         # Arrays that make no dataset together.
-        reference = self.published("f", {"a": (("x",), numpy.arange(3)),
+        reference = self.published("h", {"a": (("x",), numpy.arange(3)),
                                          "b": (("x",), numpy.arange(4))})
         error = self.raises(sdk.Status.DATA_INVALID, self.stores.open(reference).to_xarray)
         self.test.assertEqual(error.details, {"service": "praenora.array-store"})

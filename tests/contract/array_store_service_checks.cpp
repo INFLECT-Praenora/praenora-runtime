@@ -970,6 +970,34 @@ TEST_P(ArrayStoreService, ArraysWithoutAxesOfOtherSoftware) {
     }
 }
 
+TEST_P(ArrayStoreService, AnArrayWithoutElementsWhoseStridesNoViewCanHoldIsNotRead) {
+    // No module can make one, since create_array() counts an extent of 0 as 1.
+    constexpr std::uint64_t kHuge = std::uint64_t{1} << 60;
+    write_file(step_.work() / "s/zarr.json", kGroup);
+    const auto add = [&](const char* name, const Extents& shape) {
+        write_file(step_.work() / "s" / name / "zarr.json",
+                   foreign_array("float64", shape, Extents(shape.size(), 1), 0).dump());
+    };
+    add("largest", {0, kHuge / 2, 1});
+    add("larger", {0, kHuge, 1});
+    add("largest-of-all", {0, kHuge, kHuge, kHuge / 2});
+    const Reader reader = open({{"href", "analysis/s"}});
+    const Array largest = read(reader, {{"array", "largest"}});
+    EXPECT_EQ(largest.shape(), (Extents{0, kHuge / 2, 1}));
+    EXPECT_EQ(largest.strides(), (std::vector<std::int64_t>{std::int64_t{1} << 62, 8, 8}));
+    for (const char* name : {"larger", "largest-of-all"}) {
+        Array array;
+        const Call call = calls_.read(reader, array, json{{"array", name}});
+        expect_failure(call, PRAENORA_STATUS_RESOURCE_EXHAUSTED,
+                       {{"limit", "buffer"}, {"maximum", INT64_MAX}});
+        EXPECT_FALSE(call.details().contains("size")) << call;
+        EXPECT_EQ(array.buffer, nullptr);
+    }
+    // A region of it that a view can hold.
+    EXPECT_EQ(read(reader, {{"array", "larger"}, {"shape", {0, 5, 1}}}).shape(),
+              (Extents{0, 5, 1}));
+}
+
 TEST_P(ArrayStoreService, WhatCannotBeReadDoesNotKeepTheRestFromIt) {
     const fs::path store = step_.work() / "s";
     write_file(store / "zarr.json", kGroup);

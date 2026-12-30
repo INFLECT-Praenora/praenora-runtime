@@ -74,7 +74,9 @@ Facts that shape the decision:
   ([The digest](../specs/array-store-service.md#the-digest)).
 - **A path from a message and a path from a parameter are different functions.** `open_store` takes
   a store reference and opens what lies below the work root; `open_path` takes a path of the
-  module's parameters, resolved against `base`. A message can then not choose a path.
+  module's parameters, resolved against `base`. A message can then not name a path outside the work
+  root. A symbolic link below it is followed wherever it leads, as for a model's file: these rules
+  guard module authors against mistakes and are no security boundary.
 - **Metadata is checked before the engine sees it.** The provider parses each `zarr.json` itself,
   against limits and lists of data types, codecs and other features that the specification
   states, and builds the engine's specification from what it accepted. An array that it cannot read,
@@ -127,9 +129,10 @@ The service and its provider:
   compressor: one changed byte in such a chunk made TensorStore allocate without limit on a thread
   of its own. Shards need an array of fewer than 32 axes, since a shard's index has one more.
 - **Reads and writes go in pieces** of at most 128 MiB and 256 files, with a poll of the cancel flag
-  before each. A call cannot be cancelled within a piece, and one with a million small chunks would
-  otherwise run for minutes. The cost is a barrier after each piece, up to a fifth of the time of a
-  read whose files are all in memory.
+  before each. A write cannot be cancelled within a piece, and one with a million small chunks would
+  otherwise run for minutes. A read polls while it waits too, but what TensorStore began it carries
+  to the end, which would be the whole array. The cost is a barrier after each piece, up to a fifth
+  of the time of a read whose files are all in memory.
 - **Each piece is written in a transaction of its own.** A plain write of TensorStore returned an
   error while other files were still being written, which brought the removed staging directory back
   and read the module's memory after the call. The commit of a transaction ends with the last file;
