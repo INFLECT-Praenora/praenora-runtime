@@ -313,10 +313,9 @@ What the module does with its host API:
 - **`get_service`.** Services are served in the module host, by the providers loaded there
   ([Service providers](#service-providers)): the module gets the table of each service its
   manifest declares that resolved for the run, and NULL for any other, as in the runtime's process;
-  for `praenora.simulation@0`, `praenora.model-conversion@0`, `praenora.python@0` and
-  `praenora.sim-core@0`, the module host's forwarding table of the provider's, as the runtime's
-  process hands out its own
-  ([Timing reports](#timing-reports)).
+  for `praenora.simulation@0`, `praenora.model-conversion@0`, `praenora.python@0`,
+  `praenora.sim-core@0` and `praenora.array-store@0`, the module host's forwarding table of the
+  provider's, as the runtime's process hands out its own ([Timing reports](#timing-reports)).
   The runtime's built-in services (those a caller registers, such as test services) are not
   offered to an instance in a module host. Each lookup is reported to the runtime, which records it
   and logs it (event `service.lookup`) as in its own process

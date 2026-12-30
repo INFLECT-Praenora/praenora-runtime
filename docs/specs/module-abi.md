@@ -271,10 +271,10 @@ does with it, follow the service's own specification (for `praenora.simulation@0
 [array-store-service.md](array-store-service.md), with the table in
 [`array_store.h`](../../include/praenora/sdk/array_store.h)); every table a module receives lives
 until the process ends ([ADR-0021](../adr/ADR-0021-runtime-services-through-host-api.md),
-[ADR-0026](../adr/ADR-0026-runtime-service-providers.md)). In a run, the table of one of the first
-four of these services that an instance receives is its process's forwarding table of the
-provider's, which calls the provider's functions and times them for the run's status and timing
-profile; the kernel of the simulation service is the provider's and is not timed
+[ADR-0026](../adr/ADR-0026-runtime-service-providers.md)). In a run, the table of one of these
+services that an instance receives is its process's forwarding table of the provider's, which calls
+the provider's functions and times them for the run's status and timing profile; the kernel of the
+simulation service and the buffers of the array store service are the provider's and are not timed
 ([runtime-services.md](runtime-services.md#timing)). Each lookup is timed too. An instance in a
 module host is served its services by providers loaded in that process, with the same results
 ([process-isolation.md](process-isolation.md#service-providers)), and the module host reports

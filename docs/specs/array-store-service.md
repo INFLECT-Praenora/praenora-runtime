@@ -52,6 +52,15 @@ later minor only appends functions to the table (and members to the documents, s
 [Evolution](#evolution)), and a module uses an appended function only when `struct_size` covers it.
 The table lives until the process ends.
 
+In a run, the table a module receives, in the runtime's process or in a module host, is that
+process's forwarding table of the provider's ([runtime-services.md](runtime-services.md#timing)):
+the same header, every function calling the provider's with the same arguments and returning its
+result, timed for the run's status and timing profile. It too lives until the process ends. Its
+sessions, readers and writers are the runtime's, each holding the provider's, and live until the
+module closes them with the same table; the buffers are the provider's, and the table's `release`
+is the provider's own, which is not timed. A table whose header is not the one the runtime was built
+with, and the tables of the contract checks, are the provider's own.
+
 ## Stores
 
 A **store** is a directory that holds a Zarr v3 group: a `zarr.json` with the group's attributes,
@@ -300,7 +309,7 @@ exception or `longjmp` leaves a function of the provider.
 A call makes its checks in this order, so that the same input always gets the same error from every
 provider:
 
-1. the handle, the sinks and the out pointers (`INVALID_ARGUMENT`);
+1. the context or the handle, the sinks and the out pointers (`INVALID_ARGUMENT`);
 2. for a call that takes `host`, whether it is cancelled already (`CANCELLED`);
 3. for a call on a writer, its turn ([Threading](#threading)), then the writer's state
    (`INVALID_STATE`, [The writer's states](#the-writers-states));
@@ -654,7 +663,7 @@ engine's own thread runs out of memory, the process may end, and a module host c
 
 | Condition | Status |
 |---|---|
-| A NULL handle, sink, sink `write` or out pointer; bytes whose data is NULL with a size | `INVALID_ARGUMENT` |
+| A NULL context, handle, sink, sink `write` or out pointer; bytes whose data is NULL with a size | `INVALID_ARGUMENT` |
 | A document that is not a JSON object; an unknown member; a member of the wrong type or value; a name, `href` or region that is not allowed | `INVALID_ARGUMENT`, `details.pointer` |
 | A view that is NULL, not valid or does not fit the array | `INVALID_ARGUMENT`, `details.reason` `"view"`, `details.member` where one is wrong |
 | A call on a writer that is spoiled or committed | `INVALID_STATE`, `details.reason` `"spoiled"` or `"committed"` |

@@ -295,15 +295,15 @@ A module instance's `get_service` ([module-abi.md](module-abi.md#host-api)) retu
    traced as every lookup made during a call is
    ([observability.md](observability.md#message-trace)).
 
-In a run, the table of `praenora.simulation@0`, `praenora.model-conversion@0`, `praenora.python@0`
-or `praenora.sim-core@0` that a step's instance in the runtime's process receives is the runtime's
-forwarding table of the provider's, which times its calls ([Timing](#timing)). So a module never
-sees a provider service it did not declare, even when the run loaded that provider for another
-step, and a module whose manifest has format 0.1 sees no provider service at all. A declared
-provider service comes before a built-in service of the same name and major: the run fingerprint
-records the provider's. An instance that becomes unresponsive and is abandoned, or whose services
-the runtime withdraws (an instance kept, never to be called again, while its run goes away), gets
-NULL for every service from then on, provider services included.
+In a run, the table of `praenora.simulation@0`, `praenora.model-conversion@0`, `praenora.python@0`,
+`praenora.sim-core@0` or `praenora.array-store@0` that a step's instance in the runtime's process
+receives is the runtime's forwarding table of the provider's, which times its calls
+([Timing](#timing)). So a module never sees a provider service it did not declare, even when the run
+loaded that provider for another step, and a module whose manifest has format 0.1 sees no provider
+service at all. A declared provider service comes before a built-in service of the same name and
+major: the run fingerprint records the provider's. An instance that becomes unresponsive and is
+abandoned, or whose services the runtime withdraws (an instance kept, never to be called again,
+while its run goes away), gets NULL for every service from then on, provider services included.
 
 ## Runs and checks
 
@@ -342,17 +342,17 @@ NULL for every service from then on, provider services included.
 ## Timing
 
 A run times what each step's module uses of the public services `praenora.simulation@0`,
-`praenora.model-conversion@0`, `praenora.python@0` and `praenora.sim-core@0`, for its status
-snapshot and its timing profile ([observability.md](observability.md#status-snapshot)). In the
-runtime's process, the host API's `get_service` of a step's instance hands out, for each of these
-services, the runtime's **forwarding table** of the provider's table instead of the provider's own:
-a table of the same service, major and minor, whose every function calls the provider's with the
-same arguments (but the provider's handle in place of the runtime's) and returns its result,
-reading the clock just before and just after it; a NULL handle, and a handle that cannot be made,
-are refused without calling the provider (below). Nothing in the contract of the services or of
-`get_service` changes:
+`praenora.model-conversion@0`, `praenora.python@0`, `praenora.sim-core@0` and
+`praenora.array-store@0`, for its status snapshot and its timing profile
+([observability.md](observability.md#status-snapshot)). In the runtime's process, the host API's
+`get_service` of a step's instance hands out, for each of these services, the runtime's
+**forwarding table** of the provider's table instead of the provider's own: a table of the same
+service, major and minor, whose every function calls the provider's with the same arguments (but the
+provider's handle in place of the runtime's) and returns its result, reading the clock just before
+and just after it; a NULL handle, and a handle that cannot be made, are refused without calling the
+provider (below). Nothing in the contract of the services or of `get_service` changes:
 
-- **Which tables.** Only these four services, and only when the provider's table header is exactly
+- **Which tables.** Only these five services, and only when the provider's table header is exactly
   the one the runtime's headers describe (`abi_major` the service's major, `abi_minor` and
   `struct_size` those of the runtime's build, `reserved` 0). Any other table, of these services or
   of another, is handed out as it is, and the time of its calls counts as the module's own; a debug
@@ -363,21 +363,26 @@ are refused without calling the provider (below). Nothing in the contract of the
   and the simulation core services hand out no handles: their forwarding tables forward `describe`
   and `convert`, and `describe` and `simulate`, which the timing profile names
   `praenora.model-conversion.describe`, `praenora.model-conversion.convert`,
-  `praenora.sim-core.describe` and `praenora.sim-core.simulate`. The handles the other two return
-  (`praenora_simulation_session`, `praenora_simulation_plan`, `praenora_python_object`) are the
-  runtime's, each holding the provider's handle, which every function passes to the provider; each
-  lives as long as the provider's: until the module closes or releases it with the same table, or,
-  never closed, until the process ends. A handle is used only with the table that returned it, as
-  the services' specifications already require of a module.
+  `praenora.sim-core.describe` and `praenora.sim-core.simulate`. The handles the other three return
+  (`praenora_simulation_session`, `praenora_simulation_plan`, `praenora_python_object`,
+  `praenora_array_store_session`, `praenora_array_store_reader`, `praenora_array_store_writer`) are
+  the runtime's, each holding the provider's handle, which every function passes to the provider;
+  each lives as long as the provider's: until the module closes or releases it with the same table,
+  or, never closed, until the process ends. A handle is used only with the table that returned it,
+  as the services' specifications already require of a module.
 - **What is not timed.** The kernel that `open_kernel` fills is the provider's, as the provider
   filled it: its functions are called directly and are not timed, and the forwarding table's
-  `close_kernel` is the provider's own function. A NULL handle is refused by the forwarding table
-  itself, without calling the provider or counting a call, with `INVALID_ARGUMENT` and the error
-  document `{"code", "details": {"service"}, "message"}`, as canonical JSON (keys sorted), whose
-  `details.service` is the service's name (`praenora.simulation` or `praenora.python`), as the
-  provider would; the `close_*` and `release_object` functions do nothing with NULL. A handle that
-  cannot be made (out of memory) is `RESOURCE_EXHAUSTED`, with an error document of the same form,
-  before the provider is called.
+  `close_kernel` is the provider's own function. The buffers (`praenora_array_store_buffer`) that
+  the array store service's `read` hands out are the provider's as well, and the forwarding table's
+  `release` is the provider's own function, which is not timed: a module may release a buffer on any
+  thread, also when its instance is gone. A NULL handle, and a NULL context of the array store
+  service's table, is refused by the forwarding table itself, without calling the provider or
+  counting a call, with `INVALID_ARGUMENT` and the error document `{"code", "details": {"service"},
+  "message"}`, as canonical JSON (keys sorted), whose `details.service` is the service's name
+  (`praenora.simulation`, `praenora.python` or `praenora.array-store`), as the provider would; the
+  `close_*` and `release_object` functions do nothing with NULL. A handle that cannot be made (out
+  of memory) is `RESOURCE_EXHAUSTED`, with an error document of the same form, before the provider
+  is called.
 - **Which step a call is charged to.** (1) The step whose call into the module is in flight on the
   calling thread: the instance's thread names it around each of the module's functions. Otherwise
   (2) the step whose instance the function's `host` argument is, or else the one charged with the

@@ -210,7 +210,8 @@ TEST(TimingReport, RefusesMalformedReports) {
          })},
         {"a bad between", spoiled([](json& r) { r["between"]["praenora.python@0"] = "1"; })},
         {"too many betweens", spoiled([](json& r) {
-             for (int i = 0; i < 68; ++i) {
+             // Beside the sample's one key.
+             for (std::size_t i = 0; i < kTimedServices + kMaxLookupKeys; ++i) {
                  r["between"]["test.s" + std::to_string(i) + "@0"] = {0, 0, 1, 1};
              }
          })},
@@ -266,10 +267,11 @@ TEST(TimingReport, RefusesMalformedReports) {
 
 TEST(TimingReport, ReadsTheKeysOfEveryTimedServiceAndTheOthers) {
     // A report may hold the key of each timed service (the simulation, the model conversion, the
-    // Python and the simulation core services) and kMaxLookupKeys others, in its services and in
-    // its calls between; its events name the functions of each service.
-    const std::vector<std::string> timed = {"praenora.model-conversion@0", "praenora.python@0",
-                                            "praenora.sim-core@0", "praenora.simulation@0"};
+    // Python, the simulation core and the array store services) and kMaxLookupKeys others, in its
+    // services and in its calls between; its events name the functions of each service.
+    const std::vector<std::string> timed = {"praenora.array-store@0", "praenora.model-conversion@0",
+                                            "praenora.python@0", "praenora.sim-core@0",
+                                            "praenora.simulation@0"};
     ASSERT_EQ(timed.size(), kTimedServices);
     json report = sample_report();
     for (const std::string& key : timed) {

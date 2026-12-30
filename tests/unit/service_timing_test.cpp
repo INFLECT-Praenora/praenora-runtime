@@ -9,6 +9,7 @@
 
 #include "text_sink.hpp"
 
+#include <praenora/sdk/array_store.h>
 #include <praenora/sdk/model_conversion.h>
 #include <praenora/sdk/python.h>
 #include <praenora/sdk/sim_core.h>
@@ -20,10 +21,12 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
 #include <memory>
+#include <new>
 #include <string>
 #include <thread>
 #include <utility>
@@ -45,6 +48,30 @@ using praenora::detail::TimedEvent;
 using praenora::detail::timing_state_of;
 using praenora::detail::TimingState;
 using praenora::test::TextSink;
+
+namespace {
+
+thread_local bool t_no_memory = false;
+
+// While it lives, `new (std::nothrow)`, with which the forwarding tables make their handles, gives
+// nullptr on this thread. Every other allocation goes on.
+struct NoMemory {
+    NoMemory() { t_no_memory = true; }
+    ~NoMemory() { t_no_memory = false; }
+    NoMemory(const NoMemory&) = delete;
+    NoMemory& operator=(const NoMemory&) = delete;
+};
+
+} // namespace
+
+// This program's `new (std::nothrow)`: the library's but for NoMemory.
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
+    try {
+        return t_no_memory ? nullptr : ::operator new(size);
+    } catch (...) {
+        return nullptr;
+    }
+}
 
 namespace {
 
@@ -409,6 +436,159 @@ struct FakePython {
     std::function<void()> during_call;
 };
 
+// A fake array store provider, as FakeSimulation. `failing`: a function that would make a handle
+// makes none and returns a status of its own. `sleep`: how long every function takes.
+struct FakeArrayStore {
+    FakeArrayStore() {
+        table.header.abi_major = PRAENORA_ARRAY_STORE_SERVICE_MAJOR;
+        table.header.abi_minor = PRAENORA_ARRAY_STORE_SERVICE_MINOR;
+        table.header.struct_size = static_cast<std::uint32_t>(sizeof(praenora_array_store_v0));
+        table.header.reserved = 0;
+        table.context = this;
+        table.describe = &describe;
+        table.open_session = &open_session;
+        table.open_store = &open_store;
+        table.open_path = &open_path;
+        table.read = &read;
+        table.release = &release;
+        table.close_reader = &close_reader;
+        table.create_store = &create_store;
+        table.create_array = &create_array;
+        table.write = &write;
+        table.commit = &commit;
+        table.close_writer = &close_writer;
+        table.close_session = &close_session;
+    }
+    FakeArrayStore(const FakeArrayStore&) = delete;
+    FakeArrayStore& operator=(const FakeArrayStore&) = delete;
+
+    template <class Handle> static FakeArrayStore* of(Handle* handle) {
+        return reinterpret_cast<FakeHandle<FakeArrayStore>*>(handle)->owner;
+    }
+    template <class Handle> static Handle* as(FakeHandle<FakeArrayStore>& handle) {
+        return reinterpret_cast<Handle*>(&handle);
+    }
+
+    // What a function was given.
+    struct Given {
+        std::string function;
+        const void* handle = nullptr;
+        const praenora_host_api* host = nullptr;
+        std::vector<const char*> data{};
+        std::vector<praenora_sink*> sinks{};
+        const praenora_array_view* view = nullptr;
+        bool operator==(const Given& other) const {
+            return function == other.function && handle == other.handle && host == other.host &&
+                   data == other.data && sinks == other.sinks && view == other.view;
+        }
+    };
+    // Keeps `given` and makes `made`, unless failing.
+    template <class Handle>
+    praenora_status makes(Given given, Handle** out, FakeHandle<FakeArrayStore>& made) {
+        keeps(std::move(given), 0);
+        if (out == nullptr || failing) {
+            return kStatus + 9;
+        }
+        *out = as<Handle>(made);
+        return PRAENORA_STATUS_OK;
+    }
+    praenora_status keeps(Given given, int status) {
+        last = std::move(given);
+        ++calls;
+        if (sleep.count() > 0) {
+            std::this_thread::sleep_for(sleep);
+        }
+        return kStatus + status;
+    }
+
+    static praenora_status PRAENORA_CALL describe(void* context, praenora_sink* out_json) {
+        return static_cast<FakeArrayStore*>(context)->keeps(
+            {"describe", nullptr, nullptr, {}, {out_json}}, 1);
+    }
+    static praenora_status PRAENORA_CALL open_session(void* context, const praenora_host_api* host,
+                                                      praenora_bytes create, praenora_bytes options,
+                                                      praenora_array_store_session** out_session,
+                                                      praenora_sink* error) {
+        auto* fake = static_cast<FakeArrayStore*>(context);
+        return fake->makes({"open_session", nullptr, host, {create.data, options.data}, {error}},
+                           out_session, fake->session);
+    }
+    static praenora_status PRAENORA_CALL open_store(praenora_array_store_session* session,
+                                                    const praenora_host_api* host,
+                                                    praenora_bytes reference,
+                                                    praenora_array_store_reader** out_reader,
+                                                    praenora_sink* info, praenora_sink* error) {
+        return of(session)->makes({"open_store", session, host, {reference.data}, {info, error}},
+                                  out_reader, of(session)->reader);
+    }
+    static praenora_status PRAENORA_CALL open_path(praenora_array_store_session* session,
+                                                   const praenora_host_api* host,
+                                                   praenora_bytes path,
+                                                   praenora_array_store_reader** out_reader,
+                                                   praenora_sink* info, praenora_sink* error) {
+        return of(session)->makes({"open_path", session, host, {path.data}, {info, error}},
+                                  out_reader, of(session)->reader);
+    }
+    static praenora_status PRAENORA_CALL read(praenora_array_store_reader* reader,
+                                              const praenora_host_api* host,
+                                              praenora_bytes request,
+                                              praenora_array_store_buffer** out_buffer,
+                                              praenora_array_view* out_view,
+                                              praenora_sink* error) {
+        return of(reader)->makes({"read", reader, host, {request.data}, {error}, out_view},
+                                 out_buffer, of(reader)->buffer);
+    }
+    static void PRAENORA_CALL release(praenora_array_store_buffer* buffer) {
+        of(buffer)->keeps({"release", buffer}, 0);
+    }
+    static void PRAENORA_CALL close_reader(praenora_array_store_reader* reader) {
+        of(reader)->keeps({"close_reader", reader}, 0);
+    }
+    static praenora_status PRAENORA_CALL create_store(praenora_array_store_session* session,
+                                                      const praenora_host_api* host,
+                                                      praenora_bytes store,
+                                                      praenora_array_store_writer** out_writer,
+                                                      praenora_sink* error) {
+        return of(session)->makes({"create_store", session, host, {store.data}, {error}},
+                                  out_writer, of(session)->writer);
+    }
+    static praenora_status PRAENORA_CALL create_array(praenora_array_store_writer* writer,
+                                                      const praenora_host_api* host,
+                                                      praenora_bytes array, praenora_sink* error) {
+        return of(writer)->keeps({"create_array", writer, host, {array.data}, {error}}, 2);
+    }
+    static praenora_status PRAENORA_CALL write(praenora_array_store_writer* writer,
+                                               const praenora_host_api* host,
+                                               praenora_bytes request,
+                                               const praenora_array_view* view,
+                                               praenora_sink* error) {
+        return of(writer)->keeps({"write", writer, host, {request.data}, {error}, view}, 3);
+    }
+    static praenora_status PRAENORA_CALL commit(praenora_array_store_writer* writer,
+                                                const praenora_host_api* host,
+                                                praenora_sink* reference, praenora_sink* error) {
+        return of(writer)->keeps({"commit", writer, host, {}, {reference, error}}, 4);
+    }
+    static void PRAENORA_CALL close_writer(praenora_array_store_writer* writer) {
+        of(writer)->keeps({"close_writer", writer}, 0);
+    }
+    static void PRAENORA_CALL close_session(praenora_array_store_session* session) {
+        of(session)->keeps({"close_session", session}, 0);
+    }
+
+    praenora_array_store_v0 table{};
+    FakeHandle<FakeArrayStore> session{this}, reader{this}, writer{this}, buffer{this};
+    bool failing = false;
+    std::chrono::nanoseconds sleep{0};
+    int calls = 0;
+    Given last;
+};
+
+const praenora_array_store_v0* array_store_table(FakeArrayStore& fake) {
+    return static_cast<const praenora_array_store_v0*>(
+        timed_service_table(PRAENORA_ARRAY_STORE_SERVICE, 0, &fake.table));
+}
+
 const praenora_simulation_v0* simulation_table(FakeSimulation& fake) {
     return static_cast<const praenora_simulation_v0*>(
         timed_service_table(PRAENORA_SIMULATION_SERVICE, 0, &fake.table));
@@ -434,6 +614,7 @@ std::vector<std::string> event_names(const CallTiming& timing) {
 }
 
 constexpr const char* kSimulation = "praenora.simulation@0";
+constexpr const char* kArrayStore = "praenora.array-store@0";
 
 } // namespace
 
@@ -637,11 +818,9 @@ TEST(ServiceTiming, SimCoreCallsAreForwardedAndTimed) {
 
 TEST(ServiceTiming, SimCoreKeyAndLookup) {
     using praenora::detail::is_timed_service;
-    using praenora::detail::kTimedServices;
     using praenora::detail::timed_service_key;
     using praenora::detail::timed_service_of;
     using praenora::detail::TimedService;
-    EXPECT_EQ(kTimedServices, 4u);
     EXPECT_STREQ(timed_service_key(TimedService::sim_core), "praenora.sim-core@0");
     EXPECT_EQ(timed_service_of("praenora.sim-core", 0), TimedService::sim_core);
     EXPECT_TRUE(is_timed_service("praenora.sim-core", 0));
@@ -703,6 +882,390 @@ TEST(ServiceTiming, ForwardsEveryPythonFunction) {
     EXPECT_EQ(event_names(timing),
               (std::vector<std::string>{"praenora.python.describe", "praenora.python.create_object",
                                         "praenora.python.call", "praenora.python.release_object"}));
+}
+
+TEST(ServiceTiming, ForwardsEveryArrayStoreFunction) {
+    static FakeArrayStore fake;
+    fake.sleep = std::chrono::milliseconds(2);
+    const praenora_array_store_v0* table = array_store_table(fake);
+    ASSERT_NE(table, nullptr);
+    ASSERT_NE(table, &fake.table);
+    EXPECT_EQ(table->header.abi_major, PRAENORA_ARRAY_STORE_SERVICE_MAJOR);
+    EXPECT_EQ(table->header.abi_minor, PRAENORA_ARRAY_STORE_SERVICE_MINOR);
+    EXPECT_EQ(table->header.struct_size, sizeof(praenora_array_store_v0));
+    EXPECT_EQ(table->header.reserved, 0u);
+    EXPECT_EQ(array_store_table(fake), table);
+
+    const auto state = std::make_shared<TimingState>();
+    state->begin_call(true);
+    const praenora_host_api host{};
+    TextSink out_sink, error_sink;
+    praenora_sink* const out = out_sink.get();
+    praenora_sink* const error = error_sink.get();
+    const std::string first = "{\"a\":1}", second = "{}";
+    const char* const text = first.data();
+    // The provider's handles, which are not those of the forwarding table but for the buffer.
+    const void* const session_given = &fake.session;
+    const void* const reader_given = &fake.reader;
+    const void* const writer_given = &fake.writer;
+    const void* const buffer_given = &fake.buffer;
+    using Given = FakeArrayStore::Given;
+    {
+        const CurrentCall current(*state);
+        EXPECT_EQ(table->describe(table->context, out), kStatus + 1);
+        EXPECT_EQ(fake.last, (Given{"describe", nullptr, nullptr, {}, {out}}));
+
+        praenora_array_store_session* session = nullptr;
+        ASSERT_EQ(table->open_session(table->context, &host, bytes(first), bytes(second), &session,
+                                      error),
+                  PRAENORA_STATUS_OK);
+        EXPECT_EQ(fake.last,
+                  (Given{"open_session", nullptr, &host, {text, second.data()}, {error}}));
+        EXPECT_NE(static_cast<const void*>(session), session_given);
+
+        praenora_array_store_reader *reader = nullptr, *by_path = nullptr;
+        ASSERT_EQ(table->open_store(session, &host, bytes(first), &reader, out, error),
+                  PRAENORA_STATUS_OK);
+        EXPECT_EQ(fake.last, (Given{"open_store", session_given, &host, {text}, {out, error}}));
+        EXPECT_NE(static_cast<const void*>(reader), reader_given);
+        ASSERT_EQ(table->open_path(session, &host, bytes(first), &by_path, out, error),
+                  PRAENORA_STATUS_OK);
+        EXPECT_EQ(fake.last, (Given{"open_path", session_given, &host, {text}, {out, error}}));
+
+        praenora_array_store_buffer* buffer = nullptr;
+        praenora_array_view view{};
+        ASSERT_EQ(table->read(reader, &host, bytes(first), &buffer, &view, error),
+                  PRAENORA_STATUS_OK);
+        EXPECT_EQ(fake.last, (Given{"read", reader_given, &host, {text}, {error}, &view}));
+
+        praenora_array_store_writer* writer = nullptr;
+        ASSERT_EQ(table->create_store(session, &host, bytes(first), &writer, error),
+                  PRAENORA_STATUS_OK);
+        EXPECT_EQ(fake.last, (Given{"create_store", session_given, &host, {text}, {error}}));
+        EXPECT_NE(static_cast<const void*>(writer), writer_given);
+        EXPECT_EQ(table->create_array(writer, &host, bytes(first), error), kStatus + 2);
+        EXPECT_EQ(fake.last, (Given{"create_array", writer_given, &host, {text}, {error}}));
+        EXPECT_EQ(table->write(writer, &host, bytes(first), &view, error), kStatus + 3);
+        EXPECT_EQ(fake.last, (Given{"write", writer_given, &host, {text}, {error}, &view}));
+        EXPECT_EQ(table->commit(writer, &host, out, error), kStatus + 4);
+        EXPECT_EQ(fake.last, (Given{"commit", writer_given, &host, {}, {out, error}}));
+
+        // In any order: a reader and a writer outlive their session, a buffer everything.
+        table->close_session(session);
+        EXPECT_EQ(fake.last, (Given{"close_session", session_given}));
+        table->close_reader(reader);
+        EXPECT_EQ(fake.last, (Given{"close_reader", reader_given}));
+        table->close_reader(by_path);
+        table->close_writer(writer);
+        EXPECT_EQ(fake.last, (Given{"close_writer", writer_given}));
+        table->release(buffer);
+        EXPECT_EQ(fake.last, (Given{"release", buffer_given}));
+    }
+    EXPECT_EQ(fake.calls, 14);
+    const CallTiming timing = state->end_call();
+    EXPECT_EQ(services_of(timing, kArrayStore).calls, 13u); // all but the release
+    EXPECT_EQ(event_names(timing),
+              (std::vector<std::string>{
+                  "praenora.array-store.describe", "praenora.array-store.open_session",
+                  "praenora.array-store.open_store", "praenora.array-store.open_path",
+                  "praenora.array-store.read", "praenora.array-store.create_store",
+                  "praenora.array-store.create_array", "praenora.array-store.write",
+                  "praenora.array-store.commit", "praenora.array-store.close_session",
+                  "praenora.array-store.close_reader", "praenora.array-store.close_reader",
+                  "praenora.array-store.close_writer"}));
+    // Each event spans the provider's function, and so does what is charged.
+    for (const auto& event : timing.events) {
+        EXPECT_GE(event.end - event.start, fake.sleep) << event.name;
+    }
+    EXPECT_GE(services_of(timing, kArrayStore).total_ns, 13 * fake.sleep.count());
+}
+
+TEST(ServiceTiming, ArrayStoreKeyAndLookup) {
+    using praenora::detail::is_timed_service;
+    using praenora::detail::kTimedServices;
+    using praenora::detail::timed_service_key;
+    using praenora::detail::timed_service_of;
+    using praenora::detail::TimedService;
+    EXPECT_EQ(kTimedServices, 5u);
+    EXPECT_STREQ(timed_service_key(TimedService::array_store), kArrayStore);
+    EXPECT_EQ(timed_service_of("praenora.array-store", 0), TimedService::array_store);
+    EXPECT_TRUE(is_timed_service("praenora.array-store", 0));
+    EXPECT_FALSE(is_timed_service("praenora.array-store", 1));
+    EXPECT_FALSE(is_timed_service("praenora.array", 0));
+    // A provider table of another build's header is handed out as it is: untimed.
+    praenora_array_store_v0 other{};
+    other.header.abi_major = PRAENORA_ARRAY_STORE_SERVICE_MAJOR;
+    other.header.abi_minor = PRAENORA_ARRAY_STORE_SERVICE_MINOR + 1;
+    other.header.struct_size = static_cast<std::uint32_t>(sizeof(praenora_array_store_v0));
+    EXPECT_EQ(timed_service_table(PRAENORA_ARRAY_STORE_SERVICE, 0, &other), &other);
+    praenora_array_store_v0 larger{};
+    larger.header.abi_major = PRAENORA_ARRAY_STORE_SERVICE_MAJOR;
+    larger.header.abi_minor = PRAENORA_ARRAY_STORE_SERVICE_MINOR;
+    larger.header.struct_size = static_cast<std::uint32_t>(sizeof(praenora_array_store_v0)) + 8;
+    EXPECT_EQ(timed_service_table(PRAENORA_ARRAY_STORE_SERVICE, 0, &larger), &larger);
+}
+
+TEST(ServiceTiming, ArrayStoreBuffersAreNotWrapped) {
+    // A module may release a buffer long after its instance is gone, on any thread: the buffer is
+    // the provider's and so is the function that releases it.
+    static FakeArrayStore fake;
+    const praenora_array_store_v0* table = array_store_table(fake);
+    EXPECT_EQ(table->release, fake.table.release);
+    TextSink error;
+    praenora_array_store_session* session = nullptr;
+    praenora_array_store_reader* reader = nullptr;
+    praenora_array_store_buffer* buffer = nullptr;
+    praenora_array_view view{};
+    ASSERT_EQ(table->open_session(table->context, nullptr, bytes(""), bytes(""), &session,
+                                  error.get()),
+              PRAENORA_STATUS_OK);
+    ASSERT_EQ(table->open_store(session, nullptr, bytes(""), &reader, error.get(), error.get()),
+              PRAENORA_STATUS_OK);
+    ASSERT_EQ(table->read(reader, nullptr, bytes(""), &buffer, &view, error.get()),
+              PRAENORA_STATUS_OK);
+    EXPECT_EQ(static_cast<void*>(buffer), static_cast<void*>(&fake.buffer));
+    table->close_reader(reader);
+    table->close_session(session);
+}
+
+TEST(ServiceTiming, ArrayStoreCallsThatMakeNoHandle) {
+    // They are counted as the others are: here for the instance that the host argument names.
+    static FakeArrayStore fake;
+    const praenora_array_store_v0* table = array_store_table(fake);
+    const auto state = std::make_shared<TimingState>();
+    const praenora_host_api host{};
+    register_timing_state(&host, state);
+    TextSink out, error;
+    praenora_array_store_session* session = nullptr;
+    ASSERT_EQ(table->open_session(table->context, &host, bytes(""), bytes(""), &session,
+                                  error.get()),
+              PRAENORA_STATUS_OK);
+    praenora_array_store_reader* reader = nullptr;
+    ASSERT_EQ(table->open_store(session, &host, bytes(""), &reader, out.get(), error.get()),
+              PRAENORA_STATUS_OK);
+    // A failure leaves NULL where the handle would be.
+    fake.failing = true;
+    int none = 0; // whose address no handle has
+    auto* no_session = reinterpret_cast<praenora_array_store_session*>(&none);
+    auto* no_reader = reinterpret_cast<praenora_array_store_reader*>(&none);
+    auto* no_writer = reinterpret_cast<praenora_array_store_writer*>(&none);
+    EXPECT_EQ(table->open_session(table->context, &host, bytes(""), bytes(""), &no_session,
+                                  error.get()),
+              kStatus + 9);
+    EXPECT_EQ(no_session, nullptr);
+    EXPECT_EQ(table->open_store(session, &host, bytes(""), &no_reader, out.get(), error.get()),
+              kStatus + 9);
+    EXPECT_EQ(no_reader, nullptr);
+    no_reader = reinterpret_cast<praenora_array_store_reader*>(&none);
+    EXPECT_EQ(table->open_path(session, &host, bytes(""), &no_reader, out.get(), error.get()),
+              kStatus + 9);
+    EXPECT_EQ(no_reader, nullptr);
+    EXPECT_EQ(table->create_store(session, &host, bytes(""), &no_writer, error.get()), kStatus + 9);
+    EXPECT_EQ(no_writer, nullptr);
+    EXPECT_EQ(state->take_between_calls().at(kArrayStore).calls, 6u);
+    // Without a place for the handle, it is the provider that refuses the call.
+    fake.failing = false;
+    const int before = fake.calls;
+    EXPECT_EQ(table->open_session(table->context, &host, bytes(""), bytes(""), nullptr,
+                                  error.get()),
+              kStatus + 9);
+    EXPECT_EQ(table->open_store(session, &host, bytes(""), nullptr, out.get(), error.get()),
+              kStatus + 9);
+    EXPECT_EQ(table->open_path(session, &host, bytes(""), nullptr, out.get(), error.get()),
+              kStatus + 9);
+    EXPECT_EQ(table->create_store(session, &host, bytes(""), nullptr, error.get()), kStatus + 9);
+    EXPECT_EQ(table->read(reader, &host, bytes(""), nullptr, nullptr, error.get()), kStatus + 9);
+    EXPECT_EQ(fake.calls, before + 5);
+    EXPECT_EQ(state->take_between_calls().at(kArrayStore).calls, 5u);
+    forget_timing_state(&host);
+    // Without that instance, by the session's.
+    table->open_store(session, &host, bytes(""), nullptr, out.get(), error.get());
+    table->open_path(session, &host, bytes(""), nullptr, out.get(), error.get());
+    table->create_store(session, &host, bytes(""), nullptr, error.get());
+    EXPECT_EQ(state->take_between_calls().at(kArrayStore).calls, 3u);
+    table->close_reader(reader);
+    table->close_session(session);
+}
+
+TEST(ServiceTiming, ArrayStoreHandlesThatCannotBeKept) {
+    // Without the memory for the forwarding table's own handle, the provider is not called.
+    static FakeArrayStore fake;
+    const praenora_array_store_v0* table = array_store_table(fake);
+    const praenora_host_api host{};
+    TextSink out, unused;
+    praenora_array_store_session* session = nullptr;
+    ASSERT_EQ(table->open_session(table->context, &host, bytes(""), bytes(""), &session,
+                                  unused.get()),
+              PRAENORA_STATUS_OK);
+    const int before = fake.calls;
+    int none = 0; // whose address no handle has
+    const auto exhausted = [&](const std::string& function, auto* handle, auto&& call) {
+        TextSink error;
+        handle = reinterpret_cast<decltype(handle)>(&none);
+        praenora_status status = PRAENORA_STATUS_OK;
+        {
+            const NoMemory no_memory;
+            status = call(&handle, error.get());
+        }
+        EXPECT_EQ(status, PRAENORA_STATUS_RESOURCE_EXHAUSTED) << function;
+        EXPECT_EQ(handle, nullptr) << function;
+        EXPECT_EQ(error.text(), "{\"code\":6,\"details\":{\"service\":\"praenora.array-store\"},"
+                                "\"message\":\"" +
+                                    function + ": out of memory\"}");
+    };
+    praenora_array_store_session* const no_session = nullptr;
+    praenora_array_store_reader* const no_reader = nullptr;
+    praenora_array_store_writer* const no_writer = nullptr;
+    exhausted("open_session", no_session, [&](auto** handle, praenora_sink* error) {
+        return table->open_session(table->context, &host, bytes(""), bytes(""), handle, error);
+    });
+    exhausted("open_store", no_reader, [&](auto** handle, praenora_sink* error) {
+        return table->open_store(session, &host, bytes(""), handle, out.get(), error);
+    });
+    exhausted("open_path", no_reader, [&](auto** handle, praenora_sink* error) {
+        return table->open_path(session, &host, bytes(""), handle, out.get(), error);
+    });
+    exhausted("create_store", no_writer, [&](auto** handle, praenora_sink* error) {
+        return table->create_store(session, &host, bytes(""), handle, error);
+    });
+    EXPECT_EQ(fake.calls, before);
+    table->close_session(session);
+}
+
+TEST(ServiceTiming, NullArrayStoreHandlesAreRefusedWithoutTheProvider) {
+    // The context of the table is one of them.
+    static FakeArrayStore fake;
+    const praenora_array_store_v0* table = array_store_table(fake);
+    const auto state = std::make_shared<TimingState>();
+    state->begin_call(true);
+    const praenora_host_api host{};
+    const praenora_array_view view{};
+    praenora_array_view out_view{};
+    TextSink out;
+    int none = 0;
+    auto* session = reinterpret_cast<praenora_array_store_session*>(&none);
+    auto* reader = reinterpret_cast<praenora_array_store_reader*>(&none);
+    auto* writer = reinterpret_cast<praenora_array_store_writer*>(&none);
+    auto* buffer = reinterpret_cast<praenora_array_store_buffer*>(&none);
+    const auto refused = [&](const std::string& message, auto&& call) {
+        TextSink error;
+        EXPECT_EQ(call(error.get()), PRAENORA_STATUS_INVALID_ARGUMENT) << message;
+        EXPECT_EQ(error.text(), "{\"code\":2,\"details\":{\"service\":\"praenora.array-store\"},"
+                                "\"message\":\"" +
+                                    message + " is NULL\"}");
+    };
+    {
+        const CurrentCall current(*state);
+        EXPECT_EQ(table->describe(nullptr, out.get()), PRAENORA_STATUS_INVALID_ARGUMENT);
+        refused("open_session: the context", [&](praenora_sink* error) {
+            return table->open_session(nullptr, &host, bytes("{}"), bytes("{}"), &session, error);
+        });
+        EXPECT_EQ(session, nullptr);
+        refused("open_store: the session", [&](praenora_sink* error) {
+            return table->open_store(nullptr, &host, bytes("{}"), &reader, out.get(), error);
+        });
+        EXPECT_EQ(reader, nullptr);
+        reader = reinterpret_cast<praenora_array_store_reader*>(&none);
+        refused("open_path: the session", [&](praenora_sink* error) {
+            return table->open_path(nullptr, &host, bytes("{}"), &reader, out.get(), error);
+        });
+        EXPECT_EQ(reader, nullptr);
+        refused("create_store: the session", [&](praenora_sink* error) {
+            return table->create_store(nullptr, &host, bytes("{}"), &writer, error);
+        });
+        EXPECT_EQ(writer, nullptr);
+        refused("read: the reader", [&](praenora_sink* error) {
+            return table->read(nullptr, &host, bytes("{}"), &buffer, &out_view, error);
+        });
+        EXPECT_EQ(buffer, nullptr);
+        refused("create_array: the writer", [&](praenora_sink* error) {
+            return table->create_array(nullptr, &host, bytes("{}"), error);
+        });
+        refused("write: the writer", [&](praenora_sink* error) {
+            return table->write(nullptr, &host, bytes("{}"), &view, error);
+        });
+        refused("commit: the writer", [&](praenora_sink* error) {
+            return table->commit(nullptr, &host, out.get(), error);
+        });
+        // Without a place for the handle either.
+        refused("open_session: the context", [&](praenora_sink* error) {
+            return table->open_session(nullptr, &host, bytes("{}"), bytes("{}"), nullptr, error);
+        });
+        refused("open_store: the session", [&](praenora_sink* error) {
+            return table->open_store(nullptr, &host, bytes("{}"), nullptr, out.get(), error);
+        });
+        refused("open_path: the session", [&](praenora_sink* error) {
+            return table->open_path(nullptr, &host, bytes("{}"), nullptr, out.get(), error);
+        });
+        refused("create_store: the session", [&](praenora_sink* error) {
+            return table->create_store(nullptr, &host, bytes("{}"), nullptr, error);
+        });
+        refused("read: the reader", [&](praenora_sink* error) {
+            return table->read(nullptr, &host, bytes("{}"), nullptr, nullptr, error);
+        });
+        table->close_session(nullptr);
+        table->close_reader(nullptr);
+        table->close_writer(nullptr);
+    }
+    EXPECT_EQ(fake.calls, 0);
+    EXPECT_TRUE(out.text().empty());
+    const CallTiming timing = state->end_call();
+    EXPECT_EQ(services_of(timing, kArrayStore).calls, 0u);
+    EXPECT_TRUE(timing.events.empty());
+}
+
+TEST(ServiceTiming, ArrayStoreHandlesAreChargedToTheirMaker) {
+    // On a thread without a call of its own, each handle is charged to the instance whose call
+    // made it, or made the session it came from.
+    static FakeArrayStore fake;
+    const praenora_array_store_v0* table = array_store_table(fake);
+    const auto maker = std::make_shared<TimingState>();
+    const auto named = std::make_shared<TimingState>();
+    TextSink sink;
+    praenora_array_store_session* session = nullptr;
+    {
+        const CurrentCall current(*maker);
+        ASSERT_EQ(table->open_session(table->context, nullptr, bytes(""), bytes(""), &session,
+                                      sink.get()),
+                  PRAENORA_STATUS_OK);
+    }
+    maker->take_between_calls();
+    praenora_array_store_reader* reader = nullptr;
+    praenora_array_store_writer* writer = nullptr;
+    praenora_array_store_buffer* buffer = nullptr;
+    praenora_array_view view{};
+    ASSERT_EQ(table->open_store(session, nullptr, bytes(""), &reader, sink.get(), sink.get()),
+              PRAENORA_STATUS_OK);
+    ASSERT_EQ(table->create_store(session, nullptr, bytes(""), &writer, sink.get()),
+              PRAENORA_STATUS_OK);
+    praenora_array_store_reader* by_path = nullptr;
+    ASSERT_EQ(table->open_path(session, nullptr, bytes(""), &by_path, sink.get(), sink.get()),
+              PRAENORA_STATUS_OK);
+    table->read(reader, nullptr, bytes(""), &buffer, &view, sink.get());
+    table->create_array(writer, nullptr, bytes(""), sink.get());
+    table->write(writer, nullptr, bytes(""), &view, sink.get());
+    table->commit(writer, nullptr, sink.get(), sink.get());
+    EXPECT_EQ(maker->take_between_calls().at(kArrayStore).calls, 7u);
+    // The host argument names another instance.
+    const praenora_host_api host{};
+    register_timing_state(&host, named);
+    table->read(reader, &host, bytes(""), &buffer, &view, sink.get());
+    table->create_array(writer, &host, bytes(""), sink.get());
+    table->write(writer, &host, bytes(""), &view, sink.get());
+    table->commit(writer, &host, sink.get(), sink.get());
+    praenora_array_store_reader* named_reader = nullptr;
+    ASSERT_EQ(table->open_path(session, &host, bytes(""), &named_reader, sink.get(), sink.get()),
+              PRAENORA_STATUS_OK);
+    forget_timing_state(&host);
+    EXPECT_EQ(named->take_between_calls().at(kArrayStore).calls, 5u);
+    EXPECT_TRUE(maker->take_between_calls().empty());
+    table->close_reader(named_reader);
+    EXPECT_EQ(named->take_between_calls().at(kArrayStore).calls, 1u);
+    table->close_session(session);
+    table->close_reader(reader);
+    table->close_reader(by_path);
+    table->close_writer(writer);
+    EXPECT_EQ(maker->take_between_calls().at(kArrayStore).calls, 4u);
 }
 
 TEST(ServiceTiming, NestedCallCountsOnce) {
@@ -1341,7 +1904,7 @@ TEST(ServiceTiming, ReportedNamesAreCappedAsLookups) {
 
 TEST(ServiceTiming, ReportedKeysWithoutAStateAreTheTimedServicesOnly) {
     // Without the instance's timing state, no cap can be shared: only the timed services' keys,
-    // at most four, come in.
+    // at most five, come in.
     CallTiming call = reported(
         {"praenora.model-conversion@0", "praenora.sim-core@0", kSimulation, "test.other@1"});
     std::vector<std::pair<std::string, ServiceTimings>> between = {{"praenora.python@0", huge()},

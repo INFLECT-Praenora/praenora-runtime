@@ -1,5 +1,6 @@
 #include "instance/service_timing.hpp"
 
+#include <praenora/sdk/array_store.h>
 #include <praenora/sdk/model_conversion.h>
 #include <praenora/sdk/python.h>
 #include <praenora/sdk/sim_core.h>
@@ -24,7 +25,7 @@ constexpr std::size_t index_of(TimedService service) noexcept {
 
 constexpr std::array<const char*, kTimedServices> kKeys = {
     "praenora.simulation@0", "praenora.model-conversion@0", "praenora.python@0",
-    "praenora.sim-core@0"};
+    "praenora.sim-core@0", "praenora.array-store@0"};
 
 // Whether `key` is the key of a timed service.
 bool is_timed_key(std::string_view key) noexcept {
@@ -586,6 +587,279 @@ const void* make_python(const void* provider_table) {
     return &forward->table;
 }
 
+// The array store service. The handles of its sessions, readers and writers are ArrayHandle
+// objects. The buffers are the provider's and so is the function that releases them, which is not
+// timed: a module may release a buffer when its instance is long gone.
+
+struct ArrayStore {
+    praenora_array_store_v0 table{};
+    const praenora_array_store_v0* provider = nullptr;
+};
+
+// `Handle`: praenora_array_store_session, praenora_array_store_reader or
+// praenora_array_store_writer.
+template <class Handle> struct ArrayHandle {
+    const praenora_array_store_v0* provider;
+    Handle* handle;
+    std::shared_ptr<TimingState> charged;
+
+    static ArrayHandle* of(Handle* given) noexcept { return reinterpret_cast<ArrayHandle*>(given); }
+};
+
+constexpr const char* kArrayStoreName = PRAENORA_ARRAY_STORE_SERVICE;
+
+// Calls a function of `provider` that makes a `Handle` and gives the module one of the forwarding
+// table's in its place: `call(out)` calls it with the place for the handle, nullptr when the
+// module gave none, which is the provider's to refuse. Charged as Charge(host, handle_state).
+template <class Handle, class Call>
+praenora_status make_array_handle(const praenora_array_store_v0* provider,
+                                  const praenora_host_api* host, TimingState* handle_state,
+                                  Handle** out, praenora_sink* error_json, const char* function,
+                                  const char* out_of_memory, const Call& call) noexcept {
+    if (out == nullptr) {
+        Charge charge(host, handle_state);
+        const praenora_status status = call(nullptr);
+        charge.done(TimedService::array_store, function);
+        return status;
+    }
+    *out = nullptr;
+    auto* const made = new (std::nothrow) ArrayHandle<Handle>{provider, nullptr, nullptr};
+    if (made == nullptr) {
+        return ended_here(error_json, PRAENORA_STATUS_RESOURCE_EXHAUSTED, kArrayStoreName,
+                          out_of_memory);
+    }
+    Charge charge(host, handle_state);
+    const praenora_status status = call(&made->handle);
+    charge.done(TimedService::array_store, function);
+    if (made->handle == nullptr) {
+        delete made;
+        return status;
+    }
+    made->charged = charge.charged();
+    *out = reinterpret_cast<Handle*>(made);
+    return status;
+}
+
+// Ends a call whose handle, or whose table's context, is NULL; `out` is where the handle it makes
+// would go, if it makes one.
+template <class Made>
+praenora_status null_array_handle(Made** out, praenora_sink* error_json,
+                                  const char* message) noexcept {
+    if (out != nullptr) {
+        *out = nullptr;
+    }
+    return ended_here(error_json, PRAENORA_STATUS_INVALID_ARGUMENT, kArrayStoreName, message);
+}
+
+// Closes a handle with the provider's `close`, a member of its table, and frees the forwarding
+// table's.
+template <class Handle> using CloseFunction = void(PRAENORA_CALL*)(Handle*);
+template <class Handle>
+void close_array_handle(Handle* given, CloseFunction<Handle> praenora_array_store_v0::*close,
+                        const char* function) noexcept {
+    auto* const closed = ArrayHandle<Handle>::of(given);
+    if (closed == nullptr) {
+        return;
+    }
+    {
+        Charge charge(nullptr, closed->charged.get());
+        (closed->provider->*close)(closed->handle);
+        charge.done(TimedService::array_store, function);
+    }
+    delete closed;
+}
+
+praenora_status PRAENORA_CALL array_store_describe(void* context,
+                                                   praenora_sink* out_json) noexcept {
+    if (context == nullptr) {
+        return PRAENORA_STATUS_INVALID_ARGUMENT;
+    }
+    const praenora_array_store_v0* provider = static_cast<ArrayStore*>(context)->provider;
+    Charge charge(nullptr, nullptr);
+    const praenora_status status = provider->describe(provider->context, out_json);
+    charge.done(TimedService::array_store, "praenora.array-store.describe");
+    return status;
+}
+
+praenora_status PRAENORA_CALL array_store_open_session(void* context,
+                                                       const praenora_host_api* host,
+                                                       praenora_bytes create_json,
+                                                       praenora_bytes options_json,
+                                                       praenora_array_store_session** out_session,
+                                                       praenora_sink* error_json) noexcept {
+    if (context == nullptr) {
+        return null_array_handle(out_session, error_json, "open_session: the context is NULL");
+    }
+    const praenora_array_store_v0* provider = static_cast<ArrayStore*>(context)->provider;
+    return make_array_handle(provider, host, nullptr, out_session, error_json,
+                             "praenora.array-store.open_session", "open_session: out of memory",
+                             [&](praenora_array_store_session** out) {
+                                 return provider->open_session(provider->context, host, create_json,
+                                                               options_json, out, error_json);
+                             });
+}
+
+praenora_status PRAENORA_CALL array_store_open_store(praenora_array_store_session* handle,
+                                                     const praenora_host_api* host,
+                                                     praenora_bytes reference_json,
+                                                     praenora_array_store_reader** out_reader,
+                                                     praenora_sink* info_json,
+                                                     praenora_sink* error_json) noexcept {
+    const auto* const session = ArrayHandle<praenora_array_store_session>::of(handle);
+    if (session == nullptr) {
+        return null_array_handle(out_reader, error_json, "open_store: the session is NULL");
+    }
+    return make_array_handle(session->provider, host, session->charged.get(), out_reader,
+                             error_json, "praenora.array-store.open_store",
+                             "open_store: out of memory", [&](praenora_array_store_reader** out) {
+                                 return session->provider->open_store(session->handle, host,
+                                                                      reference_json, out,
+                                                                      info_json, error_json);
+                             });
+}
+
+praenora_status PRAENORA_CALL array_store_open_path(praenora_array_store_session* handle,
+                                                    const praenora_host_api* host,
+                                                    praenora_bytes path_json,
+                                                    praenora_array_store_reader** out_reader,
+                                                    praenora_sink* info_json,
+                                                    praenora_sink* error_json) noexcept {
+    const auto* const session = ArrayHandle<praenora_array_store_session>::of(handle);
+    if (session == nullptr) {
+        return null_array_handle(out_reader, error_json, "open_path: the session is NULL");
+    }
+    return make_array_handle(session->provider, host, session->charged.get(), out_reader,
+                             error_json, "praenora.array-store.open_path",
+                             "open_path: out of memory", [&](praenora_array_store_reader** out) {
+                                 return session->provider->open_path(session->handle, host,
+                                                                     path_json, out, info_json,
+                                                                     error_json);
+                             });
+}
+
+praenora_status PRAENORA_CALL array_store_read(praenora_array_store_reader* handle,
+                                               const praenora_host_api* host,
+                                               praenora_bytes request_json,
+                                               praenora_array_store_buffer** out_buffer,
+                                               praenora_array_view* out_view,
+                                               praenora_sink* error_json) noexcept {
+    const auto* const reader = ArrayHandle<praenora_array_store_reader>::of(handle);
+    if (reader == nullptr) {
+        return null_array_handle(out_buffer, error_json, "read: the reader is NULL");
+    }
+    Charge charge(host, reader->charged.get());
+    const praenora_status status = reader->provider->read(reader->handle, host, request_json,
+                                                          out_buffer, out_view, error_json);
+    charge.done(TimedService::array_store, "praenora.array-store.read");
+    return status;
+}
+
+void PRAENORA_CALL array_store_close_reader(praenora_array_store_reader* handle) noexcept {
+    close_array_handle(handle, &praenora_array_store_v0::close_reader,
+                       "praenora.array-store.close_reader");
+}
+
+praenora_status PRAENORA_CALL array_store_create_store(praenora_array_store_session* handle,
+                                                       const praenora_host_api* host,
+                                                       praenora_bytes store_json,
+                                                       praenora_array_store_writer** out_writer,
+                                                       praenora_sink* error_json) noexcept {
+    const auto* const session = ArrayHandle<praenora_array_store_session>::of(handle);
+    if (session == nullptr) {
+        return null_array_handle(out_writer, error_json, "create_store: the session is NULL");
+    }
+    return make_array_handle(session->provider, host, session->charged.get(), out_writer,
+                             error_json, "praenora.array-store.create_store",
+                             "create_store: out of memory",
+                             [&](praenora_array_store_writer** out) {
+                                 return session->provider->create_store(session->handle, host,
+                                                                        store_json, out,
+                                                                        error_json);
+                             });
+}
+
+praenora_status PRAENORA_CALL array_store_create_array(praenora_array_store_writer* handle,
+                                                       const praenora_host_api* host,
+                                                       praenora_bytes array_json,
+                                                       praenora_sink* error_json) noexcept {
+    const auto* const writer = ArrayHandle<praenora_array_store_writer>::of(handle);
+    if (writer == nullptr) {
+        return ended_here(error_json, PRAENORA_STATUS_INVALID_ARGUMENT, kArrayStoreName,
+                          "create_array: the writer is NULL");
+    }
+    Charge charge(host, writer->charged.get());
+    const praenora_status status =
+        writer->provider->create_array(writer->handle, host, array_json, error_json);
+    charge.done(TimedService::array_store, "praenora.array-store.create_array");
+    return status;
+}
+
+praenora_status PRAENORA_CALL array_store_write(praenora_array_store_writer* handle,
+                                                const praenora_host_api* host,
+                                                praenora_bytes request_json,
+                                                const praenora_array_view* view,
+                                                praenora_sink* error_json) noexcept {
+    const auto* const writer = ArrayHandle<praenora_array_store_writer>::of(handle);
+    if (writer == nullptr) {
+        return ended_here(error_json, PRAENORA_STATUS_INVALID_ARGUMENT, kArrayStoreName,
+                          "write: the writer is NULL");
+    }
+    Charge charge(host, writer->charged.get());
+    const praenora_status status =
+        writer->provider->write(writer->handle, host, request_json, view, error_json);
+    charge.done(TimedService::array_store, "praenora.array-store.write");
+    return status;
+}
+
+praenora_status PRAENORA_CALL array_store_commit(praenora_array_store_writer* handle,
+                                                 const praenora_host_api* host,
+                                                 praenora_sink* reference_json,
+                                                 praenora_sink* error_json) noexcept {
+    const auto* const writer = ArrayHandle<praenora_array_store_writer>::of(handle);
+    if (writer == nullptr) {
+        return ended_here(error_json, PRAENORA_STATUS_INVALID_ARGUMENT, kArrayStoreName,
+                          "commit: the writer is NULL");
+    }
+    Charge charge(host, writer->charged.get());
+    const praenora_status status =
+        writer->provider->commit(writer->handle, host, reference_json, error_json);
+    charge.done(TimedService::array_store, "praenora.array-store.commit");
+    return status;
+}
+
+void PRAENORA_CALL array_store_close_writer(praenora_array_store_writer* handle) noexcept {
+    close_array_handle(handle, &praenora_array_store_v0::close_writer,
+                       "praenora.array-store.close_writer");
+}
+
+void PRAENORA_CALL array_store_close_session(praenora_array_store_session* handle) noexcept {
+    close_array_handle(handle, &praenora_array_store_v0::close_session,
+                       "praenora.array-store.close_session");
+}
+
+const void* make_array_store(const void* provider_table) {
+    const auto* provider = static_cast<const praenora_array_store_v0*>(provider_table);
+    auto* forward = new ArrayStore;
+    praenora_array_store_v0& table = forward->table;
+    table.header = provider->header;
+    table.context = forward;
+    table.describe = &array_store_describe;
+    table.open_session = &array_store_open_session;
+    table.open_store = &array_store_open_store;
+    table.open_path = &array_store_open_path;
+    table.read = &array_store_read;
+    table.release = provider->release; // the buffers are the provider's
+    table.close_reader = &array_store_close_reader;
+    table.create_store = &array_store_create_store;
+    table.create_array = &array_store_create_array;
+    table.write = &array_store_write;
+    table.commit = &array_store_commit;
+    table.close_writer = &array_store_close_writer;
+    table.close_session = &array_store_close_session;
+    forward->provider = provider;
+    return &forward->table;
+}
+
 // Whether `header` is exactly the header of `service`'s table as this build describes it.
 bool header_is_this_builds(const praenora_api_header& header, TimedService service) noexcept {
     std::uint32_t major = 0, minor = 0;
@@ -610,6 +884,11 @@ bool header_is_this_builds(const praenora_api_header& header, TimedService servi
         major = PRAENORA_SIM_CORE_SERVICE_MAJOR;
         minor = PRAENORA_SIM_CORE_SERVICE_MINOR;
         size = sizeof(praenora_sim_core_v0);
+        break;
+    case TimedService::array_store:
+        major = PRAENORA_ARRAY_STORE_SERVICE_MAJOR;
+        minor = PRAENORA_ARRAY_STORE_SERVICE_MINOR;
+        size = sizeof(praenora_array_store_v0);
         break;
     }
     return header.abi_major == major && header.abi_minor == minor && header.struct_size == size &&
@@ -645,6 +924,9 @@ std::optional<TimedService> timed_service_of(std::string_view name, std::uint32_
     }
     if (name == PRAENORA_SIM_CORE_SERVICE && major == PRAENORA_SIM_CORE_SERVICE_MAJOR) {
         return TimedService::sim_core;
+    }
+    if (name == PRAENORA_ARRAY_STORE_SERVICE && major == PRAENORA_ARRAY_STORE_SERVICE_MAJOR) {
+        return TimedService::array_store;
     }
     return std::nullopt;
 }
@@ -983,6 +1265,9 @@ const void* timed_service_table(std::string_view name, std::uint32_t major,
             break;
         case TimedService::sim_core:
             table = make_sim_core(provider_table);
+            break;
+        case TimedService::array_store:
+            table = make_array_store(provider_table);
             break;
         }
         try {
