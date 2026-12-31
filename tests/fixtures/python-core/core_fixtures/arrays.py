@@ -699,8 +699,15 @@ class Arrays:
         time = numpy.array(["a", "b", "c"])
         days = numpy.array(["2026-01-01", "2026-01-02", "2026-01-03"], "datetime64[ns]")
         # These are found before the first variable is stored; the others when their turn comes.
-        early = {"'station'", "'limit'", "'note'", "3", "4", "5", "'series'", "'kind'", "'gaps'",
-                 "'zone'", "'placed'", "'air temperature'", "'missing_value'"}
+        early = {"'station'", "'limit'", "'note'", "3", "4", "5", "'kind'", "'gaps'", "'zone'",
+                 "'placed'", "'air temperature'", "'missing_value'"}
+        # pandas keeps strings in arrays of pyarrow, which not every environment holds, or else as
+        # objects. xarray gives the latter as an array of objects, and only their values tell that
+        # they are text.
+        series = pandas.Series(["a", "b", "c"])
+        objects = series.astype(pandas.StringDtype("python", numpy.nan))
+        if series.dtype.storage == "pyarrow":
+            early.add("'series'")
         create = sdk.ArraySession.create
         for expected, dataset in {
                 "'station'": xarray.Dataset({"a": ("x", numbers)}, {"station": ("x", time)}),
@@ -711,7 +718,8 @@ class Arrays:
                 "3": xarray.Dataset({3: ("x", numbers)}),
                 "4": xarray.Dataset({"a": ((4,), numbers)}),
                 "5": xarray.Dataset({"a": ("x", numbers, {5: 1})}),
-                "'series'": xarray.Dataset({"series": ("x", pandas.Series(["a", "b", "c"]))}),
+                "'series'": xarray.Dataset({"series": ("x", series)}),
+                "'objects'": xarray.Dataset({"objects": ("x", objects)}),
                 "'kind'": xarray.Dataset({"kind": ("x", pandas.Categorical(["a", "b", "a"]))}),
                 "'gaps'": xarray.Dataset({"gaps": ("x", pandas.array([1, None, 3], "Int64"))}),
                 "'zone'": xarray.Dataset({"zone": ("x", pandas.date_range(
