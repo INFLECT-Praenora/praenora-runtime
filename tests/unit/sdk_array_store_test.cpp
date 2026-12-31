@@ -446,7 +446,11 @@ TEST(SdkArrayStores, ReadsArraysIntoBuffersOfItsOwn) {
     EXPECT_EQ(reader.info(), R"({"arrays":{}})");
     {
         const sdk::ArrayBuffer whole = reader.read("concen\"tration");
-        EXPECT_EQ(fake.calls.back(), R"(read {"array":"concen\"tration"})");
+        // Built outside EXPECT_EQ, as each expected text here that has a backslash before a quote:
+        // MSVC's traditional preprocessor stringizes a raw string as if the quotes inside it
+        // delimited string literals, and such a quote then ends the stringized text early.
+        const std::string read_quoted = R"(read {"array":"concen\"tration"})";
+        EXPECT_EQ(fake.calls.back(), read_quoted);
         EXPECT_EQ(fake.view_size, sizeof(praenora_array_view));
         EXPECT_EQ(whole.view().shape(), (Extents{2, 3}));
         EXPECT_EQ(whole.view().data<double>(), fake.values.data());
@@ -496,9 +500,10 @@ TEST(SdkArrayStores, WritesArraysAndPublishesTheStore) {
         writer.write("mean", sdk::ArrayView(values.data(), {2, 3}), {"time", "ce\"ll"},
                      R"({"units":"mM"})");
         ASSERT_GE(fake.calls.size(), 2u);
-        EXPECT_EQ(fake.calls[fake.calls.size() - 2],
-                  R"(create_array {"name":"mean","dtype":"float64","shape":[2,3],)"
-                  R"("dimensions":["time","ce\"ll"],"attributes":{"units":"mM"}})");
+        const std::string create_mean =
+            R"(create_array {"name":"mean","dtype":"float64","shape":[2,3],)"
+            R"("dimensions":["time","ce\"ll"],"attributes":{"units":"mM"}})";
+        EXPECT_EQ(fake.calls[fake.calls.size() - 2], create_mean);
         EXPECT_EQ(fake.calls.back(), R"(write {"array":"mean"})");
         EXPECT_EQ(fake.written.data, values.data());
         EXPECT_EQ(fake.written.dtype, PRAENORA_DTYPE_FLOAT64);
@@ -543,11 +548,14 @@ TEST(SdkArrayStores, CreatesArraysWithOptionsAndWritesRegions) {
 
     // Names are text, whatever they hold: the service judges them.
     writer.create_array("a\"b", PRAENORA_DTYPE_BOOL, {}, {});
-    EXPECT_EQ(fake.calls.back(), R"(create_array {"name":"a\"b","dtype":"bool","shape":[]})");
+    const std::string create_quoted = R"(create_array {"name":"a\"b","dtype":"bool","shape":[]})";
+    EXPECT_EQ(fake.calls.back(), create_quoted);
     writer.write_region("a\"b", sdk::ArrayView(values.data(), {1}));
-    EXPECT_EQ(fake.calls.back(), R"(write {"array":"a\"b"})");
+    const std::string write_quoted = R"(write {"array":"a\"b"})";
+    EXPECT_EQ(fake.calls.back(), write_quoted);
     static_cast<void>(stores->create("a\"b"));
-    EXPECT_EQ(fake.calls.back(), R"(create_store {"name":"a\"b"})");
+    const std::string store_quoted = R"(create_store {"name":"a\"b"})";
+    EXPECT_EQ(fake.calls.back(), store_quoted);
 
     const std::size_t before = fake.calls.size();
     EXPECT_EQ(thrown_by([&] { writer.create_array("none", 99, {}, {}); }).code(),
@@ -647,7 +655,8 @@ TEST(SdkArrayStores, ThrowsTheServicesErrors) {
     EXPECT_EQ(usual.code(), PRAENORA_STATUS_DATA_INVALID);
     EXPECT_STREQ(usual.what(), "the store's files \"a\\b\" differ\n\xC3\xA9 \xF0\x9F\x98\x80 é "
                                "\xEF\xAC\x81");
-    EXPECT_EQ(usual.details_json(), R"({"reason":"digest","store":"a\"}b"})");
+    const std::string usual_details = R"({"reason":"digest","store":"a\"}b"})";
+    EXPECT_EQ(usual.details_json(), usual_details);
     // In any order, with space, with other members and without details.
     const sdk::Error spaced = error_of(
         PRAENORA_STATUS_CANCELLED,
