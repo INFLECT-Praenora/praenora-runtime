@@ -24,6 +24,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -605,7 +606,8 @@ TEST_P(ArrayStoreService, WhatWasNotWrittenReadsAsTheFillValue) {
     EXPECT_EQ(values("default-int").values<std::int8_t>(), std::vector<std::int8_t>(5, 0));
     EXPECT_EQ(values("default-bool").bytes(), std::string(5, '\0'));
     EXPECT_EQ(values("number").values<double>(), (std::vector<double>{-1.5, -1.5, -1.5, 7, -1.5}));
-    EXPECT_EQ(values("infinity").values<float>(), std::vector<float>(5, -INFINITY));
+    EXPECT_EQ(values("infinity").values<float>(),
+              std::vector<float>(5, -std::numeric_limits<float>::infinity()));
     EXPECT_EQ(values("largest").values<std::uint64_t>(),
               std::vector<std::uint64_t>(5, UINT64_MAX));
     for (const auto value : values("complex").values<std::complex<double>>()) {

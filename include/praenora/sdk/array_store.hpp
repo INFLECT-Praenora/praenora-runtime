@@ -187,10 +187,12 @@ public:
                         std::string("the array holds ") + name_of(dtype()) + ", not " +
                             name_of(ArrayType<T>::dtype));
         }
-        if (elements_.constant && !std::is_const_v<T>) {
-            throw Error(PRAENORA_STATUS_INVALID_ARGUMENT,
-                        std::string("the array's elements are constant: ask for const ") +
-                            name_of(dtype()));
+        if constexpr (!std::is_const_v<T>) {
+            if (elements_.constant) {
+                throw Error(PRAENORA_STATUS_INVALID_ARGUMENT,
+                            std::string("the array's elements are constant: ask for const ") +
+                                name_of(dtype()));
+            }
         }
         return static_cast<T*>(elements_.data);
     }

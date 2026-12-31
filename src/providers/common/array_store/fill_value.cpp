@@ -26,9 +26,11 @@ template <class T> std::optional<std::string> integer(const json& value) {
         return std::nullopt;
     }
     if (!value.is_number_unsigned() && value.get<std::int64_t>() < 0) {
-        const auto number = value.get<std::int64_t>();
-        if (Limits::is_signed && number >= static_cast<std::int64_t>(Limits::min())) {
-            return bytes_of(static_cast<T>(number));
+        if constexpr (Limits::is_signed) {
+            const auto number = value.get<std::int64_t>();
+            if (number >= static_cast<std::int64_t>(Limits::min())) {
+                return bytes_of(static_cast<T>(number));
+            }
         }
         return std::nullopt;
     }

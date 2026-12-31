@@ -129,6 +129,16 @@ void require_sink(const char* what, const praenora_sink* sink) {
                   std::move(details)};
 }
 
+// The text of a failure of std::filesystem, with its path as UTF-8. On Windows what() has the paths
+// in the system's code page, in which without_directory() would not find them.
+std::string text_of(const fs::filesystem_error& error) {
+    std::string text = error.code().message();
+    if (!error.path1().empty()) {
+        text += ": " + error.path1().u8string();
+    }
+    return text;
+}
+
 // Calls a function of the engine, which works on `store` (an empty one when there is none yet), and
 // turns whatever it throws into a Failure.
 template <class Call> auto ask_engine(const Named& store, Call&& call) -> decltype(call()) {
@@ -140,7 +150,7 @@ template <class Call> auto ask_engine(const Named& store, Call&& call) -> declty
     } catch (const std::bad_alloc&) {
         throw;
     } catch (const fs::filesystem_error& error) {
-        engine_failed(store, {PRAENORA_STATUS_IO_ERROR, failed, error.what()});
+        engine_failed(store, {PRAENORA_STATUS_IO_ERROR, failed, text_of(error)});
     } catch (const std::exception& error) {
         engine_failed(store, {PRAENORA_STATUS_INTERNAL, failed, error.what()});
     } catch (...) {
@@ -162,9 +172,6 @@ template <class Body> void about(const Named& store, const std::string& array, B
         body();
     } catch (const Failure& failure) {
         rethrow(failure);
-    } catch (const fs::filesystem_error& error) {
-        rethrow({PRAENORA_STATUS_IO_ERROR, std::string(kService) + ": " + error.code().message(),
-                 json{{"service", kService}}});
     } catch (...) {
         rethrow(current_failure());
     }

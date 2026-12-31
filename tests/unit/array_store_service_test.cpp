@@ -214,20 +214,25 @@ TEST_F(ArrayStoreEngine, TheEngineLearnsHowAnArrayIsUsed) {
 
 TEST_F(ArrayStoreEngine, TheEngineGetsPlainDirectories) {
     // An engine need not know '.', '..' and separators that follow each other. A link is followed
-    // before the '..' behind it, as the system does.
+    // before the '..' behind it, as POSIX systems do; Windows removes both names first.
     namespace fs = std::filesystem;
     const Writer writer = writer_with(kBytes10);
     const fs::path staging = script_.opened.front().directory.parent_path();
     fs::create_directories(step_.base() / "data");
     fs::create_directories(step_.base() / "elsewhere/deep");
     fs::copy(staging, step_.base() / "elsewhere/in.zarr", fs::copy_options::recursive);
-    fs::create_directory_symlink(step_.base() / "elsewhere/deep", step_.base() / "link");
     const fs::path base = fs::canonical(step_.base());
+    // Name by name: Windows keeps a '/' within one, and the directories are compared as they are.
+    const fs::path array_directory = fs::path("elsewhere") / "in.zarr" / "a";
+#ifndef _WIN32
+    fs::create_directory_symlink(step_.base() / "elsewhere/deep", step_.base() / "link");
+#endif
     for (const auto& [path, expected] : std::vector<std::pair<std::string, fs::path>>{
-             {"data/../elsewhere//./in.zarr", base / "elsewhere/in.zarr/a"},
-             {"link/../in.zarr", base / "elsewhere/in.zarr/a"},
-             {step_.base().u8string() + "//elsewhere/in.zarr/",
-              step_.base() / "elsewhere/in.zarr/a"},
+             {"data/../elsewhere//./in.zarr", base / array_directory},
+#ifndef _WIN32
+             {"link/../in.zarr", base / array_directory},
+#endif
+             {step_.base().u8string() + "//elsewhere/in.zarr/", step_.base() / array_directory},
          }) {
         Reader reader;
         const Call opened = calls_.open_path(session_, reader, json{{"path", path}});
@@ -450,7 +455,7 @@ TEST_F(ArrayStoreEngine, AnEnginesFailureNamesTheStoreAndNoDirectory) {
 
 TEST_F(ArrayStoreEngine, WhateverAnEngineThrowsIsAStatus) {
     const Reader reader = reader_of(kBytes10);
-    const std::string chunk = (step_.work() / "s" / "a").u8string();
+    const std::string chunk = (step_.work() / "s" / "a").generic_u8string();
     const struct {
         std::function<void()> raise;
         praenora_status status;
@@ -493,16 +498,17 @@ TEST_F(ArrayStoreEngine, WhateverAnEngineThrowsIsAStatus) {
             EXPECT_EQ(array.view.data, nullptr);
         }
     }
-    // The text of a failure of std::filesystem differs from library to library.
+    // The text of a failure of std::filesystem differs from library to library, and on Windows its
+    // paths are not UTF-8: the service writes one of its own.
+    const std::error_code denied = std::make_error_code(std::errc::permission_denied);
     script_.read = [&](const auto&, const auto&, const auto*) {
-        throw std::filesystem::filesystem_error(
-            "stat", step_.work() / "s", std::make_error_code(std::errc::permission_denied));
+        throw std::filesystem::filesystem_error("stat", step_.work() / "s", denied);
     };
     script_.open = [] {};
     Array array;
     const Call call = calls_.read(reader, array, json{{"array", "a"}});
     EXPECT_EQ(call.status, PRAENORA_STATUS_IO_ERROR) << call;
-    EXPECT_NE(call.detail("engine_error"), "") << call;
+    EXPECT_EQ(call.detail("engine_error"), denied.message() + ": analysis/s") << call;
     expect_no_directory(call);
 }
 

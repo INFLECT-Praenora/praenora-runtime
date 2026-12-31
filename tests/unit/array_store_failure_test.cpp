@@ -10,12 +10,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -89,6 +91,11 @@ TEST(ArrayStoreFailure, WhatOtherCodeThrowsIsAStatusToo) {
     EXPECT_EQ(exception.first, PRAENORA_STATUS_INTERNAL);
     EXPECT_EQ(exception.second.at("message"), "praenora.array-store: broken");
     EXPECT_EQ(run([] { throw 1; }).first, PRAENORA_STATUS_INTERNAL);
+    // One of std::filesystem says what failed, not where: its what() names a directory of the run.
+    const std::error_code denied = std::make_error_code(std::errc::permission_denied);
+    const auto file = run([&] { throw std::filesystem::filesystem_error("stat", "run", denied); });
+    EXPECT_EQ(file.first, PRAENORA_STATUS_IO_ERROR);
+    EXPECT_EQ(file.second.at("message"), "praenora.array-store: " + denied.message());
 }
 
 TEST(ArrayStoreFailure, WithoutASinkForTheErrorNothingRuns) {

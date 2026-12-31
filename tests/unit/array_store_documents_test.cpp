@@ -425,11 +425,19 @@ TEST(ArrayStoreDocuments, FillValuesFollowTheDataType) {
     EXPECT_EQ(fill("float32", 3), 3);
     EXPECT_EQ(fill("float16", "-Infinity"), "-Infinity");
     EXPECT_EQ(fill("complex64", json::array({1.5, "NaN"})), json::array({1.5, "NaN"}));
-    const std::vector<std::pair<std::string, json>> wrong = {
-        {"bool", 0},          {"uint8", -1},     {"uint8", 256},
-        {"float32", 1e39},    {"float16", 65520}, {"float64", "nan"},
-        {"float64", "0x00"},  {"float64", true}, {"complex128", 1.0},
-        {"complex128", json::array({1.0})},       {"int8", json::array({1})}};
+    const std::vector<std::pair<std::string, json>> wrong = {{"bool", 0},
+                                                             {"uint8", -1},
+                                                             {"uint8", 256},
+                                                             {"int16", -32769},
+                                                             {"int16", 32768},
+                                                             {"float32", 1e39},
+                                                             {"float16", 65520},
+                                                             {"float64", "nan"},
+                                                             {"float64", "0x00"},
+                                                             {"float64", true},
+                                                             {"complex128", 1.0},
+                                                             {"complex128", json::array({1.0})},
+                                                             {"int8", json::array({1})}};
     for (const auto& [dtype, value] : wrong) {
         SCOPED_TRACE(dtype + " " + value.dump());
         expect_invalid([&, d = dtype, v = value] { fill(d, v); }, "/fill_value");

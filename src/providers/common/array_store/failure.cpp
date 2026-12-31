@@ -1,6 +1,7 @@
 #include "array_store/failure.hpp"
 
 #include <cstddef>
+#include <filesystem>
 #include <utility>
 
 namespace praenora::detail::array_store {
@@ -88,6 +89,9 @@ Failure current_failure() noexcept {
             return failure;
         } catch (const std::bad_alloc&) {
             fail(PRAENORA_STATUS_RESOURCE_EXHAUSTED, "out of memory");
+        } catch (const std::filesystem::filesystem_error& error) {
+            // Not its what(), which names directories of the run.
+            fail(PRAENORA_STATUS_IO_ERROR, error.code().message());
         } catch (const std::exception& error) {
             fail(PRAENORA_STATUS_INTERNAL, error.what());
         } catch (...) {

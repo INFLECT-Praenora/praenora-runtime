@@ -43,6 +43,6 @@ TEST(SdkArrayView, Cxx20ReadsAView) {
     const sdk::ArrayView view(elements.data(), {2, 3});
     const sdk::ArrayView row = sdk::slice(view, 0, 1);
     ASSERT_EQ(row.rank(), 1u);
-    EXPECT_EQ(row.extent(0), 3);
+    EXPECT_EQ(row.extent(0), 3u);
     EXPECT_EQ(row.data<const double>()[2], 6);
 }
